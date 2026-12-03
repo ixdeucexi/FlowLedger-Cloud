@@ -8,6 +8,7 @@ import {
   type ReviewedBillMonthSettlement,
   type ReviewedBillOccurrenceSettlement,
 } from "./reviewCenter";
+import type { MonthlyOverride } from "./financialProjectionTypes";
 
 export interface FinancialDateRecord {
   date: string;
@@ -79,6 +80,41 @@ export interface MatchedFinancialAllocationIndexes {
   paidBillAmountByMonth: Map<string, number>;
   reviewedBillOccurrences: Map<string, ReviewedBillOccurrenceSettlement>;
   reviewedBillSettlements: Map<string, ReviewedBillMonthSettlement>;
+  reviewedBillCashByPostingMonth: Map<string, ReviewedBillPostingMonthCash>;
+}
+
+export interface ReviewedBillPostingMonthCash {
+  amount: number;
+  latestDate: string;
+  crossMonthAmount: number;
+  /** Values written by the legacy underpaid-full-payment review path. */
+  paymentDerivedCustomAmounts: Set<number>;
+}
+
+/** A posting-month paid total must not settle a different, still-open cycle. */
+export function debtOverrideAfterReviewedPostingCash(
+  override: MonthlyOverride,
+  coverage: ReviewedBillPostingMonthCash | undefined,
+): MonthlyOverride {
+  if (!coverage || coverage.crossMonthAmount <= 0.005
+    || !Number.isFinite(override.paid_amount)
+    || override.paid_date?.slice(0, 10) !== coverage.latestDate
+    || Math.abs(override.paid_amount - coverage.amount) > 0.005
+    || override.actual_amount !== undefined
+      && (!Number.isFinite(override.actual_amount)
+        || Math.abs(override.actual_amount - coverage.amount) > 0.005)) return override;
+  const custom = override.custom_amount;
+  return {
+    ...override,
+    paid_amount: 0,
+    actual_amount: undefined,
+    paid_date: undefined,
+    // Preserve independent Forecast edits. Only undo the precise custom value
+    // that the reviewed, underpaid full settlement can have written itself.
+    custom_amount: custom !== undefined
+      && coverage.paymentDerivedCustomAmounts.has(Math.round(custom * 100) / 100)
+      ? undefined : custom,
+  };
 }
 
 /**
@@ -95,6 +131,7 @@ export function buildMatchedFinancialAllocationIndexes(
   const incomesById = new Map(incomes.map(income => [income.id, income]));
   const reviewedBillIdsByMonth = new Map<string, Set<string>>();
   const paidBillAmountByMonth = new Map<string, number>();
+  const reviewedBillCashByPostingMonth = new Map<string, ReviewedBillPostingMonthCash>();
   const reviewedOccurrenceAggregates = new Map<string, {
     billId: string;
     occurrenceDate: string;
@@ -149,11 +186,31 @@ export function buildMatchedFinancialAllocationIndexes(
 
   transactions.forEach(transaction => {
     if (transaction.review_status !== "matched") return;
+    const postedCash = !transaction.pending && !transaction.removed_at
+      && !("deleted_at" in transaction && transaction.deleted_at)
+      && transaction.amount < 0 && /^\d{4}-\d{2}-\d{2}$/.test(transaction.date);
     (transaction.review_allocations ?? []).forEach(allocation => {
       if (allocation.type === "bill") {
         merge(bill, allocation);
         if (allocation.targetId && allocation.occurrenceDate) {
           const occurrenceDate = allocation.occurrenceDate.slice(0, 10);
+          const amount = Math.round(Math.max(0, Number(allocation.amount) || 0) * 100) / 100;
+          if (postedCash && amount > 0.005 && amount <= -transaction.amount + 0.005) {
+            const postingMonth = transaction.date.slice(0, 7);
+            const key = `${allocation.targetId}:${postingMonth}`;
+            const coverage = reviewedBillCashByPostingMonth.get(key) ?? {
+              amount: 0, latestDate: transaction.date, crossMonthAmount: 0,
+              paymentDerivedCustomAmounts: new Set<number>(),
+            };
+            coverage.amount = Math.round((coverage.amount + amount) * 100) / 100;
+            if (transaction.date > coverage.latestDate) coverage.latestDate = transaction.date;
+            if (occurrenceDate.slice(0, 7) !== postingMonth) {
+              coverage.crossMonthAmount = Math.round((coverage.crossMonthAmount + amount) * 100) / 100;
+              if (allocation.settlement === "full" && amount + 0.005 < Number(allocation.plannedAmount))
+                coverage.paymentDerivedCustomAmounts.add(amount);
+            }
+            reviewedBillCashByPostingMonth.set(key, coverage);
+          }
           const key = occurrenceKey(allocation.targetId, occurrenceDate);
           const existing = reviewedOccurrenceAggregates.get(key);
           reviewedOccurrenceAggregates.set(key, {
@@ -226,6 +283,7 @@ export function buildMatchedFinancialAllocationIndexes(
     paidBillAmountByMonth,
     reviewedBillOccurrences,
     reviewedBillSettlements,
+    reviewedBillCashByPostingMonth,
   };
 }
 

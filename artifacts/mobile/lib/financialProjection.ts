@@ -63,6 +63,7 @@ import { pendingManualReplacementIds } from "./pendingManualReplacement";
 import { resolveForecastAccountReference, buildForecastAccountCatalog, eventForecastAccountRef, createEventForecastAccountResolver, pairedTransferEvents, transactionForecastAccountRef } from "./accountForecasts";
 import {
   buildMatchedFinancialAllocationIndexes,
+  debtOverrideAfterReviewedPostingCash,
   financialProjectionMonthCacheKey,
   getOrComputeRevisionValue,
   indexRecordsByMonth,
@@ -220,12 +221,20 @@ export function createFinancialProjection(
   if (!Number.isFinite(now.getTime()))
     throw new Error("A valid projection clock is required");
   // ─── Overrides ────────────────────────────────────────────────────────────────
+  const matchedAllocationIndexes = (() =>
+    buildMatchedFinancialAllocationIndexes(transactions, incomes))();
+  const debtIds = new Set(bills.filter(bill => bill.is_debt).map(bill => bill.id));
   const overridesByBillMonth = (() => {
     const index = new Map<string, MonthlyOverride>();
     overrides.forEach((override) => {
       index.set(
         `${override.bill_id}:${override.year}-${override.month}`,
-        override,
+        debtIds.has(override.bill_id)
+          ? debtOverrideAfterReviewedPostingCash(override,
+            matchedAllocationIndexes.reviewedBillCashByPostingMonth.get(
+              `${override.bill_id}:${override.year}-${String(override.month + 1).padStart(2, "0")}`,
+            ))
+          : override,
       );
     });
     return index;
@@ -233,9 +242,6 @@ export function createFinancialProjection(
 
   const getOverride = (billId: string, month: number, year: number) =>
     overridesByBillMonth.get(`${billId}:${year}-${month}`);
-
-  const matchedAllocationIndexes = (() =>
-    buildMatchedFinancialAllocationIndexes(transactions, incomes))();
 
   const reviewedBillSettlements =
     matchedAllocationIndexes.reviewedBillSettlements;
@@ -1503,9 +1509,7 @@ export function createFinancialProjection(
       .forEach((b) => {
         let occ = getBillOccurrencesInMonth(b, month, year);
         if (occ.length === 0) return;
-        const o = overrides.find(
-          (o) => o.bill_id === b.id && o.month === month && o.year === year,
-        );
+        const o = getOverride(b.id, month, year);
         const hasReviewedOccurrence =
           matchedAllocationIndexes.reviewedBillIdsByMonth
             .get(`${year}-${String(month + 1).padStart(2, "0")}`)

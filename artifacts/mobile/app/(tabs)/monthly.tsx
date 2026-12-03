@@ -46,7 +46,7 @@ import { nextPlannedDebtPayment, snowballTargetDebtId } from "@/lib/billSurplusR
 import { isBillVisibleForPlanningMonth } from "@/lib/billEligibility";
 import { allocationLabel, groupPlannedExpenseAllocations, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, occurrenceKey, reviewSettlementSummary, reviewTransactionRemaining, transactionDisplayName } from "@/lib/reviewCenter";
 import { evaluateDecision, scenarioDates } from "@/lib/decisions";
-import { buildDayForecastFloPrompt, calendarVisibleForecastEvents, deriveCarriedForwardReserves, formatForecastDateLabel, forecastItemBadgeLabel, forecastItemTypeLabel, groupForecastEvents, lowestForecastDate, plannedDebtEditorParams } from "@/lib/forecastDisplay";
+import { buildDayForecastFloPrompt, calendarVisibleForecastEvents, deriveCarriedForwardReserves, formatForecastDateLabel, forecastItemBadgeLabel, forecastItemTypeLabel, groupForecastEvents, isFinalizedDebtPaymentCash, lowestForecastDate, plannedDebtEditorParams } from "@/lib/forecastDisplay";
 import type { FinancialEvent } from "@/lib/forecast";
 import { safeLocalDateInTimeZone } from "@/lib/financialProjection";
 import { summarizeMonthlyBills } from "@/lib/monthlySummary";
@@ -1817,6 +1817,7 @@ export default function MonthlyScreen() {
   }, [router]);
 
   const openDesktopCalendarEvent = (event: FinancialEvent) => {
+    if (isFinalizedDebtPaymentCash(event)) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (event.sourceType === "planned_transfer") {
       selectCalendarDate(null);
@@ -2719,13 +2720,13 @@ export default function MonthlyScreen() {
 
                     {selectedDebtPayments.length > 0 || selectedSnowballTransactions.length > 0 ? (
                       <View style={[styles.dayOverlaySection, { backgroundColor: c.card, borderColor: c.border }]}>
-                        <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Planned debt payments</Text>
+                        <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Debt payments</Text>
                         {selectedDebtPayments.map(payment => {
                           const savedPayment = payment.event.debtPlanSource === "canonical"
                             ? undefined
                             : extraPayments.find(item => item.id === payment.event.sourceId);
                           const amount = Math.abs(payment.event.amount);
-                          const applied = payment.statusLabel.toLowerCase() === "applied";
+                          const applied = payment.event.status === "applied" || isFinalizedDebtPaymentCash(payment.event);
                           const allocatedDebtIds = new Set(savedPayment?.allocations.map(allocation => allocation.billId) ?? []);
                           const displayedDebtIds = payment.event.debtTargetBillId
                             ? new Set([payment.event.debtTargetBillId])

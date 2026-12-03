@@ -13,6 +13,7 @@ import type {
 import {
   buildFinancialProjectionIndexes,
   buildMatchedFinancialAllocationIndexes,
+  debtOverrideAfterReviewedPostingCash,
   authoritativeFreshnessTimestamp,
   financialProjectionPreparationMonths,
   financialProjectionMonthCacheKey,
@@ -350,6 +351,45 @@ test("paid bill indexes ignore allocations that are no longer matched", () => {
   ]);
 
   assert.equal(indexes.paidBillAmountByMonth.get("2026-08"), 32.87);
+});
+
+test("posting cash coverage distinguishes reviewed cycles and ignores unposted or removed rows", () => {
+  const base = { id: "late", date: "2026-12-01", amount: -80, note: "Debt", category: "Debt",
+    review_status: "matched", review_allocations: [{ type: "bill" as const, targetId: "debt",
+      occurrenceDate: "2026-11-28", amount: 80, plannedAmount: 100, settlement: "full" as const }] };
+  const rows = [base, { ...base, id: "own", date: "2026-12-02", amount: -20,
+    review_allocations: [{ ...base.review_allocations[0], occurrenceDate: "2026-12-28", amount: 20, settlement: "partial" as const }] },
+    { ...base, id: "pending", pending: true }, { ...base, id: "removed", removed_at: "2026-12-03" },
+    { ...base, id: "deleted", deleted_at: "2026-12-03" }, { ...base, id: "reopened", review_status: "needs_review" }];
+  const coverage = buildMatchedFinancialAllocationIndexes(rows).reviewedBillCashByPostingMonth.get("debt:2026-12")!;
+  assert.equal(coverage.amount, 100);
+  assert.equal(coverage.crossMonthAmount, 80);
+  assert.equal(coverage.latestDate, "2026-12-02");
+  assert.deepEqual([...coverage.paymentDerivedCustomAmounts], [80]);
+});
+
+test("reviewed posting coverage clears only proven payment-derived override fields", () => {
+  const coverage = { amount: 80, crossMonthAmount: 80, latestDate: "2026-12-01", paymentDerivedCustomAmounts: new Set([80]) };
+  const saved = { id: "month", bill_id: "debt", month: 11, year: 2026, paid_amount: 80,
+    actual_amount: 80, custom_amount: 80, paid_date: "2026-12-01", planned_debt_amount: 125,
+    required_debt_amount: 100, custom_due_day: 29 };
+  const effective = debtOverrideAfterReviewedPostingCash(saved, coverage);
+  assert.equal(effective.paid_amount, 0);
+  assert.equal(effective.actual_amount, undefined);
+  assert.equal(effective.custom_amount, undefined);
+  assert.equal(effective.paid_date, undefined);
+  assert.equal(effective.planned_debt_amount, 125);
+  assert.equal(effective.required_debt_amount, 100);
+  assert.equal(effective.custom_due_day, 29);
+  assert.equal(saved.paid_amount, 80);
+  assert.equal(debtOverrideAfterReviewedPostingCash({ ...saved, custom_amount: 120 }, coverage).custom_amount, 120);
+  for (const unrelated of [
+    { ...saved, paid_amount: 100, actual_amount: 100 }, // additional unmatched manual cash
+    { ...saved, paid_date: "2026-12-02" }, // a different payment's date
+    { ...saved, actual_amount: 0 }, // explicit independent zero finalization
+  ]) assert.equal(debtOverrideAfterReviewedPostingCash(unrelated, coverage), unrelated);
+  assert.equal(debtOverrideAfterReviewedPostingCash(saved, { ...coverage, crossMonthAmount: 0 }), saved);
+  assert.equal(debtOverrideAfterReviewedPostingCash(saved, undefined), saved);
 });
 
 test("the one-pass allocation indexes preserve canonical merge semantics", () => {

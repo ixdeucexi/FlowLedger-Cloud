@@ -59,6 +59,136 @@ function debtPreviewFixture(): FinancialProjectionSnapshot {
 }
 const previewClock = { now: new Date("2026-10-01T12:00:00Z"), timeZone: "America/Chicago" };
 
+function crossMonthDebtPostingFixture(occurrenceDate = "2026-11-28", paidDate = "2026-12-01"): FinancialProjectionSnapshot {
+  const snapshot = bankObligationFixture(paidDate);
+  snapshot.settings.debtPayoffEnabled = true;
+  snapshot.settings.starting_balance = 10000;
+  snapshot.settings.starting_balance_date = `${paidDate.slice(0, 7)}-01`;
+  snapshot.accounts = [];
+  snapshot.connectedBankAccounts = [];
+  const debt = { ...snapshot.bills[0], id: "late-debt", name: "Car payment", amount: 700,
+    balance: 10000, interest_rate: 0, is_debt: true, due_day: 28,
+    start_date: "2026-06-28", next_payment_date: "2026-06-28", include_in_snowball: false };
+  snapshot.bills = [debt, { ...debt, id: "paused-other", name: "Other debt", amount: 50,
+    balance: 1000, due_day: 15, debt_payment_pauses: [{ id: "pause-other",
+      start_date: `${paidDate.slice(0, 7)}-01`, resume_date: "2027-04-01", redirect_payment: false }] }];
+  snapshot.overrides = [{ id: "posted-override", bill_id: debt.id,
+    year: Number(paidDate.slice(0, 4)), month: Number(paidDate.slice(5, 7)) - 1,
+    custom_amount: 695.6, paid_amount: 695.6, actual_amount: 695.6, paid_date: paidDate }];
+  snapshot.transactions = [{ id: "posted-debt", date: paidDate, amount: -695.6,
+    category: "Debt", note: "Car payment", source: "statement", review_status: "matched",
+    review_resolution: "bill", review_allocations: [{ type: "bill", targetId: debt.id,
+      occurrenceDate, amount: 695.6, plannedAmount: 700, settlement: "full" }] }];
+  return snapshot;
+}
+
+test("a late posted reviewed debt counts cash once and leaves the next cycle unpaid", () => {
+  for (const otherPaused of [false, true]) {
+    const snapshot = crossMonthDebtPostingFixture();
+    if (!otherPaused) snapshot.bills = snapshot.bills.slice(0, 1);
+    const before = structuredClone(snapshot);
+    const projection = createFinancialProjection(snapshot, { now: new Date("2026-12-03T12:00:00Z"), timeZone: "UTC" });
+    const paidDay = projection.getDailyBalances(11, 2026)[0];
+    assert.equal(paidDay.net, -695.6, `other pause ${otherPaused}: posted cash once`);
+    assert.deepEqual(paidDay.events?.map(event => event.id), ["transaction:posted-debt"]);
+    assert.equal(projection.getUnanchoredCashEvents(11, 2026).some(event => event.id.startsWith("debt-pause-paid:")), false);
+    const current = projection.getDebtMonthSettlements(11, 2026).get("late-debt")!;
+    assert.equal(current.paidAmount, 0);
+    assert.equal(current.remainingRequired, 700);
+    assert.equal(current.status, "scheduled");
+    const next = projection.getRemainingDebtPlanForMonth(11, 2026)?.allocations.filter(item => item.sourceBillId === "late-debt");
+    assert.deepEqual(next?.map(item => [item.date, item.amount]), [["2026-12-28", 700]]);
+    const prior = projection.getDebtMonthSettlements(10, 2026).get("late-debt")!;
+    assert.equal(prior.paidAmount, 695.6);
+    assert.equal(prior.remainingRequired, 0);
+    assert.equal(prior.status, "settled");
+    assert.equal(projection.getCashFlow(11, 2026).totalBillsDue, 700);
+    assert.equal(projection.getCashFlow(11, 2026).totalPaid, 0, "the old cycle's paid amount stays in its occurrence month");
+    assert.equal(projection.getCashFlow(11, 2026).netTransactions, -695.6);
+    assert.deepEqual(snapshot, before, "effective override resolution must not mutate saved data");
+  }
+});
+
+test("cross-month reviewed cash stays settled through bank anchors and year boundaries", () => {
+  for (const [occurrenceDate, paidDate] of [["2026-11-28", "2026-12-01"], ["2026-12-28", "2027-01-01"], ["2027-01-28", "2026-12-01"]]) {
+    const snapshot = crossMonthDebtPostingFixture(occurrenceDate, paidDate);
+    const month = Number(paidDate.slice(5, 7)) - 1, year = Number(paidDate.slice(0, 4));
+    const anchorDate = `${paidDate.slice(0, 7)}-03`;
+    snapshot.accounts = [{ id: "manual", name: "Checking", account_type: "checking",
+      current_balance: 10000, balance_as_of: anchorDate, is_active: true, created_at: "2026-01-01" }];
+    const projection = createFinancialProjection(snapshot, { now: new Date(`${anchorDate}T12:00:00Z`), timeZone: "UTC" });
+    const days = projection.getDailyBalances(month, year);
+    assert.equal(days[2].balance, 10000, `${occurrenceDate}: paid cash is already in the anchor`);
+    assert.equal(days.at(-1)?.balance, 9300, `${occurrenceDate}: native cycle still reserves 700`);
+    assert.equal(days[0].events?.some(event => event.id.startsWith("debt-pause-paid:")), false);
+    assert.equal(projection.getDebtMonthSettlements(month, year).get("late-debt")?.remainingRequired, 700);
+    const reviewedMonth = Number(occurrenceDate.slice(5, 7)) - 1, reviewedYear = Number(occurrenceDate.slice(0, 4));
+    assert.equal(projection.getDebtMonthSettlements(reviewedMonth, reviewedYear).get("late-debt")?.remainingRequired, 0);
+  }
+});
+
+test("cross-month posting preserves independent planned debt and custom amount edits", () => {
+  for (const plan of [{ custom_amount: 850 }, { planned_debt_amount: 900 }]) {
+    const snapshot = crossMonthDebtPostingFixture();
+    snapshot.bills[0].include_in_snowball = true;
+    Object.assign(snapshot.overrides[0], plan);
+    const projection = createFinancialProjection(snapshot, { now: new Date("2026-12-03T12:00:00Z"), timeZone: "UTC" });
+    assert.equal(projection.getDebtMonthSettlements(11, 2026).get("late-debt")?.paidAmount, 0);
+    const allocations = projection.getRemainingDebtPlanForMonth(11, 2026)?.allocations.filter(item => item.targetBillId === "late-debt") ?? [];
+    assert.equal(allocations.reduce((sum, item) => sum + item.amount, 0), plan.planned_debt_amount ?? plan.custom_amount);
+  }
+});
+
+test("multiple late payments do not reuse a payment-derived custom amount for the next cycle", () => {
+  const snapshot = crossMonthDebtPostingFixture();
+  snapshot.transactions = [400, 295.6].map((amount, index) => ({ ...snapshot.transactions[0],
+    id: `posted-${index}`, date: `2026-12-0${index + 1}`, amount: -amount,
+    review_allocations: [{ ...snapshot.transactions[0].review_allocations![0], amount }] }));
+  Object.assign(snapshot.overrides[0], { custom_amount: 295.6, paid_date: "2026-12-02" });
+  const projection = createFinancialProjection(snapshot, { now: new Date("2026-12-03T12:00:00Z"), timeZone: "UTC" });
+  assert.equal(projection.getDailyBalances(11, 2026)[0].net, -400);
+  assert.equal(projection.getDailyBalances(11, 2026)[1].net, -295.6);
+  assert.equal(projection.getAmount(snapshot.bills[0], 11, 2026), 700);
+  assert.equal(projection.getDebtMonthSettlements(10, 2026).get("late-debt")?.remainingRequired, 0);
+  assert.equal(projection.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, 700);
+});
+
+test("a late partial payment keeps its old-cycle remainder and the new cycle independent", () => {
+  const snapshot = crossMonthDebtPostingFixture();
+  snapshot.transactions[0].amount = -400;
+  Object.assign(snapshot.transactions[0].review_allocations![0], { amount: 400, settlement: "partial" });
+  Object.assign(snapshot.overrides[0], { paid_amount: 400, actual_amount: 400, custom_amount: undefined });
+  const projection = createFinancialProjection(snapshot, { now: new Date("2026-12-03T12:00:00Z"), timeZone: "UTC" });
+  const previous = projection.getDebtMonthSettlements(10, 2026).get("late-debt")!;
+  assert.equal(previous.paidAmount, 400);
+  assert.equal(previous.remainingRequired, 300);
+  assert.equal(previous.status, "partial");
+  assert.equal(projection.getDebtMonthSettlements(11, 2026).get("late-debt")?.remainingRequired, 700);
+  const events = projection.getUnanchoredCashEvents(11, 2026);
+  assert.equal(events.filter(event => event.id === "transaction:posted-debt").length, 1);
+  assert.equal(events.some(event => event.id.startsWith("debt-pause-paid:")), false);
+});
+
+test("same-month partial reviews and unmatched legacy paid cash keep their authority", () => {
+  const partial = crossMonthDebtPostingFixture("2026-12-28");
+  partial.transactions[0].amount = -400;
+  Object.assign(partial.transactions[0].review_allocations![0], { amount: 400, settlement: "partial" });
+  Object.assign(partial.overrides[0], { paid_amount: 400, actual_amount: 400, custom_amount: undefined });
+  const clock = { now: new Date("2026-12-03T12:00:00Z"), timeZone: "UTC" };
+  const reviewed = createFinancialProjection(partial, clock);
+  assert.equal(reviewed.getDebtMonthSettlements(11, 2026).get("late-debt")?.remainingRequired, 300);
+  assert.equal(reviewed.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, 300);
+  assert.equal(reviewed.getDailyBalances(11, 2026)[0].net, -400);
+
+  const manual = crossMonthDebtPostingFixture();
+  manual.transactions = [];
+  Object.assign(manual.overrides[0], { paid_amount: 700, actual_amount: 700, custom_amount: undefined });
+  const legacy = createFinancialProjection(manual, clock);
+  assert.equal(legacy.getDebtMonthSettlements(11, 2026).get("late-debt")?.remainingRequired, 0);
+  assert.equal(legacy.getDailyBalances(11, 2026)[0].net, -700);
+  assert.equal(legacy.getDailyBalances(11, 2026)[0].events?.filter(event => event.id.startsWith("debt-pause-paid:")).length, 1);
+});
+
 test("yearly bills reserve the full anniversary amount and ignore off-month due overrides", () => {
   const snapshot = bankObligationFixture("2026-11-01");
   snapshot.bills[0] = { ...snapshot.bills[0], frequency: "yearly", amount: 1200, due_day: 15, next_payment_date: "2026-11-15", start_date: "2026-11-15" };

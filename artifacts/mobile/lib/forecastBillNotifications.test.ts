@@ -27,13 +27,26 @@ function fromEvents(events: FinancialEvent[], options: { today?: string; bills?:
 }
 const payment = (occurrenceDate: string, amount: number, settlement: "partial" | "full" = "partial"): Transaction => ({ id: `payment:${occurrenceDate}`, date: occurrenceDate, amount: -amount, note: "Utility", category: "Utilities", linked_bill_id: "utility", source: "plaid", review_status: "matched", review_resolution: "bill", matched_occurrence_date: occurrenceDate, review_allocations: [{ type: "bill", targetId: "utility", occurrenceDate, amount, plannedAmount: 50, settlement }] });
 
-test("Tesla reminder matches grouped Forecast: required4.40 plus targeted extra695.60 is700 on moved date", () => {
+test("a prior-cycle payment does not reduce the next exact planned debt amount or its reminder", () => {
   const data = snapshot({ bills: [debt], overrides: [{ id: "sep-plan", bill_id: debt.id, month: 8, year: 2026, planned_debt_amount: 1395.60, paid_amount: 695.60, actual_amount: 695.60, paid_date: "2026-09-01" }], billDateMoves: [{ id: "move", bill_id: debt.id, from_date: "2026-09-28", to_date: "2026-09-30", created_at: "2026-09-20" }], transactions: [{ ...payment("2026-08-28", 695.60, "full"), id: "prior-cycle", date: "2026-09-01", linked_bill_id: debt.id, matched_occurrence_date: "2026-08-28", review_allocations: [{ type: "bill", targetId: debt.id, occurrenceDate: "2026-08-28", amount: 695.60, plannedAmount: 700, settlement: "full" }] }] });
+  data.transactions[0].plaid_account_id = "checking-1";
+  data.transactionAccountIdentities = [{ id: "checking", name: "Checking", current_balance: 0,
+    plaid_account_id: "checking-1", account_type: "depository", account_subtype: "checking", is_active: true }];
   const { projection, notifications } = reminders(data);
   const dateEvents = projection.getDailyBalances(8, 2026).find(day => day.day === 30)!.events!;
-  assert.deepEqual(dateEvents.filter(item => item.kind === "debt_payment").map(item => -item.amount).sort((a, b) => a - b), [4.4, 695.6]);
-  assert.equal(calendarVisibleForecastEvents(dateEvents).find(item => item.debtTargetBillId === debt.id)!.amount, -700);
-  assert.equal(notifications.length, 1); assert.equal(notifications[0].id, "bill-due:tesla:2026-09-30"); assert.match(notifications[0].body, /^\$700\.00 is planned/);
+  // The saved exact plan applies to September's occurrence. August's reviewed
+  // payment cannot reduce September's lender requirement or its planned extra.
+  assert.deepEqual(dateEvents.filter(item => item.kind === "debt_payment").map(item => -item.amount).sort((a, b) => a - b), [695.6, 700]);
+  assert.equal(calendarVisibleForecastEvents(dateEvents).find(item => item.debtTargetBillId === debt.id)!.amount, -1395.6);
+  const previous = projection.getDebtMonthSettlements(7, 2026).get(debt.id)!;
+  assert.equal(previous.status, "settled"); assert.equal(previous.paidAmount, 695.6); assert.equal(previous.remainingRequired, 0);
+  const current = projection.getDebtMonthSettlements(8, 2026).get(debt.id)!;
+  assert.equal(current.paidAmount, 0); assert.equal(current.remainingRequired, 700);
+  const posted = projection.getUnanchoredCashEvents(8, 2026).filter(item => item.date === "2026-09-01");
+  assert.equal(posted.reduce((sum, item) => sum + item.amount, 0), -695.6);
+  assert.equal(posted.filter(item => item.sourceType === "transaction").length, 1);
+  assert.equal(posted.some(item => item.id.startsWith("debt-pause-paid:")), false);
+  assert.equal(notifications.length, 1); assert.equal(notifications[0].id, "bill-due:tesla:2026-09-30"); assert.match(notifications[0].body, /^\$1,395\.60 is planned/);
   assert.equal(notifications[0].title, "Tesla is due tomorrow"); assert.deepEqual(notifications[0].params, { view: "debt" });
 });
 

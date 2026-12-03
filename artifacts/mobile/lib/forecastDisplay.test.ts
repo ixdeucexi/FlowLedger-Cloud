@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import ts from "typescript";
 
-import { buildDayForecastFloPrompt, calendarVisibleForecastEvents, combineSameDayDebtPaymentEvents, dedupeSameDayBillEvents, debtPaymentStatusLabel, deriveCarriedForwardReserves, formatForecastDateLabel, forecastItemBadgeLabel, forecastItemTypeLabel, formatCalendarBalance, formatCompactCalendarAmount, groupForecastEvents, lowestForecastDate, plannedDebtEditorParams } from "./forecastDisplay";
+import { buildDayForecastFloPrompt, calendarVisibleForecastEvents, combineSameDayDebtPaymentEvents, dedupeSameDayBillEvents, debtPaymentStatusLabel, deriveCarriedForwardReserves, formatForecastDateLabel, forecastItemBadgeLabel, forecastItemTypeLabel, formatCalendarBalance, formatCompactCalendarAmount, groupForecastEvents, isFinalizedDebtPaymentCash, lowestForecastDate, plannedDebtEditorParams } from "./forecastDisplay";
 import type { FinancialEvent } from "./forecast";
 
 const event = (overrides: Partial<FinancialEvent> & Pick<FinancialEvent, "id" | "sourceType" | "sourceId" | "kind" | "date" | "amount" | "status">): FinancialEvent => ({
@@ -215,6 +216,44 @@ test("a canonical child opens the editor for its source debt and occurrence", ()
   });
   assert.deepEqual(plannedDebtEditorParams(rolloverChild), { billId: "camera", date: "2026-08-11" });
   assert.equal(plannedDebtEditorParams({ ...rolloverChild, debtPlanSource: "saved_extra" }), undefined);
+});
+
+test("recorded finalized debt cash stays paid and separate from editable same-day plans", () => {
+  const paid = event({ id: "debt-pause-paid:debt:2026-12-28", sourceType: "extra_payment",
+    sourceId: "debt", date: "2026-12-01", kind: "debt_payment", amount: -80,
+    status: "finalized", debtPlanSource: "canonical", debtTargetBillId: "debt" });
+  const planned = { ...paid, id: "debt-plan:required", amount: -100, status: "scheduled" as const };
+  assert.equal(isFinalizedDebtPaymentCash(paid), true);
+  assert.equal(plannedDebtEditorParams(paid), undefined, "paid cash cannot edit a future obligation");
+  assert.equal(isFinalizedDebtPaymentCash(planned), false);
+  assert.deepEqual(plannedDebtEditorParams(planned), { billId: "debt", date: "2026-12-01" });
+  assert.deepEqual(calendarVisibleForecastEvents([paid, planned]).map(item => [item.id, item.amount]), [
+    [paid.id, -80], [planned.id, -100],
+  ], "a paid amount must not merge into a still-planned payment");
+  assert.equal(isFinalizedDebtPaymentCash({ ...paid, id: "confirmed-future-plan" }), false);
+  const monthly = readFileSync(path.resolve(process.cwd(), "app/(tabs)/monthly.tsx"), "utf8");
+  assert.match(monthly, /const applied = payment\.event\.status === "applied" \|\| isFinalizedDebtPaymentCash\(payment\.event\)/);
+});
+
+test("desktop recorded debt history cannot fall through into a new payment editor", () => {
+  const monthly = readFileSync(path.resolve(process.cwd(), "app/(tabs)/monthly.tsx"), "utf8");
+  const handler = monthly.slice(monthly.indexOf("  const openDesktopCalendarEvent ="), monthly.indexOf("  const webTopPad ="));
+  const effects: string[] = [];
+  const open = new Function("isFinalizedDebtPaymentCash", "Haptics", "openPlannedDebtPaymentEditor", "selectCalendarDate", "setSnowballModalVisible",
+    ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nreturn openDesktopCalendarEvent;")(
+    isFinalizedDebtPaymentCash,
+    { impactAsync: () => effects.push("haptic"), ImpactFeedbackStyle: { Light: "light" } },
+    () => false, () => effects.push("close-day"), () => effects.push("new-payment"),
+  );
+  const historical = event({ id: "debt-pause-paid:debt:2026-12-28", sourceType: "extra_payment",
+    sourceId: "debt", date: "2026-12-01", kind: "debt_payment", amount: -80,
+    status: "finalized", debtPlanSource: "canonical", debtTargetBillId: "debt" });
+  open(historical);
+  assert.deepEqual(effects, [], "recorded cash has no payment-edit side effect");
+  open({ ...historical, id: "saved-extra-plan", status: "planned", debtPlanSource: "saved_extra" });
+  assert.deepEqual(effects, ["haptic", "close-day", "new-payment"], "a genuine saved extra still opens its editor");
+  const desktop = readFileSync(path.resolve(process.cwd(), "components/desktop/DesktopCalendarPage.tsx"), "utf8");
+  assert.match(desktop, /const canOpen = event\.sourceType !== "reconciliation" && !isFinalizedDebtPaymentCash\(event\)/);
 });
 
 test("planned badges name the money type while real statuses stay intact", () => {

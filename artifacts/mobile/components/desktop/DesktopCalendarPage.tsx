@@ -27,7 +27,7 @@ import {
   type DesktopCalendarEventKind,
 } from "@/lib/desktopCalendar";
 import type { FinancialEvent } from "@/lib/forecast";
-import { calendarVisibleForecastEvents, deriveCarriedForwardReserves, formatEventStatus } from "@/lib/forecastDisplay";
+import { calendarVisibleForecastEvents, deriveCarriedForwardReserves, formatEventStatus, isFinalizedDebtPaymentCash } from "@/lib/forecastDisplay";
 import { calendarBalanceIsVisible } from "@/lib/dailyCheckingClose";
 import { openCalendarMonthCells } from "@/lib/openCalendarWeeks";
 
@@ -462,7 +462,7 @@ function SelectedDayPanel({
               overdueBillOccurrenceKeys,
             );
             const tone = eventTone(kind, calendarColors);
-            const canOpen = event.sourceType !== "reconciliation";
+            const canOpen = event.sourceType !== "reconciliation" && !isFinalizedDebtPaymentCash(event);
             return (
               <Pressable
                 key={event.id}

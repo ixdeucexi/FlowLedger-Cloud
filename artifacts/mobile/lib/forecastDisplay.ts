@@ -147,12 +147,19 @@ export function dedupeSameDayBillEvents(events: FinancialEvent[] = []): Financia
   });
 }
 
+/** These finalized events are recorded paid cash, not editable future plans. */
+export function isFinalizedDebtPaymentCash(event: FinancialEvent): boolean {
+  return event.status === "finalized" && event.kind === "debt_payment"
+    && event.sourceType === "extra_payment" && event.debtPlanSource === "canonical"
+    && event.id.startsWith("debt-pause-paid:");
+}
+
 /** Combines same-debt, same-date canonical and saved-extra rows for display only. */
 export function combineSameDayDebtPaymentEvents(events: FinancialEvent[] = []): FinancialEvent[] {
   const groups = new Map<string, { firstIndex: number; events: FinancialEvent[] }>();
   events.forEach((event, index) => {
     const isDebtPayment = event.kind === "debt_payment" || event.sourceType === "extra_payment";
-    const key = isDebtPayment && event.debtTargetBillId
+    const key = isDebtPayment && event.debtTargetBillId && !isFinalizedDebtPaymentCash(event)
       ? `${event.date}:${event.debtTargetBillId}`
       : `event:${index}:${event.id}`;
     const group = groups.get(key) ?? { firstIndex: index, events: [] };
@@ -284,7 +291,8 @@ export function describeForecastEvent(event: FinancialEvent): ForecastEventDispl
 }
 
 export function plannedDebtEditorParams(event: FinancialEvent): { billId: string; date: string } | undefined {
-  if (event.sourceType !== "extra_payment" || event.debtPlanSource !== "canonical" || !event.sourceId || !event.date) return undefined;
+  if (event.sourceType !== "extra_payment" || event.debtPlanSource !== "canonical" || !event.sourceId || !event.date
+    || isFinalizedDebtPaymentCash(event)) return undefined;
   return { billId: event.sourceId, date: event.date };
 }
 
