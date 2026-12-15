@@ -171,6 +171,11 @@ export function safeLocalDateInTimeZone(date: Date, timeZone: string): string {
   }
 }
 
+function oncePerProjection<T extends object>(compute: () => T) {
+  let value: T | undefined;
+  return () => value ??= compute();
+}
+
 /** Canonical read-only projection, extracted unchanged from BudgetContext. */
 export function createFinancialProjection(
   snapshot: FinancialProjectionSnapshot,
@@ -196,9 +201,10 @@ export function createFinancialProjection(
   const forecastAccounts = buildForecastAccountCatalog({ accounts, bankAccounts: transactionAccountIdentities, timeZone: options.timeZone });
   const resolveEventAccount = createEventForecastAccountResolver(snapshot, forecastAccounts);
   const accountTypes = new Map(forecastAccounts.map(row => [row.ref, row.type]));
+  const allTransactions = deletedTransactions.length ? transactions.concat(deletedTransactions) : transactions;
   let transactionById: Map<string, typeof transactions[number]> | undefined;
   const getTransaction = (id: string) => {
-    transactionById ??= new Map([...transactions, ...deletedTransactions].map(row => [row.id, row]));
+    transactionById ??= new Map(allTransactions.map(row => [row.id, row]));
     return transactionById.get(id);
   };
   const classifyCashAccount = createDepositoryTransactionAccountKindClassifier(transactionAccountIdentities);
@@ -222,20 +228,25 @@ export function createFinancialProjection(
   const householdTimeZone = options.timeZone;
   if (!Number.isFinite(now.getTime()))
     throw new Error("A valid projection clock is required");
-  const projectionAsOfDate = safeLocalDateInTimeZone(now, householdTimeZone);
-  const debtPlanAsOfMonth = projectionAsOfDate.slice(0, 7);
-  const asOfIndex = parsedMonthSerial(projectionAsOfDate);
-  if (asOfIndex === null) throw new Error("A valid projection clock is required");
-  // Treat malformed saved dates as missing, consistently with dashboard
-  // preparation. An invalid observation cannot replace a valid opening.
-  const startingIndex = parsedMonthSerial(settings.starting_balance_date);
-  const startingBalanceDate = startingIndex === null ? undefined : settings.starting_balance_date;
-  const datedAnchor = (anchor: ReturnType<typeof operatingAccountAnchor>) => {
-    const index = parsedMonthSerial(anchor?.date);
-    return anchor && index !== null ? { ...anchor, index } : null;
-  };
-  const connectedBankAnchor = datedAnchor(connectedCheckingObservedAnchor(connectedBankAccounts, householdTimeZone));
-  const bankAnchor = connectedBankAnchor ?? datedAnchor(operatingAccountAnchor(accounts.map(toAccountSnapshot)));
+  // Capture the clock immediately, but only format it for a dated read.
+  const getProjectionClock = oncePerProjection(() => {
+    const projectionAsOfDate = safeLocalDateInTimeZone(now, householdTimeZone);
+    const asOfIndex = parsedMonthSerial(projectionAsOfDate);
+    if (asOfIndex === null) throw new Error("A valid projection clock is required");
+    return { projectionAsOfDate, asOfIndex, debtPlanAsOfMonth: projectionAsOfDate.slice(0, 7) };
+  });
+  const getBalanceAnchors = oncePerProjection(() => {
+    // Ignore malformed saved dates, consistently with dashboard preparation.
+    const startingIndex = parsedMonthSerial(settings.starting_balance_date);
+    const startingBalanceDate = startingIndex === null ? undefined : settings.starting_balance_date;
+    const datedAnchor = (anchor: ReturnType<typeof operatingAccountAnchor>) => {
+      const index = parsedMonthSerial(anchor?.date);
+      return anchor && index !== null ? { ...anchor, index } : null;
+    };
+    const connectedBankAnchor = datedAnchor(connectedCheckingObservedAnchor(connectedBankAccounts, householdTimeZone));
+    const bankAnchor = connectedBankAnchor ?? datedAnchor(operatingAccountAnchor(accounts.map(toAccountSnapshot)));
+    return { startingIndex, startingBalanceDate, connectedBankAnchor, bankAnchor };
+  });
   // ─── Overrides ────────────────────────────────────────────────────────────────
   const matchedAllocationIndexes = (() =>
     buildMatchedFinancialAllocationIndexes(transactions, incomes))();
@@ -265,13 +276,9 @@ export function createFinancialProjection(
   const reviewedBillOccurrences =
     matchedAllocationIndexes.reviewedBillOccurrences;
 
-  const debtSourceCommitments = (() =>
-    debtSourceCommitmentsForDebts(
-      pendingPlanMatches,
-      pendingBankTransactions,
-      transactions,
-      bills,
-    ))();
+  const debtSourceCommitments = pendingPlanMatches.length
+    ? debtSourceCommitmentsForDebts(pendingPlanMatches, pendingBankTransactions, transactions, bills)
+    : [];
 
   const debtSourceCommitmentsByOccurrence = (() =>
     new Map(
@@ -543,7 +550,9 @@ export function createFinancialProjection(
     year: number,
   ): DatedSnowballMonthPlanResult | null => {
     const requestedIndex = projectionMonthIndex(month, year);
-    if (!settings.debtPayoffEnabled || requestedIndex === null || requestedIndex < asOfIndex) return null;
+    if (!settings.debtPayoffEnabled || requestedIndex === null) return null;
+    const { asOfIndex } = getProjectionClock();
+    if (requestedIndex < asOfIndex) return null;
     const requestedOffset = requestedIndex - asOfIndex;
     const cachedRequested = debtPlanProjectionCache[requestedOffset];
     if (cachedRequested) return cachedRequested.result;
@@ -808,7 +817,7 @@ export function createFinancialProjection(
     year: number,
   ): DatedSnowballMonthPlanResult | null => {
     const cacheKey = financialProjectionMonthCacheKey(
-      debtPlanAsOfMonth,
+      getProjectionClock().debtPlanAsOfMonth,
       month,
       year,
     );
@@ -926,17 +935,16 @@ export function createFinancialProjection(
       .filter((x) => x.days.length > 0);
 
   // ─── Cash Flow ────────────────────────────────────────────────────────────────
-  const transactionLedger = (() =>
-    buildTransactionLedger(
-      [...transactions, ...deletedTransactions],
-      transactions,
-      transactionAccountIdentities,
-      { suppressedTransactionIds: pendingManualReplacementIds(transactions, pendingPlanMatches, transactionAccountIdentities, bills) },
-    ))();
+  const suppressedTransactionIds = pendingManualReplacementIds(
+    transactions, pendingPlanMatches, transactionAccountIdentities, bills,
+  );
+  const transactionLedger = buildTransactionLedger(
+    allTransactions, transactions, transactionAccountIdentities, { suppressedTransactionIds },
+  );
 
   const cashAccountLedger = transactionAccountIdentities.some(row => row.account_type === "depository" && row.account_subtype === "savings")
-    ? buildTransactionLedger([...transactions, ...deletedTransactions], transactions, transactionAccountIdentities,
-      { includeSavings: true, suppressedTransactionIds: pendingManualReplacementIds(transactions, pendingPlanMatches, transactionAccountIdentities, bills) })
+    ? buildTransactionLedger(allTransactions, transactions, transactionAccountIdentities,
+      { includeSavings: true, suppressedTransactionIds })
     : transactionLedger;
   const forecastTransactionsByMonth = transactionLedger.cashTransactionsByMonth;
 
@@ -951,6 +959,7 @@ export function createFinancialProjection(
     ))();
 
   const buildCashFlow = (month: number, year: number): CashFlow => {
+    const { projectionAsOfDate } = getProjectionClock();
     const billMatches = matchedAllocationIndexes.bill;
     const incomeMatches = matchedAllocationIndexes.income;
     const snowballMatches = matchedAllocationIndexes.snowball;
@@ -1095,7 +1104,7 @@ export function createFinancialProjection(
     getOrComputeRevisionValue(
       cashFlowComputationCache,
       financialProjectionMonthCacheKey(
-        projectionAsOfDate,
+        getProjectionClock().projectionAsOfDate,
         month,
         year,
       ),
@@ -1113,6 +1122,8 @@ export function createFinancialProjection(
   const buildDailyBalances = (month: number, year: number, rawOnly = false, reservationAsOfDate?: string): DailyBalance[] => {
     const toIndex = projectionMonthIndex(month, year);
     if (toIndex === null) return [];
+    const { projectionAsOfDate, asOfIndex } = getProjectionClock();
+    const { startingIndex, startingBalanceDate, connectedBankAnchor, bankAnchor } = getBalanceAnchors();
     const requestedDebtPlan = getRemainingDebtPlanForMonth(month, year);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const computeMonthNet = (
@@ -1858,7 +1869,7 @@ export function createFinancialProjection(
     getOrComputeRevisionValue(
       balanceComputationCache.daily,
       financialProjectionMonthCacheKey(
-        projectionAsOfDate,
+        getProjectionClock().projectionAsOfDate,
         month,
         year,
       ),

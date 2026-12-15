@@ -56,6 +56,37 @@ test("a deleted posted bank row stays in cash history but not visible activity",
   assert.equal(ledger.visibleTransactions.length, 0);
 });
 
+test("shared and copied visibility lists preserve eligibility, suppression and duplicate ordering", () => {
+  const payment = { id: "payment", date: "2026-07-28", amount: -20, source: "plaid", plaid_account_id: "checking-1" };
+  const rows = [
+    payment,
+    { ...payment, id: "unknown", plaid_account_id: "missing" },
+    { ...payment, id: "deleted", deleted_at: "2026-07-29" },
+    { ...payment, id: "suppressed" },
+    { ...payment, amount: -50 },
+  ];
+  const options = { suppressedTransactionIds: new Set(["suppressed"]) };
+  for (const visible of [rows, [...rows], rows.map(row => ({ ...row }))]) {
+    const ledger = buildTransactionLedger(rows, visible, checking, options);
+    assert.deepEqual(ledger.visibleTransactions, [payment]);
+    assert.deepEqual(ledger.visibleCheckingTransactionsByDate.get(payment.date), [payment]);
+    assert.equal(ledger.cashByDate.get(payment.date), -40);
+    assert.deepEqual(ledger.issues.map(issue => issue.code), ["duplicate_transaction_id", "unknown_plaid_account"]);
+  }
+});
+
+test("equal-length lists with a different final row still filter visibility by ID", () => {
+  const first = { id: "first", date: "2026-07-28", amount: -20 };
+  const second = { ...first, id: "second", amount: -30 };
+  const rows = [first, second];
+  const ledger = buildTransactionLedger(rows, [first, { ...first }], checking);
+  assert.deepEqual(ledger.visibleTransactions, [first]);
+  assert.deepEqual(ledger.visibleCheckingTransactions, [first]);
+  assert.equal(ledger.cashByDate.get(first.date), -50);
+  const reordered = buildTransactionLedger(rows, [second, first], checking);
+  assert.deepEqual(reordered.visibleTransactions, rows);
+});
+
 test("transfer counts only on the checking side", () => {
   const savings = {
     id: "savings-side",

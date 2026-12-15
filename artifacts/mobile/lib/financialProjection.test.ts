@@ -942,6 +942,24 @@ for (const fixture of golden.cases) {
   });
 }
 
+test("ledger and amount reads defer the household clock and bank observation until needed", context => {
+  const snapshot = debtPreviewFixture();
+  const format = context.mock.method(Intl, "DateTimeFormat");
+  const projection = createFinancialProjection(snapshot, previewClock);
+  assert.deepEqual(projection.debtSourceCommitments, []);
+  assert.deepEqual(projection.transactionLedger.cashTransactions, []);
+  assert.equal(projection.getAmount(snapshot.bills[0], 9, 2026), 100);
+  assert.equal(format.mock.callCount(), 0);
+
+  assert.ok(projection.getDebtPlanForMonth(9, 2026));
+  assert.equal(format.mock.callCount(), 1, "the debt plan only needs the household date");
+  assert.equal(projection.getDailyBalances(9, 2026).at(-1)?.balance, 99900);
+  assert.equal(format.mock.callCount(), 2, "the first balance also needs the bank observation date");
+  assert.equal(projection.getDailyBalances(10, 2026).at(-1)?.balance, 99800);
+  projection.getCashFlow(11, 2026);
+  assert.equal(format.mock.callCount(), 2, "later months reuse the same dates");
+});
+
 test("one injected clock respects household month boundaries and does not drift", () => {
   const snapshot = structuredClone(
     golden.cases[0].snapshot,

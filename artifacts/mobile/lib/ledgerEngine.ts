@@ -181,7 +181,13 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
   const uniqueById = new Map<string, T>();
   const plaidIds = new Map<string, string>();
 
-  allTransactions.forEach(transaction => {
+  // Most snapshots have no separate hidden history. Check shallow copies
+  // during deduplication so those snapshots need no second index of IDs.
+  let sameRows = allTransactions.length === visibleTransactions.length;
+  allTransactions.forEach((transaction, index) => {
+    if (sameRows && allTransactions !== visibleTransactions && transaction !== visibleTransactions[index]) {
+      sameRows = false;
+    }
     if (uniqueById.has(transaction.id)) {
       issues.push({
         code: "duplicate_transaction_id",
@@ -205,9 +211,8 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
       }
     }
 
-    const allocations = transaction.review_allocations ?? [];
     if (
-      allocations.length > 0
+      transaction.review_allocations?.length
       && transaction.review_status !== "needs_review"
       && Math.abs(allocationTotal(transaction) - Math.abs(Number(transaction.amount) || 0)) >= CENT_TOLERANCE
     ) {
@@ -219,8 +224,9 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
     }
   });
 
-  const visibleIds = new Set<string>();
-  visibleTransactions.forEach(transaction => visibleIds.add(transaction.id));
+  const visibleIds = sameRows ? null : new Set<string>();
+  if (visibleIds) visibleTransactions.forEach(transaction => visibleIds.add(transaction.id));
+  const suppressed = options?.suppressedTransactionIds?.size ? options.suppressedTransactionIds : null;
   const classifyAccountKind = createPlaidTransactionAccountKindClassifier(
     connectedAccounts,
   );
@@ -245,8 +251,18 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
   uniqueById.forEach(transaction => {
     // Callers may consolidate an explicitly linked provisional replacement.
     // Keep the original rows outside this view for review and settlement facts.
-    if (options?.suppressedTransactionIds?.has(transaction.id)) return;
+    if (suppressed?.has(transaction.id)) return;
     const accountKind = classifyDepositoryKind?.(transaction) ?? classifyAccountKind(transaction);
+    if (accountKind === "unknown") {
+      issues.push({
+        code: "unknown_plaid_account",
+        transactionId: transaction.id,
+        detail: "Plaid transaction account identity is unavailable; cash impact was excluded.",
+      });
+    }
+    const included = accountKind === "checking" || accountKind === "savings"
+      || accountKind === "not_plaid";
+    if (!included) return;
     // Only the account eligibility changes. The existing ledger classifier
     // remains authoritative for visibility, posted history and cash timing.
     const classification = classifyCheckingLedgerTransaction(
@@ -254,13 +270,6 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
       connectedAccounts,
       accountKind === "savings" ? "checking" : accountKind,
     );
-    if (classification.accountKind === "unknown") {
-      issues.push({
-        code: "unknown_plaid_account",
-        transactionId: transaction.id,
-        detail: "Plaid transaction account identity is unavailable; cash impact was excluded.",
-      });
-    }
     if (classification.checkingForecast) {
       cashTransactions.push(transaction);
       pushIndexed(
@@ -273,9 +282,7 @@ export function buildTransactionLedger<T extends LedgerTransactionLike>(
         (cashByDate.get(transaction.date) ?? 0) + Number(transaction.amount || 0),
       );
     }
-    const included = accountKind === "checking" || accountKind === "savings"
-      || accountKind === "not_plaid";
-    if (!included || !classification.active || !visibleIds.has(transaction.id)) return;
+    if (!classification.active || (visibleIds && !visibleIds.has(transaction.id))) return;
     visible.push(transaction);
     if (classification.checkingBalance) {
       visibleChecking.push(transaction);
