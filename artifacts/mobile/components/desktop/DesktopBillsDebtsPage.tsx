@@ -30,7 +30,9 @@ import { requiredDebtPlanTotal } from "@/lib/debtPaymentPlan";
 import { debtOccurrenceProgress } from "@/lib/debtPlanDomain";
 import { activeDebtPaymentPause } from "@/lib/debtPaymentPause";
 import { localDateInTimeZone } from "@/lib/dailyCheckingClose";
-import { dateOnlyToLocalDate } from "@/lib/dateLabels";
+import { dateOnlyToLocalDate, localDateString } from "@/lib/dateLabels";
+import { billCalendarEntries, buildDesktopBillSchedule, isoDate, type DesktopBillRow as BillRow } from "@/lib/desktopBillSchedule";
+import { formatCountStatus } from "@/lib/settingsHub";
 import { useLocalDay } from "@/hooks/useLocalDay";
 import type { BillEditableBaseline, BillEditableField } from "@/lib/billEditPersistence";
 
@@ -68,10 +70,6 @@ function money(value: number) {
   });
 }
 
-function isoDate(year: number, month: number, day: number) {
-  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-}
-
 function displayDate(year: number, month: number, day: number) {
   return new Date(year, month, day, 12).toLocaleDateString(undefined, {
     month: "short",
@@ -104,22 +102,11 @@ function nextOccurrenceFor(
     for (const day of getOccurrences(bill, month, year)) {
       const date = new Date(year, month, day, 12);
       if (date >= today)
-        return { day, month, year, date, iso: isoDate(year, month, day) };
+        return { day, month, year, date, iso: localDateString(date) };
     }
   }
   return null;
 }
-
-type BillRow = {
-  bill: Bill;
-  day: number;
-  month: number;
-  year: number;
-  date: Date;
-  iso: string;
-  amount: number;
-  paid: number;
-};
 
 export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDraft }: {
   subscriptionDraft?: AddBillInitialValues;
@@ -136,13 +123,15 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
     deleteBillMistake,
     getMonthlyBills,
     getBillOccurrencesInMonth,
-    getBillMonthlyTotal,
-    getBillEffectiveMonthlyTotal,
+    getBillOccurrenceAmount,
+    getOverride,
+    transactions,
     getPaidAmount,
     getDebtPlanForMonth,
   } = useBudget();
   const isDebt = params.view === "debt";
-  const now = useMemo(() => new Date(), []);
+  const localDay = useLocalDay();
+  const now = useMemo(() => new Date(`${localDay}T12:00:00`), [localDay]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingBill, setEditingBill] = useState<Bill | null>(null);
   useEffect(() => {
@@ -158,10 +147,8 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
   const [debtSort, setDebtSort] = useState<"snowball" | "balance" | "interest">(
     "snowball",
   );
-  const [calendarCursor, setCalendarCursor] = useState({
-    month: now.getMonth(),
-    year: now.getFullYear(),
-  });
+  const [selectedCalendar, setCalendarCursor] = useState<{ month: number; year: number } | null>(null);
+  const calendarCursor = selectedCalendar ?? { month: now.getMonth(), year: now.getFullYear() };
 
   useEffect(() => {
     if (!params.debtId) return;
@@ -172,141 +159,54 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
     router.setParams({ debtId: "", view: "debt" } as never);
   }, [bills, params.debtId, router]);
 
-  const nonDebtBills = useMemo(
-    () => bills.filter((bill) => !bill.is_debt && !bill.end_date),
-    [bills],
-  );
   const debtBills = useMemo(
     () => bills.filter((bill) => bill.is_debt),
     [bills],
   );
-  const currentMonthBills = useMemo(
-    () =>
-      getMonthlyBills(now.getMonth(), now.getFullYear()).filter(
-        (bill) => !bill.is_debt,
-      ),
-    [getMonthlyBills, now],
-  );
-
-  const currentRows = useMemo<BillRow[]>(
-    () =>
-      currentMonthBills
-        .flatMap((bill) => {
-          const days = getBillOccurrencesInMonth(
-            bill,
-            now.getMonth(),
-            now.getFullYear(),
-          );
-          if (!days.length) return [];
-          const total = getBillMonthlyTotal(
-            bill,
-            now.getMonth(),
-            now.getFullYear(),
-          );
-          const paid = getPaidAmount(
-            bill.id,
-            now.getMonth(),
-            now.getFullYear(),
-          );
-          return days.map((day) => ({
-            bill,
-            day,
-            month: now.getMonth(),
-            year: now.getFullYear(),
-            date: new Date(now.getFullYear(), now.getMonth(), day, 12),
-            iso: isoDate(now.getFullYear(), now.getMonth(), day),
-            amount: total / days.length,
-            paid: paid / days.length,
-          }));
-        })
-        .sort((left, right) => left.date.getTime() - right.date.getTime()),
-    [
-      currentMonthBills,
-      getBillMonthlyTotal,
+  const { currentRows, tableRows, upcomingRows, dueNextSeven, rowsForMonth } = useMemo(
+    () => buildDesktopBillSchedule({
+      bills,
+      transactions,
+      today: localDay,
+      getMonthlyBills,
       getBillOccurrencesInMonth,
+      getBillOccurrenceAmount,
       getPaidAmount,
-      now,
-    ],
+      getOverride,
+      nextOccurrence: (bill, getDays) => nextOccurrenceFor(bill, getDays, now),
+    }),
+    [bills, transactions, localDay, getMonthlyBills, getBillOccurrencesInMonth,
+      getBillOccurrenceAmount, getPaidAmount, getOverride, now],
   );
+  const calendarRows = useMemo(() => {
+    if (billTab !== "Calendar") return [];
+    return calendarCursor.month === now.getMonth() && calendarCursor.year === now.getFullYear()
+      ? currentRows
+      : rowsForMonth(calendarCursor.month, calendarCursor.year);
+  }, [billTab, calendarCursor.month, calendarCursor.year, currentRows, now, rowsForMonth]);
 
-  const upcomingRows = useMemo<BillRow[]>(
-    () =>
-      nonDebtBills
-        .flatMap((bill) => {
-          const next = nextOccurrenceFor(bill, getBillOccurrencesInMonth, now);
-          if (!next) return [];
-          const occurrences = getBillOccurrencesInMonth(
-            bill,
-            next.month,
-            next.year,
-          );
-          const total = getBillMonthlyTotal(bill, next.month, next.year);
-          const paid = getPaidAmount(bill.id, next.month, next.year);
-          return [
-            {
-              bill,
-              ...next,
-              amount: occurrences.length ? total / occurrences.length : total,
-              paid: occurrences.length ? paid / occurrences.length : paid,
-            },
-          ];
-        })
-        .sort((left, right) => left.date.getTime() - right.date.getTime()),
-    [
-      getBillMonthlyTotal,
-      getBillOccurrencesInMonth,
-      getPaidAmount,
-      nonDebtBills,
-      now,
-    ],
-  );
-
-  const totalMonthly = currentRows.reduce((sum, row) => sum + row.amount, 0);
+  const totalMonthly = currentRows.reduce((sum, row) => sum + row.scheduledAmount, 0);
   const paidThisMonth = currentRows.reduce(
-    (sum, row) => sum + Math.min(row.amount, row.paid),
+    (sum, row) => sum + Math.min(row.scheduledAmount, row.paidAmount),
     0,
   );
-  const sevenDays = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + 7,
-    23,
-    59,
-  );
-  const dueNextSeven = upcomingRows.filter(
-    (row) => row.date <= sevenDays && row.paid + 0.005 < row.amount,
-  );
-  const remainingThisMonth = currentRows.reduce(
-    (sum, row) => sum + Math.max(0, row.amount - row.paid),
-    0,
-  );
+  const remainingThisMonth = currentRows.reduce((sum, row) => sum + row.remainingAmount, 0);
 
   const categories = useMemo(
-    () => Array.from(new Set(nonDebtBills.map((bill) => bill.category))).sort(),
-    [nonDebtBills],
+    () => Array.from(new Set(tableRows.map((row) => row.bill.category))).sort(),
+    [tableRows],
   );
-  const filteredBillRows = useMemo(
-    () =>
-      upcomingRows.filter((row) => {
-        const query = search.trim().toLowerCase();
-        const status =
-          row.paid + 0.005 >= row.amount
-            ? "Paid"
-            : row.date < now
-              ? "Overdue"
-              : "Upcoming";
-        return (
-          (!query ||
-            row.bill.name.toLowerCase().includes(query) ||
-            row.bill.category.toLowerCase().includes(query)) &&
-          (categoryFilter === "All Categories" ||
-            row.bill.category === categoryFilter) &&
-          (statusFilter === "All Status" || status === statusFilter) &&
-          (showPaid || status !== "Paid")
-        );
-      }),
-    [categoryFilter, now, search, showPaid, statusFilter, upcomingRows],
-  );
+  const filteredBillRows = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return tableRows.filter((row) =>
+      (!query ||
+        row.bill.name.toLowerCase().includes(query) ||
+        row.bill.category.toLowerCase().includes(query)) &&
+      (categoryFilter === "All Categories" || row.bill.category === categoryFilter) &&
+      (statusFilter === "All Status" || row.status === statusFilter) &&
+      (showPaid || !row.isPaid),
+    );
+  }, [categoryFilter, search, showPaid, statusFilter, tableRows]);
 
   const openBill = useCallback((bill: Bill | null) => {
     setEditingBill(bill);
@@ -408,32 +308,32 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
               <SummaryMetricCard
                 label="Total Monthly Bills"
                 value={money(totalMonthly)}
-                detail={`${currentMonthBills.length} bills`}
+                detail={formatCountStatus(new Set(currentRows.map((row) => row.bill.id)).size, "bill")}
                 icon="credit-card"
               />
               <SummaryMetricCard
                 label="Due in Next 7 Days"
                 value={money(
                   dueNextSeven.reduce(
-                    (sum, row) => sum + Math.max(0, row.amount - row.paid),
+                    (sum, row) => sum + row.remainingAmount,
                     0,
                   ),
                 )}
-                detail={`${dueNextSeven.length} bills`}
+                detail={formatCountStatus(dueNextSeven.length, "bill")}
                 icon="calendar"
                 tone="red"
               />
               <SummaryMetricCard
                 label="Paid This Month"
                 value={money(paidThisMonth)}
-                detail={`${currentRows.filter((row) => row.paid + 0.005 >= row.amount).length} payments`}
+                detail={formatCountStatus(currentRows.filter((row) => row.isPaid).length, "payment")}
                 icon="check-circle"
                 tone="green"
               />
               <SummaryMetricCard
                 label="Remaining This Month"
                 value={money(remainingThisMonth)}
-                detail={`${currentRows.filter((row) => row.paid + 0.005 < row.amount).length} payments`}
+                detail={formatCountStatus(currentRows.filter((row) => row.remainingAmount > 0).length, "payment")}
                 icon="pie-chart"
               />
             </View>
@@ -462,27 +362,17 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
                 {billTab === "Calendar" ? (
                   <BillCalendar
                     cursor={calendarCursor}
-                    onPrevious={() =>
-                      setCalendarCursor((previous) =>
-                        previous.month === 0
-                          ? { month: 11, year: previous.year - 1 }
-                          : { month: previous.month - 1, year: previous.year },
-                      )
-                    }
-                    onNext={() =>
-                      setCalendarCursor((previous) =>
-                        previous.month === 11
-                          ? { month: 0, year: previous.year + 1 }
-                          : { month: previous.month + 1, year: previous.year },
-                      )
-                    }
-                    bills={getMonthlyBills(
-                      calendarCursor.month,
-                      calendarCursor.year,
-                    ).filter((bill) => !bill.is_debt)}
-                    getOccurrences={getBillOccurrencesInMonth}
-                    getTotal={getBillEffectiveMonthlyTotal}
-                    getPaid={getPaidAmount}
+                    onPrevious={() => setCalendarCursor(
+                      calendarCursor.month === 0
+                        ? { month: 11, year: calendarCursor.year - 1 }
+                        : { month: calendarCursor.month - 1, year: calendarCursor.year },
+                    )}
+                    onNext={() => setCalendarCursor(
+                      calendarCursor.month === 11
+                        ? { month: 0, year: calendarCursor.year + 1 }
+                        : { month: calendarCursor.month + 1, year: calendarCursor.year },
+                    )}
+                    rows={calendarRows}
                     onOpenDate={(date) =>
                       router.push({
                         pathname: "/(tabs)/monthly",
@@ -568,7 +458,6 @@ function UpcomingBills({
             <Text style={[styles.upcomingHeaderText, styles.upcomingStatusColumn]}>Status</Text>
           </View>
           {rows.map((row) => {
-            const paid = row.paid + 0.005 >= row.amount;
             return (
               <Pressable
                 key={`${row.bill.id}-${row.iso}`}
@@ -592,11 +481,11 @@ function UpcomingBills({
                     {displayDate(row.year, row.month, row.day)}
                   </Text>
                 </View>
-                <Text style={[styles.upcomingAmount, styles.upcomingAmountColumn]}>{money(row.amount)}</Text>
+                <Text style={[styles.upcomingAmount, styles.upcomingAmountColumn]}>{money(row.scheduledAmount)}</Text>
                 <View style={styles.upcomingStatusColumn}>
                   <StatusBadge
-                    label={paid ? "Paid" : "Upcoming"}
-                    tone={paid ? "green" : "purple"}
+                    label={row.status}
+                    tone={row.isPaid ? "green" : "purple"}
                   />
                 </View>
               </Pressable>
@@ -617,43 +506,18 @@ function BillCalendar({
   cursor,
   onPrevious,
   onNext,
-  bills,
-  getOccurrences,
-  getTotal,
-  getPaid,
+  rows,
   onOpenDate,
 }: {
   cursor: { month: number; year: number };
   onPrevious: () => void;
   onNext: () => void;
-  bills: Bill[];
-  getOccurrences: (bill: Bill, month: number, year: number) => number[];
-  getTotal: (bill: Bill, month: number, year: number) => number;
-  getPaid: (billId: string, month: number, year: number) => number;
+  rows: BillRow[];
   onOpenDate: (date: string) => void;
 }) {
   const firstDay = new Date(cursor.year, cursor.month, 1).getDay();
   const days = new Date(cursor.year, cursor.month + 1, 0).getDate();
-  const entries = useMemo(() => {
-    const map = new Map<number, { amount: number; paid: boolean }>();
-    bills.forEach((bill) => {
-      const occurrenceDays = getOccurrences(bill, cursor.month, cursor.year);
-      const perOccurrence = occurrenceDays.length
-        ? getTotal(bill, cursor.month, cursor.year) / occurrenceDays.length
-        : 0;
-      const paidPer = occurrenceDays.length
-        ? getPaid(bill.id, cursor.month, cursor.year) / occurrenceDays.length
-        : 0;
-      occurrenceDays.forEach((day) => {
-        const existing = map.get(day) ?? { amount: 0, paid: true };
-        map.set(day, {
-          amount: existing.amount + perOccurrence,
-          paid: existing.paid && paidPer + 0.005 >= perOccurrence,
-        });
-      });
-    });
-    return map;
-  }, [bills, cursor.month, cursor.year, getOccurrences, getPaid, getTotal]);
+  const entries = useMemo(() => billCalendarEntries(rows), [rows]);
   return (
     <DesktopCard style={styles.overviewCard}>
       <CardHeader
@@ -776,8 +640,6 @@ function BillsTable({
       </View>
       {rows.length ? (
         rows.map((row) => {
-          const paid = row.paid + 0.005 >= row.amount;
-          const overdue = !paid && row.date < new Date();
           return (
             <Pressable
               key={`${row.bill.id}-${row.iso}`}
@@ -795,15 +657,15 @@ function BillsTable({
                 {displayDate(row.year, row.month, row.day)}
               </Text>
               <Text style={[table.cellStrong, styles.colAmount]}>
-                {money(row.amount)}
+                {money(row.scheduledAmount)}
               </Text>
               <Text style={[table.cellText, styles.colFrequency]}>
                 {frequencyLabel(row.bill)}
               </Text>
               <View style={styles.colStatus}>
                 <StatusBadge
-                  label={paid ? "Paid" : overdue ? "Overdue" : "Upcoming"}
-                  tone={paid ? "green" : overdue ? "red" : "purple"}
+                  label={row.status}
+                  tone={row.isPaid ? "green" : row.status === "Overdue" ? "red" : "purple"}
                 />
               </View>
             </Pressable>

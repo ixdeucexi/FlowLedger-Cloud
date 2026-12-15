@@ -1,5 +1,22 @@
 # Security maintenance
 
+## December 15, 2026 scan
+
+Production dependency findings fell from 34 to 7. Updates cover
+`cross-spawn` 7.1.2, `ws` 6.2.8, 7.5.15 and 8.23.2, `node-forge` 1.4.4,
+`terser` 5.51.4 and `tar` 8.1.8. The remaining findings are five moderate
+Glob and Minimatch advisories and the two pre-existing high-severity
+`image-size` exceptions described below. The audit policy and minimum
+release age are unchanged.
+
+The tar upgrade is limited to the two installed Expo CLI versions and
+EAS CLI 20. The patches in `patches/` adapt the Expo input stream and
+the EAS directory permissions and metadata readers to tar 8. When
+upgrading the CLIs, check for upstream support before carrying these
+patches forward. Run `node --test scripts/cli-tar-compatibility.test.cjs`
+to check project archives, file filtering, checksums, permissions and
+template name substitutions.
+
 ## November 11, 2026 scan
 
 Compatible scoped overrides now resolve `node-forge` **1.4.3**,

@@ -91,18 +91,20 @@ function freeze<T>(value: T): T {
 // Exercise the actual Forecast and UI-reference boundary: future allocations
 // credit freed source money to a different target, and carry rows retain their
 // original occurrence provenance. Synthetic source schedules miss both facts.
-function realFixture(options: { asof?: string; amount?: number; balance?: number; largeBalance?: number; apr?: number; frequency?: "monthly" | "weekly" | "biweekly"; single?: boolean; pending?: boolean; override?: number; boost?: number; savedDate?: string } = {}) {
+function realFixture(options: { asof?: string; amount?: number; balance?: number; largeBalance?: number; apr?: number; frequency?: "monthly" | "weekly" | "biweekly"; single?: boolean; pending?: boolean; override?: number; boost?: number; savedDate?: string; novemberPayment?: "skip" | "move"; futurePause?: boolean; excludeSmall?: boolean; largeAmount?: number } = {}) {
   const asof = options.asof ?? "2026-10-01";
   const snapshot = structuredClone(golden.cases[0].snapshot) as unknown as FinancialProjectionSnapshot;
   const template = snapshot.bills[0];
   snapshot.bills = [{ ...template, id: "small", name: "Small", is_debt: true, balance: options.balance ?? 70,
-    amount: options.amount ?? 100, interest_rate: options.apr ?? 0, due_day: 15, include_in_snowball: true,
+    amount: options.amount ?? 100, interest_rate: options.apr ?? 0, due_day: 15, include_in_snowball: !options.excludeSmall,
     snowball_minimum_boost: options.boost ?? 0, frequency: options.frequency ?? "monthly",
     ...(options.frequency && options.frequency !== "monthly" ? { day_of_week: 5, next_payment_date: "2026-10-02" } : {}) }];
   if (!options.single) snapshot.bills.push({ ...template, id: "large", name: "Large", is_debt: true, balance: options.largeBalance ?? 3000,
-    amount: 50, interest_rate: 0, due_day: 20, include_in_snowball: true, snowball_minimum_boost: 0 });
+    amount: options.largeAmount ?? 50, interest_rate: 0, due_day: 20, include_in_snowball: true, snowball_minimum_boost: 0 });
   snapshot.incomes = []; snapshot.goals = []; snapshot.decisions = []; snapshot.transactions = [];
   snapshot.overrides = []; snapshot.billDateMoves = []; snapshot.extraPayments = []; snapshot.accounts = [];
+  if (options.novemberPayment) snapshot.billDateMoves = [{ id: "move", bill_id: "small", from_date: "2026-11-15", to_date: options.novemberPayment === "move" ? "2026-12-04" : "2026-11-15", is_skipped: options.novemberPayment === "skip", created_at: "2026-10-01" }];
+  if (options.futurePause) snapshot.bills[0].debt_payment_pauses = [{ id: "pause", start_date: "2027-04-01", resume_date: "2027-05-01", redirect_payment: false }];
   if (options.override !== undefined) snapshot.overrides = [{ id: "override", bill_id: "small", year: 2026, month: 9, planned_debt_amount: options.override, paid_amount: 0 }];
   if (options.savedDate) snapshot.extraPayments = [{ id: "saved", month: Number(options.savedDate.slice(5, 7)) - 1, year: Number(options.savedDate.slice(0, 4)), amount: 100, payment_date: options.savedDate,
     allocations: [{ billId: options.single ? "small" : "large", billName: options.single ? "Small" : "Large", payment: 100, balanceBefore: 3000, balanceAfter: 2900, paidOff: false }],
@@ -136,6 +138,50 @@ function datedAllocations(value: PlanSimulationBaseline | ReturnType<typeof run>
   });
   return [...grouped].filter(([, amount]) => Math.abs(amount) > .005).sort(([a], [b]) => a.localeCompare(b));
 }
+
+test("an unrelated income preserves Forecast debt events even in a paired comparison or with a saved pause", () => {
+  const income: PlanSimulationChange = { id: "deposit", type: "income_once", date: "2026-10-09", amount: 10, name: "Deposit" };
+  for (const futurePause of [true, false]) {
+    const data = realFixture({ single: true, balance: 1000, novemberPayment: "skip", futurePause });
+    const compared = compareSavedPlanScenarios({ ...data, options: [
+      { key: "income", source: "On this device", draft: { name: "Deposit", horizonMonths: 3, changes: [income] } },
+      { key: "debt", source: "On this device", draft: { name: "Loan", horizonMonths: 3, changes: [{ id: "edit", type: "debt_edit", debtId: "small", amount: 80, effectiveDate: "2026-10-01" }] } },
+    ] });
+    assert.equal(compared.current.endingBalance, 9800);
+    const debtEvents = (days: PlanSimulationBaseline["days"]) => days.flatMap(day => day.events.filter(event => event.kind === "debt_payment"));
+    for (const result of [compared.options[0].result, projectPlanSimulation({ ...data, changes: [income] })]) {
+      assert.equal(result.complete, true);
+      assert.equal(result.endingBalance, 9810);
+      assert.deepEqual(debtEvents(result.days), debtEvents(data.baseline.days));
+      assert.equal(result.payoffImpactMonths, 0);
+    }
+    assert.equal(compared.options[0].result.potentialDebtFreeDate, compared.current.potentialDebtFreeDate);
+    assert.equal(compared.current.potentialDebtFreeDate, futurePause ? "2027-09" : "2027-08");
+    assert.deepEqual(compared.options[1].result.months.map(month => month.outflows), [80, 0, 80]);
+  }
+});
+
+test("a debt edit preserves cross-month moves without adding the original payment back", () => {
+  const data = realFixture({ single: true, balance: 1000, novemberPayment: "move" });
+  const result = run([{ id: "edit", type: "debt_edit", debtId: "small", amount: 120, effectiveDate: "2026-10-01" }], data);
+  assert.deepEqual(result.days.filter(day => day.outflow > 0).map(day => [day.date, day.outflow]), [
+    ["2026-10-15", 120], ["2026-12-04", 120], ["2026-12-15", 120],
+  ]);
+  assert.equal(result.potentialDebtFreeDate, "2027-06");
+});
+
+test("a stored boost on an excluded loan never funds another debt in the simulator", () => {
+  const data = realFixture({ balance: 1000, boost: 35, excludeSmall: true, largeAmount: 150 });
+  const current = run([], data);
+  assert.equal(current.endingBalance, 9250);
+  for (const [debtId, amount] of [["small", 100], ["large", 150]] as const) {
+    const result = run([{ id: "edit", type: "debt_edit", debtId, amount, effectiveDate: "2026-10-01" }], data);
+    assert.equal(result.complete, true);
+    assert.equal(result.endingBalance, 9250);
+    assert.deepEqual(datedAllocations(result), datedAllocations(data.baseline));
+    assert.equal(result.potentialDebtFreeDate, "2028-05");
+  }
+});
 
 test("real Forecast source lifecycle preserves exact dated no-op cash and full-month interest", () => {
   for (const frequency of ["monthly", "weekly", "biweekly"] as const) {

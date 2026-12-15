@@ -45,9 +45,9 @@ export function simulationCalendarSelectedDay(cells: readonly SimulationCalendar
 }
 
 /** Presentation delta, rounded to cents; balances themselves remain untouched. */
-export function simulationCalendarDifference(scenario?: CanonicalPlanSimulationDay, current?: CanonicalPlanSimulationDay): number | null {
-  if (!scenario || !current || !Number.isFinite(scenario.balance) || !Number.isFinite(current.balance)) return null;
-  const difference = Math.round((scenario.balance - current.balance) * 100);
+export function simulationCalendarDifference(scenario?: CanonicalPlanSimulationDay, current?: CanonicalPlanSimulationDay, field: "balance" | "net" = "balance"): number | null {
+  if (!scenario || !current || !Number.isFinite(scenario[field]) || !Number.isFinite(current[field])) return null;
+  const difference = Math.round((scenario[field] - current[field]) * 100);
   return difference === 0 ? 0 : difference / 100;
 }
 

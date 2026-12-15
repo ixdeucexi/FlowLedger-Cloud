@@ -34,7 +34,7 @@ import {
   type FinancialEvent,
 } from "./forecast";
 import {
-  applyBillDateMovesToOccurrenceDays,
+  applyResolvedBillDateMovesToOccurrenceDays,
   getBillOccurrenceDays,
   getEffectiveIncomeAmount,
   getIncomeOccurrenceDays,
@@ -67,6 +67,8 @@ import {
   financialProjectionMonthCacheKey,
   getOrComputeRevisionValue,
   indexRecordsByMonth,
+  parsedMonthSerial,
+  projectionMonthIndex,
 } from "./financialProjectionCache";
 import type {
   Bill,
@@ -220,6 +222,20 @@ export function createFinancialProjection(
   const householdTimeZone = options.timeZone;
   if (!Number.isFinite(now.getTime()))
     throw new Error("A valid projection clock is required");
+  const projectionAsOfDate = safeLocalDateInTimeZone(now, householdTimeZone);
+  const debtPlanAsOfMonth = projectionAsOfDate.slice(0, 7);
+  const asOfIndex = parsedMonthSerial(projectionAsOfDate);
+  if (asOfIndex === null) throw new Error("A valid projection clock is required");
+  // Treat malformed saved dates as missing, consistently with dashboard
+  // preparation. An invalid observation cannot replace a valid opening.
+  const startingIndex = parsedMonthSerial(settings.starting_balance_date);
+  const startingBalanceDate = startingIndex === null ? undefined : settings.starting_balance_date;
+  const datedAnchor = (anchor: ReturnType<typeof operatingAccountAnchor>) => {
+    const index = parsedMonthSerial(anchor?.date);
+    return anchor && index !== null ? { ...anchor, index } : null;
+  };
+  const connectedBankAnchor = datedAnchor(connectedCheckingObservedAnchor(connectedBankAccounts, householdTimeZone));
+  const bankAnchor = connectedBankAnchor ?? datedAnchor(operatingAccountAnchor(accounts.map(toAccountSnapshot)));
   // ─── Overrides ────────────────────────────────────────────────────────────────
   const matchedAllocationIndexes = (() =>
     buildMatchedFinancialAllocationIndexes(transactions, incomes))();
@@ -310,47 +326,37 @@ export function createFinancialProjection(
   ): number | undefined =>
     overridesByBillMonth.get(`${billId}:${year}-${month}`)?.custom_due_day;
 
-  const applyBillDateMovesToOccurrences = (
-    bill: Bill,
-    month: number,
-    year: number,
-    occurrences: number[],
-  ): number[] =>
-    applyBillDateMovesToOccurrenceDays(
-      bill.id,
-      month,
-      year,
-      occurrences,
-      billDateMoves,
-      bill,
-    );
+  // Resolution depends on this snapshot's edits and the bill's active range
+  // and recurrence. A scenario may pass a different bill with the same ID.
+  const resolvedMoves = new WeakMap<Bill, ReturnType<typeof resolveBillDateMoves>>();
+  const movesForBill = (bill: Bill) => {
+    let moves = resolvedMoves.get(bill);
+    if (!moves) {
+      moves = resolveBillDateMoves(bill.id, billDateMoves, bill);
+      resolvedMoves.set(bill, moves);
+    }
+    return moves;
+  };
 
   const getBillOccurrencesInMonth = (
     bill: Bill,
     month: number,
     year: number,
   ): number[] => {
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    let occ = getBillOccurrenceDays(bill, month, year);
-    const o = overridesByBillMonth.get(`${bill.id}:${year}-${month}`);
-    if (
-      o?.custom_due_day !== undefined &&
-      (bill.frequency === "monthly" || bill.frequency === "quarterly" || (bill.frequency === "yearly" && occ.length > 0))
-    ) {
-      const day = Math.min(o.custom_due_day, daysInMonth);
-      const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      occ = bill.frequency !== "yearly" || (
-        date >= (bill.next_payment_date ?? bill.start_date ?? "").slice(0, 10)
-        && (!bill.start_date || date >= bill.start_date.slice(0, 10))
-        && (!bill.end_date || date <= bill.end_date.slice(0, 10))
-      ) ? [day] : [];
-    }
-    return applyBillDateMovesToOccurrences(bill, month, year, occ);
+    // A saved due day changes the day within the series. It cannot start a
+    // new cycle outside the active dates or in a quarterly gap. Explicit
+    // occurrence moves are applied afterwards and can cross month boundaries.
+    const customDay = getCustomDueDay(bill.id, month, year);
+    const useCustomDay = customDay !== undefined && Number.isInteger(customDay) && customDay > 0 &&
+      (bill.frequency === "monthly" || bill.frequency === "quarterly" ||
+        (bill.frequency === "yearly" && getBillOccurrenceDays(bill, month, year).length > 0));
+    const occ = getBillOccurrenceDays(useCustomDay ? { ...bill, due_day: customDay } : bill, month, year);
+    return applyResolvedBillDateMovesToOccurrenceDays(month, year, occ, movesForBill(bill));
   };
 
   const getBillOccurrenceAmount = (bill: Bill, occurrenceDate: string): number => {
     const cleanDate = occurrenceDate.slice(0, 10);
-    const exception = resolveBillDateMoves(bill.id, billDateMoves, bill)
+    const exception = movesForBill(bill)
       .filter(move => !move.is_skipped
         && (move.from_date === cleanDate || move.to_date === cleanDate))
       .sort((left, right) => String(right.updated_at ?? right.created_at).localeCompare(String(left.updated_at ?? left.created_at)))[0];
@@ -528,88 +534,37 @@ export function createFinancialProjection(
     rolledPayment: number;
   }
 
-  const debtPlanProjectionCache = (() =>
-    new Map<string, DebtPlanProjectionCacheEntry>())();
+  // This revision always builds contiguous months from its household-local
+  // as-of month. Only the payoff preview has a 240-month display limit.
+  const debtPlanProjectionCache: DebtPlanProjectionCacheEntry[] = [];
 
   const getDebtPlanForMonth = (
     month: number,
     year: number,
   ): DatedSnowballMonthPlanResult | null => {
-    if (!settings.debtPayoffEnabled) return null;
-    const debtPlanAsOfMonth = safeLocalDateInTimeZone(
-      now,
-      householdTimeZone,
-    ).slice(0, 7);
-    const [startYear, startMonthNumber] = debtPlanAsOfMonth
-      .split("-")
-      .map(Number);
-    const startMonth = startMonthNumber - 1;
-    if (year < startYear || (year === startYear && month < startMonth))
-      return null;
-    const requestedKey = financialProjectionMonthCacheKey(
-      debtPlanAsOfMonth,
-      month,
-      year,
-    );
-    const cachedRequested = debtPlanProjectionCache.get(requestedKey);
+    const requestedIndex = projectionMonthIndex(month, year);
+    if (!settings.debtPayoffEnabled || requestedIndex === null || requestedIndex < asOfIndex) return null;
+    const requestedOffset = requestedIndex - asOfIndex;
+    const cachedRequested = debtPlanProjectionCache[requestedOffset];
     if (cachedRequested) return cachedRequested.result;
     const debtBills = bills.filter((bill) => bill.is_debt);
     if (!debtBills.length) return null;
     const debtBillsById = new Map(debtBills.map((bill) => [bill.id, bill]));
+    const predecessor = debtPlanProjectionCache.at(-1);
     let balances = new Map(
-      debtBills.map((bill) => [
-        bill.id,
-        Math.max(0, Number(bill.balance) || 0),
-      ]),
+      predecessor?.endingBalances ??
+        debtBills.map((bill) => [
+          bill.id,
+          Math.max(0, Number(bill.balance) || 0),
+        ] as const),
     );
     // Persisted boosts are the already-freed snowball pool. Keep that money in
     // the forecast, but feed it to the allocator as rollover so it never becomes
     // part of a creditor's required minimum.
-    let rolledPayment = snowballRolloverPlanTotal(debtBills);
-    let result: DatedSnowballMonthPlanResult | null = null;
-    let cursorMonth = startMonth;
-    let cursorYear = startYear;
-    let guard = 0;
-    // Reuse the closest completed predecessor. A September read after August
-    // no longer replays the complete August snowball projection.
-    let priorMonth = month - 1;
-    let priorYear = year;
-    if (priorMonth < 0) {
-      priorMonth = 11;
-      priorYear -= 1;
-    }
-    while (
-      priorYear > startYear ||
-      (priorYear === startYear && priorMonth >= startMonth)
-    ) {
-      const predecessor = debtPlanProjectionCache.get(
-        financialProjectionMonthCacheKey(
-          debtPlanAsOfMonth,
-          priorMonth,
-          priorYear,
-        ),
-      );
-      if (predecessor) {
-        balances = new Map(predecessor.endingBalances);
-        rolledPayment = predecessor.rolledPayment;
-        cursorMonth = priorMonth + 1;
-        cursorYear = priorYear;
-        if (cursorMonth > 11) {
-          cursorMonth = 0;
-          cursorYear += 1;
-        }
-        break;
-      }
-      priorMonth -= 1;
-      if (priorMonth < 0) {
-        priorMonth = 11;
-        priorYear -= 1;
-      }
-    }
-    while (
-      (cursorYear < year || (cursorYear === year && cursorMonth <= month)) &&
-      guard < 240
-    ) {
+    let rolledPayment = predecessor?.rolledPayment ?? snowballRolloverPlanTotal(debtBills);
+    for (let offset = debtPlanProjectionCache.length; offset <= requestedOffset; offset++) {
+      const cursorMonth = (asOfIndex + offset) % 12;
+      const cursorYear = Math.floor((asOfIndex + offset) / 12);
       const monthSettlements = getDebtMonthSettlements(cursorMonth, cursorYear);
       const cursorPrefix = `${cursorYear}-${String(cursorMonth + 1).padStart(2, "0")}`;
       const authoritativePaidByDebtId = new Map(
@@ -794,7 +749,7 @@ export function createFinancialProjection(
           - (debt.id === automaticTarget?.id && !exactPlanDebtIds.has(debt.id)
             ? Math.min(rolledPayment, rolloverAlreadyPaid) : 0),
       )]));
-      result = projectDatedSnowballMonth({
+      const result = projectDatedSnowballMonth({
         debts: debtsForMonth,
         method: settings.paymentMethod,
         month: cursorMonth,
@@ -836,27 +791,13 @@ export function createFinancialProjection(
       );
       balances = projected.balances;
       rolledPayment = projected.rolledPayment;
-      debtPlanProjectionCache.set(
-        financialProjectionMonthCacheKey(
-          debtPlanAsOfMonth,
-          cursorMonth,
-          cursorYear,
-        ),
-        {
-          result,
-          endingBalances: new Map(balances),
-          rolledPayment,
-        },
-      );
-      if (cursorYear === year && cursorMonth === month) break;
-      cursorMonth += 1;
-      if (cursorMonth > 11) {
-        cursorMonth = 0;
-        cursorYear += 1;
-      }
-      guard += 1;
+      debtPlanProjectionCache.push({
+        result,
+        endingBalances: new Map(balances),
+        rolledPayment,
+      });
     }
-    return result;
+    return debtPlanProjectionCache[requestedOffset].result;
   };
 
   const remainingDebtPlanCache = (() =>
@@ -867,7 +808,7 @@ export function createFinancialProjection(
     year: number,
   ): DatedSnowballMonthPlanResult | null => {
     const cacheKey = financialProjectionMonthCacheKey(
-      safeLocalDateInTimeZone(now, householdTimeZone).slice(0, 7),
+      debtPlanAsOfMonth,
       month,
       year,
     );
@@ -1091,7 +1032,7 @@ export function createFinancialProjection(
       : (snowballPayment?.allocations.reduce(
           (sum, allocation) =>
             sum +
-            ((hasPendingSnowballBalanceApply(snowballPayment) || snowballPaymentDate > safeLocalDateInTimeZone(now, householdTimeZone))
+            ((hasPendingSnowballBalanceApply(snowballPayment) || snowballPaymentDate > projectionAsOfDate)
               && isDebtPaymentPaused(bills.find(bill => bill.id === allocation.billId), snowballPaymentDate) ? 0 : remainingSnowballAllocationAmount(
               allocation.payment,
               snowballMatches.get(
@@ -1154,7 +1095,7 @@ export function createFinancialProjection(
     getOrComputeRevisionValue(
       cashFlowComputationCache,
       financialProjectionMonthCacheKey(
-        safeLocalDateInTimeZone(now, householdTimeZone),
+        projectionAsOfDate,
         month,
         year,
       ),
@@ -1170,16 +1111,10 @@ export function createFinancialProjection(
   }))();
 
   const buildDailyBalances = (month: number, year: number, rawOnly = false, reservationAsOfDate?: string): DailyBalance[] => {
-    const projectionAsOfDate = safeLocalDateInTimeZone(now, householdTimeZone);
+    const toIndex = projectionMonthIndex(month, year);
+    if (toIndex === null) return [];
     const requestedDebtPlan = getRemainingDebtPlanForMonth(month, year);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const connectedBankAnchor = connectedCheckingObservedAnchor(
-      connectedBankAccounts,
-      householdTimeZone,
-    );
-    const bankAnchor =
-      connectedBankAnchor ??
-      operatingAccountAnchor(accounts.map(toAccountSnapshot));
     const computeMonthNet = (
       m: number,
       y: number,
@@ -1191,7 +1126,7 @@ export function createFinancialProjection(
         : balanceComputationCache.monthNet.get(key);
       if (cached !== undefined) return cached;
       const monthPrefix = `${y}-${String(m + 1).padStart(2, "0")}`;
-      const planStartDate = settings.starting_balance_date;
+      const planStartDate = startingBalanceDate;
       const includeDate = (date: string) =>
         (!planStartDate ||
           !planStartDate.startsWith(monthPrefix) ||
@@ -1342,6 +1277,20 @@ export function createFinancialProjection(
         previousMonth,
         previousYear,
       );
+      // Cache each month's opening before adding its activity. The requested
+      // month contributes only in the daily calculation below.
+      const carryForward = (fromIndex: number, opening: number, bankAnchored: boolean) => {
+        let running = opening;
+        for (let index = fromIndex; index <= toIndex; index++) {
+          const m = index % 12;
+          const y = Math.floor(index / 12);
+          const openingKey = financialProjectionMonthCacheKey(projectionAsOfDate, m, y);
+          balanceComputationCache.carryover.set(openingKey, running);
+          if (bankAnchored) balanceComputationCache.bankAnchoredCarryover.add(openingKey);
+          if (index < toIndex) running += computeMonthNet(m, y);
+        }
+        return running;
+      };
       if (bankAnchor) {
         const [bankYear, bankMonth] = bankAnchor.date.split("-").map(Number);
         const bankMonthIndex = bankMonth - 1;
@@ -1363,37 +1312,8 @@ export function createFinancialProjection(
           }
           // The observed month owns anchoring and unpaid reserves. Seed from
           // its exact closing balance, not a date-exclusive approximation.
-          let running = buildDailyBalances(bankMonthIndex, bankYear).at(-1)?.balance ?? bankAnchor.balance;
-          let m = bankMonthIndex + 1;
-          let y = bankYear;
-          if (m > 11) {
-            m = 0;
-            y += 1;
-          }
-          balanceComputationCache.carryover.set(
-            financialProjectionMonthCacheKey(projectionAsOfDate, m, y),
-            running,
-          );
-          balanceComputationCache.bankAnchoredCarryover.add(
-            financialProjectionMonthCacheKey(projectionAsOfDate, m, y),
-          );
-          while (!(y === toYear && m === toMonth)) {
-            running += computeMonthNet(m, y);
-            m += 1;
-            if (m > 11) {
-              m = 0;
-              y += 1;
-            }
-            balanceComputationCache.carryover.set(
-              financialProjectionMonthCacheKey(projectionAsOfDate, m, y),
-              running,
-            );
-            balanceComputationCache.bankAnchoredCarryover.add(
-              financialProjectionMonthCacheKey(projectionAsOfDate, m, y),
-            );
-          }
-          balanceComputationCache.carryover.set(key, running);
-          return running;
+          const closing = buildDailyBalances(bankMonthIndex, bankYear).at(-1)?.balance ?? bankAnchor.balance;
+          return carryForward(bankAnchor.index + 1, closing, true);
         }
       }
       const previousOpening =
@@ -1404,47 +1324,8 @@ export function createFinancialProjection(
         balanceComputationCache.carryover.set(key, running);
         return running;
       }
-      let anchorM: number, anchorY: number;
-      if (settings.starting_balance_date) {
-        const [sbY, sbM] = settings.starting_balance_date
-          .split("-")
-          .map(Number);
-        anchorY = sbY;
-        anchorM = sbM - 1;
-      } else {
-        const [asOfYear, asOfMonthNumber] = projectionAsOfDate
-          .split("-")
-          .map(Number);
-        anchorM = asOfMonthNumber - 2;
-        anchorY = asOfYear;
-        if (anchorM < 0) {
-          anchorM = 11;
-          anchorY -= 1;
-        }
-      }
-      if (toYear < anchorY || (toYear === anchorY && toMonth < anchorM))
-        return 0;
-      if (toYear === anchorY && toMonth === anchorM) {
-        balanceComputationCache.carryover.set(key, settings.starting_balance);
-        return settings.starting_balance;
-      }
-      let running = settings.starting_balance;
-      let m = anchorM,
-        y = anchorY;
-      while (!(y === toYear && m === toMonth)) {
-        running += computeMonthNet(m, y);
-        m += 1;
-        if (m > 11) {
-          m = 0;
-          y += 1;
-        }
-        balanceComputationCache.carryover.set(
-          financialProjectionMonthCacheKey(projectionAsOfDate, m, y),
-          running,
-        );
-      }
-      balanceComputationCache.carryover.set(key, running);
-      return running;
+      const anchorIndex = startingIndex ?? asOfIndex - 1;
+      return toIndex < anchorIndex ? 0 : carryForward(anchorIndex, settings.starting_balance, false);
     };
     const carryover = rawOnly ? 0 : computeCarryover(month, year);
     const financialEvents: FinancialEvent[] = [];
@@ -1809,7 +1690,7 @@ export function createFinancialProjection(
           for (let annualYear = firstYear; annualYear <= year; annualYear += 1) {
             months.set(`${annualYear}-${annualMonth}`, { month: annualMonth, year: annualYear });
           }
-          resolveBillDateMoves(bill.id, billDateMoves, bill).forEach(move => {
+          movesForBill(bill).forEach(move => {
             const moveYear = Number(move.to_date.slice(0, 4));
             const moveMonth = Number(move.to_date.slice(5, 7)) - 1;
             months.set(`${moveYear}-${moveMonth}`, { month: moveMonth, year: moveYear });
@@ -1884,7 +1765,7 @@ export function createFinancialProjection(
         settledTransactionEventIds,
         historicalMonthOpeningBalance(
           openingBalance,
-          settings.starting_balance_date,
+          startingBalanceDate,
           `${currentMonthPrefix}-01`,
         ),
       );
@@ -1896,7 +1777,7 @@ export function createFinancialProjection(
         bankAnchor.balance,
         bankAnchor.date,
         new Set(balanceEvents.filter(event => event.status === "actual" || event.status === "finalized" || event.status === "applied").map(event => event.id)),
-        historicalMonthOpeningBalance(openingBalance, settings.starting_balance_date, `${currentMonthPrefix}-01`),
+        historicalMonthOpeningBalance(openingBalance, startingBalanceDate, `${currentMonthPrefix}-01`),
       );
       openingBalance = anchored.openingBalance;
       balanceEvents = anchored.events;
@@ -1977,7 +1858,7 @@ export function createFinancialProjection(
     getOrComputeRevisionValue(
       balanceComputationCache.daily,
       financialProjectionMonthCacheKey(
-        safeLocalDateInTimeZone(now, householdTimeZone),
+        projectionAsOfDate,
         month,
         year,
       ),

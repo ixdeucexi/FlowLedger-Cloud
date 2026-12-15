@@ -36,6 +36,26 @@ function workspaceBindings() {
   return { bindings, writes, publications, messages, device, confirm: () => confirm };
 }
 
+test("working results show negative partial projections and distinguish reaching zero from staying positive", () => {
+  const bindings = {
+    React: { createElement: (_type: unknown, _props: unknown, ...children: unknown[]) => children.flat().join("") },
+    View: "view", AppText: "text", Feather: "icon", Metric: "metric", styles: {}, useColors: () => ({}),
+    firstNegativeBalanceDay: simulator.firstNegativeBalanceDay, money: String, shortDate: String, monthLabel: String,
+  };
+  const render = new Function(...Object.keys(bindings), section("function ResultsPanel(", "function LockedPlanSimulator(") + ";return ResultsPanel;")(...Object.values(bindings));
+  const projection = (balance: number, complete = true) => ({
+    complete, days: [{ date: "2027-02-01", balance }], months: [], lowestBalance: balance, lowestBalanceDate: "2027-02-01", issues: [],
+  });
+  const baseline = projection(-1);
+  const partial = render({ baseline, scenario: projection(-2, false), safetyFloor: 0 });
+  assert.match(partial, /partial projection first falls below \$0 on 2027-02-01/);
+  assert.match(partial, /real plan first falls below \$0/);
+  const zero = render({ baseline, scenario: projection(0), safetyFloor: 0 });
+  assert.match(zero, /reaches \$0 on 2027-02-01/);
+  assert.doesNotMatch(zero, /stays positive|stays above/);
+  assert.doesNotMatch(render({ baseline, scenario: projection(10, false), safetyFloor: 0 }), /stays positive|stays above/);
+});
+
 test("Free has one usable working simulator; founder/pro and preview cloud rights remain distinct", () => {
   const script = section("export default function PlanSimulatorScreen()", "const styles =");
   for (const profile of [

@@ -20,6 +20,7 @@
     "lib/accountBalancesCard.test.ts",
     "lib/plannedTransferContext.test.ts",
     "lib/billTransferConversion.test.ts",
+    "lib/desktopBillSchedule.test.ts",
     "lib/billsTransferUi.test.ts",
     "lib/plannedAccountTransfers.test.ts",
     "lib/accountForecasts.test.ts",

@@ -1,0 +1,86 @@
+diff --git a/build/build/utils/repository.js b/build/build/utils/repository.js
+--- a/build/build/utils/repository.js
++++ b/build/build/utils/repository.js
+@@ -118,8 +118,8 @@ async function makeProjectTarballAsync(vcsClient) {
+                 // Read-only directories may have files inside them. This causes trouble on tar extraction.
+                 // Hence, we're forcing the owner write bit on directories in Windows
+                 // to avoid this issue.
+-                if (entry.type === 'Directory' && entry.stat) {
+-                    entry.stat.mode |= 0o200;
++                if (entry.type === 'Directory' && entry.mode != null) {
++                    entry.mode |= 0o200;
+                 }
+             },
+         }, ['.']);
+diff --git a/build/commands/upload.js b/build/commands/upload.js
+--- a/build/commands/upload.js
++++ b/build/commands/upload.js
+@@ -305,51 +305,23 @@ async function extractAppMetadataAsync(buildPath, platform) {
+     else {
+         // Use tar to list files in the archive
+         try {
+-            let fingerprintHashPromise;
+-            let infoPlistPromise;
+-            await tar.list({
+-                file: buildPath,
+-                // eslint-disable-next-line async-protect/async-suffix
+-                onentry: entry => {
+-                    if (entry.path.endsWith(devMenuBundlePath)) {
+-                        developmentClient = true;
+-                    }
+-                    if (entry.path.endsWith(fingerprintFilePath)) {
+-                        fingerprintHashPromise = new Promise(async (resolve, reject) => {
+-                            try {
+-                                let content = '';
+-                                for await (const chunk of entry) {
+-                                    content += chunk.toString('utf8');
+-                                }
+-                                resolve(content);
+-                            }
+-                            catch (error) {
+-                                reject(error);
+-                            }
+-                        });
+-                    }
+-                    if (entry.path.endsWith('Info.plist')) {
+-                        infoPlistPromise = new Promise(async (resolve, reject) => {
+-                            try {
+-                                const chunks = [];
+-                                for await (const chunk of entry) {
+-                                    chunks.push(chunk);
+-                                }
+-                                const content = Buffer.concat(chunks);
+-                                resolve(content);
+-                            }
+-                            catch (error) {
+-                                reject(error);
+-                            }
+-                        });
+-                    }
+-                },
+-            });
+-            if (fingerprintHashPromise !== undefined) {
+-                fingerprintHash = await fingerprintHashPromise;
+-            }
+-            if (infoPlistPromise !== undefined) {
+-                const infoPlist = (0, plist_1.parseBinaryPlistBuffer)(await infoPlistPromise);
++            let infoPlistBuffer;
++            await tar.list({
++                file: buildPath,
++                onEntry: async entry => {
++                    if (entry.path.endsWith(devMenuBundlePath)) {
++                        developmentClient = true;
++                    }
++                    if (entry.path.endsWith(fingerprintFilePath)) {
++                        fingerprintHash = await entry.text();
++                    }
++                    if (entry.path.endsWith('Info.plist')) {
++                        infoPlistBuffer = Buffer.from(await entry.bytes());
++                    }
++                },
++            });
++            if (infoPlistBuffer !== undefined) {
++                const infoPlist = (0, plist_1.parseBinaryPlistBuffer)(infoPlistBuffer);
+                 ({ simulator, appIdentifier, appName } = getInfoPlistMetadata(infoPlist));
+             }
+         }

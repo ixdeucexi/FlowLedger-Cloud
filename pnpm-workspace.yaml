@@ -83,10 +83,17 @@ onlyBuiltDependencies:
   - sharp
   - unrs-resolver
 
+# Expo SDK 54 and EAS 20 still expect tar 7 streams and directory metadata.
+# Keep these adapters paired with the exact CLI overrides below.
+patchedDependencies:
+  "@expo/cli@54.0.23": patches/expo-cli-tar8.patch
+  "@expo/cli@54.0.27": patches/expo-cli-tar8.patch
+  "eas-cli@20.0.0": patches/eas-cli-tar8.patch
+
 overrides:
   "zod@>=4.0.0 <4.6.6": "4.6.6"
   # Compatible security patches; preserve unrelated package major versions.
-  "node-forge@<1.4.3": "1.4.3"
+  "node-forge@<1.4.4": "1.4.4"
   "follow-redirects@<1.16.3": "1.16.3"
   "minimatch@>=5.0.0 <5.1.8": "5.1.8"
   "joi@>=17.0.0 <17.13.8": "17.13.8"
@@ -109,6 +116,7 @@ overrides:
   "brace-expansion@>=3.0.0 <5.0.12": "5.0.12"
   "body-parser@<2.4.0": "2.4.0"
   "compression@<1.8.2": "1.8.2"
+  "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
   "form-data@>=4.0.0 <4.0.6": "4.0.6"
   "fast-uri@<3.1.9": "3.1.9"
   "js-yaml@<4.0.0": "3.15.2"
@@ -121,13 +129,17 @@ overrides:
   "proxy-addr@<2.0.8": "2.0.8"
   "shell-quote@<1.11.0": "1.11.0"
   "source-map-js@<1.2.2": "1.2.2"
-  "tar@<=7.5.20": "7.5.21"
+  # Patched tar requires Node 22 or newer. CI and production build on Node 24.
+  "@expo/cli@54.0.23>tar": "8.1.8"
+  "@expo/cli@54.0.27>tar": "8.1.8"
+  "eas-cli@20.0.0>tar": "8.1.8"
+  "terser@>=5.0.0 <5.51.4": "5.51.4"
   "undici@<6.29.1": "6.29.1"
   "undici@>=7.0.0 <7.30.1": "7.30.1"
   "uuid@<11.1.1": "11.1.1"
-  "ws@>=6.0.0 <6.2.4": "6.2.4"
-  "ws@>=7.0.0 <7.5.11": "7.5.11"
-  "ws@>=8.0.0 <8.21.0": "8.21.1"
+  "ws@>=6.0.0 <6.2.8": "6.2.8"
+  "ws@>=7.0.0 <7.5.15": "7.5.15"
+  "ws@>=8.0.0 <8.23.2": "8.23.2"
   "yaml@>=2.0.0 <2.8.3": "2.9.0"
   # @react-native/codegen 0.81.5 references a missing generated file during
   # production Metro builds; 0.81.6 is the compatible patch release.

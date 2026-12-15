@@ -251,12 +251,21 @@ export function applyBillDateMovesToOccurrenceDays(
   moves: ScheduledBillDateMove[] = [],
   activeRange?: Pick<ScheduledBill, "start_date" | "end_date"> & Partial<ScheduledBill>,
 ): number[] {
+  return applyResolvedBillDateMovesToOccurrenceDays(
+    month, year, occurrences, resolveBillDateMoves(billId, moves, activeRange),
+  );
+}
+
+/** Use a single bill's resolved edits across all months of a projection. */
+export function applyResolvedBillDateMovesToOccurrenceDays(
+  month: number,
+  year: number,
+  occurrences: number[],
+  activeMoves: ReturnType<typeof resolveBillDateMoves>,
+): number[] {
   const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
   const dateFromDay = (day: number) => `${monthPrefix}-${String(day).padStart(2, "0")}`;
-  const activeMoves = resolveBillDateMoves(billId, moves, activeRange);
-  const kept = occurrences.filter(day => !activeMoves.some(move =>
-    move.bill_id === billId && move.from_date === dateFromDay(day)
-  ));
+  const kept = occurrences.filter(day => !activeMoves.some(move => move.from_date === dateFromDay(day)));
   const movedIn = activeMoves
     .filter(move => !move.is_skipped && move.to_date.startsWith(monthPrefix))
     .map(move => Number(move.to_date.slice(8, 10)))

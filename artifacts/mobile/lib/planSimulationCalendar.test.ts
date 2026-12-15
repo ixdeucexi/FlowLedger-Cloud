@@ -69,6 +69,15 @@ test("available month navigation sorts dates, excludes outside horizon and clamp
   assert.deepEqual(simulationCalendarMonths(simulationCalendarDays([day("invalid", 10)], "2026-01-01", "2027-12-31")), []);
 });
 
+test("a smaller deposit can reduce the day's net while earlier savings keep the closing balance ahead", () => {
+  const scenario = { ...day("2027-01-03", 950), inflow: 300, outflow: 1200, net: -900 };
+  const current = { ...day("2027-01-03", 900), inflow: 1000, outflow: 1200, net: -200 };
+  assert.equal(simulationCalendarDifference(scenario, current, "net"), -700);
+  assert.equal(simulationCalendarDifference(scenario, current, "balance"), 50);
+  assert.equal(simulationCalendarDifference(scenario, undefined, "net"), null);
+  assert.equal(simulationCalendarDifference(scenario, { ...current, net: NaN }, "net"), null);
+});
+
 test("presentation differences preserve signed cents and unavailable values", () => {
   const a = day("2026-11-15", 100.10), b = day("2026-11-15", 100.30);
   assert.equal(simulationCalendarDifference(a, b), -.20);

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
+import { isForecastCalendarMonth } from "./financialProjectionCache";
+import { isValidDateInMonth } from "./schedule";
 
 type Calendar = { month: number; year: number; selectedDate?: string };
 type Preferences = { calendar?: Calendar };
@@ -101,6 +103,8 @@ function calendar(options: {
   `, { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.React } }).outputText;
   const environment: Record<string, any> = {
     ...hooks,
+    isForecastCalendarMonth,
+    isValidDateInMonth,
     user: scope ? { id: scope[0] } : null,
     activeHousehold: scope ? { householdId: scope[1] } : null,
     routeParams: route,
@@ -175,6 +179,40 @@ test("explicit date links open the household day even when an account forecast w
   assert.equal(h.forecastAccount, null);
   assert.deepEqual(snapshot(h.value), { month: 0, year: 2027, selectedDate: "2027-01-12" });
   h.unmount();
+});
+
+test("unsupported links and fractional saved months cannot drive forecast reads", async () => {
+  const h = calendar({ warm: true, route: { openDate: "9999-01-01" } });
+  assert.deepEqual(snapshot(h.value), { month: 10, year: 2026 });
+  h.reads[0].gate.resolve(saved);
+  await h.settle();
+  assert.deepEqual(snapshot(h.value), saved.calendar, "invalid links leave valid preferences usable");
+  h.unmount();
+  for (const value of [{ month: 1.5, year: 2027 }, { month: 1, year: 2027.5 }]) {
+    const invalid = calendar({ warm: true });
+    invalid.reads[0].gate.resolve({ calendar: value });
+    await invalid.settle();
+    assert.deepEqual(snapshot(invalid.value), { month: 10, year: 2026 });
+    invalid.unmount();
+  }
+});
+
+test("forecast navigation and month search stay within the saved calendar range", () => {
+  for (const [openDate, direction] of [["2000-01-01", -1], ["2200-12-31", 1]] as const) {
+    const h = calendar({ route: { openDate } });
+    const original = snapshot(h.value);
+    assert.equal(original.selectedDate, openDate);
+    h.value.changeMonth(direction);
+    assert.deepEqual(snapshot(h.value), original);
+    h.value.openMonthSearch();
+    h.value.changeSearchYear(direction);
+    assert.equal(h.value.monthSearchYear, original.year);
+    h.value.chooseMonthFromSearch(12);
+    assert.deepEqual(snapshot(h.value), original);
+    h.value.changeMonth(-direction);
+    assert.equal(h.value.month, original.month - direction);
+    h.unmount();
+  }
 });
 
 test("late cold and warm hydration preserve newer month navigation and day selection, then persist the latest choice", async () => {

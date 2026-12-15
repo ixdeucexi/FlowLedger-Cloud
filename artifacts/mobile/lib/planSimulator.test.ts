@@ -51,6 +51,28 @@ const references = {
 };
 const metrics = { flowScore: 85, flowScoreRequiredAmountDue: 500, flowScoreRequiredAmountCovered: 500, protectedDays: 18, requiredMonthlyOutflow: 1000, forecastConfidence: "high" as const, currentDebtFreeDate: "2026-11" };
 
+test("recurring additions require an actual occurrence in the working forecast", () => {
+  const days = baselineDays();
+  const input = { baseline: { days, startDate: days[0].date, endDate: days.at(-1)!.date, openingBalance: 1000 }, references, metrics, safetyFloor: 0 };
+  for (const type of ["income_add", "bill_add"] as const) {
+    const apply = (startDate: string) => projectPlanSimulation({ ...input, changes: [{ id: "change", type, name: "Example", frequency: "monthly", amount: 20, startDate }] });
+    for (const date of ["2026-09-12", "2026-07-17"]) {
+      const result = apply(date);
+      assert.equal(result.complete, false);
+      assert.deepEqual(result.issues.map(issue => issue.changeId), ["change"]);
+      assert.match(result.issues[0].message, /forecast range/);
+      assert.equal(result.endingBalance, 2320);
+      assert.equal(result.requiredMonthlyOutflow, 1000);
+    }
+    for (const date of ["2026-07-12", "2026-08-16"]) {
+      const result = apply(date);
+      assert.equal(result.complete, true);
+      assert.equal(result.endingBalance, type === "income_add" ? 2340 : 2300);
+      assert.equal(result.requiredMonthlyOutflow, type === "income_add" ? 1000 : 1020);
+    }
+  }
+});
+
 test("strictly decodes every supported version-one change and rejects loose or duplicate definitions", () => {
   const changes: PlanSimulationChange[] = [
     { id: "1", type: "income_add", name: "Side job", amount: 100, frequency: "weekly", startDate: "2026-08-12" },

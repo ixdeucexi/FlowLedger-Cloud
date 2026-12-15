@@ -15,7 +15,7 @@ export function SavedScenarioComparison({ options, selected, onSelect, horizon, 
   const values = comparison ? [{ key: "current-plan", name: "Current plan", source: "Live Forecast", savedHorizon: null, result: comparison.current }, ...comparison.options.map(option => ({ key: option.key, name: option.draft.name, source: option.source, savedHorizon: option.draft.horizonMonths, result: option.result }))] : [];
   return <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
     <AppText accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>Compare saved scenarios</AppText>
-    <AppText style={[styles.description, { color: c.mutedForeground }]}>Choose two saved options. Save working changes first to include them. All three columns use the same current plan, start date, forecast range and safety floor. No changes are applied.</AppText>
+    <AppText style={[styles.description, { color: c.mutedForeground }]}>Choose two saved options. Save working changes first to include them. All three columns use the same current plan, start date, forecast range and safety floor. Choosing A or B leaves the Calendar on your working draft.</AppText>
     {options.length < 2 ? <AppText style={[styles.note, { color: c.mutedForeground }]}>Save at least two named scenarios to compare them with your current plan.</AppText> : null}
     {([0, 1] as const).map(index => <ScenarioOptionPicker key={index} label={`Comparison option ${index === 0 ? "A" : "B"}`} options={options.map(option => ({ key: option.key, name: option.draft.name, source: option.source }))} selectedKey={selected[index] || null} onSelect={key => onSelect(index, key)} />)}
     <AppText style={[styles.label, { color: c.mutedForeground }]}>Common comparison horizon</AppText>
@@ -25,9 +25,10 @@ export function SavedScenarioComparison({ options, selected, onSelect, horizon, 
       <AppText style={[styles.note, { color: c.mutedForeground }]}>Shared date coverage: {comparison.startDate} to {comparison.endDate}. Saved horizons are shown below and remain unchanged. Results are rebuilt from the latest records.</AppText>
       {values.map(value => { const negative = firstNegativeBalanceDay(value.result.days);return <View key={value.key} style={[styles.result, { backgroundColor: c.background, borderColor: !value.result.complete || negative ? c.warning : c.border }]}>
         <AppText style={[styles.name, { color: c.foreground }]}>{value.name}</AppText><AppText style={[styles.source, { color: c.mutedForeground }]}>{value.source}{value.savedHorizon ? ` · saved with ${value.savedHorizon} months` : ""}</AppText>
-        <AppText style={[styles.complete, { color: value.result.complete ? c.success : c.warning }]}>{value.result.complete ? "Complete for this range" : "Partial comparison — review the limitations"}</AppText>
+        <AppText style={[styles.complete, { color: value.result.complete ? c.mutedForeground : c.warning }]}>{value.result.complete ? "Calculated for this range" : "Partial comparison — review the limitations"}</AppText>
         {!value.result.complete ? value.result.issues.map((issue, index) => <AppText key={index} accessibilityRole="alert" style={[styles.note, { color: c.warning }]}>{issue.message}</AppText>) : null}
-        {negative ? <AppText accessibilityRole="alert" style={[styles.note, { color: c.destructive }]}>Below-zero warning: first below $0 on {negative.date} ({money(negative.balance)}).</AppText> : null}
+        {negative ? <AppText accessibilityRole="alert" style={[styles.note, { color: c.destructive }]}>{value.result.complete ? "This projection" : "This partial projection"} first falls below $0 on {negative.date} ({money(negative.balance)}).</AppText>
+          : value.result.complete && value.result.lowestBalance === 0 ? <AppText style={[styles.note, { color: c.warning }]}>The balance reaches $0 on {value.result.lowestBalanceDate}.</AppText> : null}
 
       </View>; })}
       {([

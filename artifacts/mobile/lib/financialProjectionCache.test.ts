@@ -245,6 +245,16 @@ test("date-sensitive projection caches roll on the next local day in the same mo
   assert.equal(computes, 2);
 });
 
+test("dashboard preparation ignores out-of-range anchors and rejects impossible month spans", () => {
+  const request = { asOfDate: "2026-08-28", targetMonth: 8, targetYear: 2026 };
+  const expected = financialProjectionPreparationMonths(request);
+  for (const date of ["0001-01-01", "2026-02-30", "2026-00-01", "9999-01-01"]) {
+    assert.deepEqual(financialProjectionPreparationMonths({ ...request, startingBalanceDate: date, observedAnchorDate: date }), expected);
+  }
+  assert.deepEqual(financialProjectionPreparationMonths({ ...request, targetYear: Infinity }), []);
+  assert.deepEqual(financialProjectionPreparationMonths({ ...request, targetMonth: 8.5 }), []);
+});
+
 test("long projection history is prepared as one canonical month per cancellable stage", () => {
   const months = financialProjectionPreparationMonths({
     asOfDate: "2026-08-28",

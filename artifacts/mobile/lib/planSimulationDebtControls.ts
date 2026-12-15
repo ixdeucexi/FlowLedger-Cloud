@@ -1,6 +1,7 @@
 import type { FinancialEvent } from "./forecast";
 import { getBillOccurrenceDays } from "./schedule";
 import { automaticDebtRolloverForMonth } from "./debtPlanDomain";
+import { snowballRolloverPlanTotal } from "./debtPaymentPlan";
 import { activeDebtPaymentPause, isDebtPaymentPaused } from "./debtPaymentPause";
 import { orderDebts, projectDatedSnowballMonth, type DatedSnowballAdditionalPayment } from "./snowball";
 import type { PlanSimulationBaseline, PlanSimulationChange, PlanSimulationDebtReference, PlanSimulationIssue, PlanSimulationReferences, PlanSimulationResult } from "./planSimulator";
@@ -142,7 +143,10 @@ export function projectControlledSimulationDebt(input: {
   const [startYear, startMonth] = input.baseline.startDate.split("-").map(Number);
   const firstPrefix = input.baseline.startDate.slice(0, 7);
   let rolledPayment = input.references.debtPayoffEnabled === false ? 0
-    : money(debts.reduce((sum, debt) => sum + Math.max(0, debt.monthlyRolloverExtra ?? 0), 0));
+    : snowballRolloverPlanTotal(debts.map(debt => ({
+      include_in_snowball: debt.included,
+      snowball_minimum_boost: debt.monthlyRolloverExtra,
+    })));
   let sequence = 0;
   const closedOn = new Map<string, string>();
 
@@ -154,6 +158,7 @@ export function projectControlledSimulationDebt(input: {
     const monthStart = prefix + "-01", firstVisible = offset === 0 ? input.baseline.startDate : monthStart;
     const keepHistory = offset === 0 && input.historicalPrincipal !== undefined;
     const paymentDates = new Map<string, readonly string[]>();
+    const paymentCounts = new Map<string, number>();
     const pauseRedirects: DatedSnowballAdditionalPayment[] = [];
     const postedPrincipal: DatedSnowballAdditionalPayment[] = [];
     const monthDebts = debts.filter(debt => (!debt.startDate || debt.startDate <= monthEnd) && (!debt.endDate || debt.endDate >= monthStart))
@@ -166,12 +171,14 @@ export function projectControlledSimulationDebt(input: {
           .filter(([groupKey, group]) => groupKey.startsWith(debt.id + ":" + prefix)
             && group.some(event => event.debtPlanAllocationKind !== "rollover"))
           .map(([, group]) => group[0].date);
-        const fullRegularDates = snapshots.length
+        // A skipped payment or a move to another month can leave a covered month
+        // empty. Only infer dates outside Forecast coverage or for new loans.
+        const coverage = debt.occurrenceCoverage;
+        const hasSchedule = snapshots.length > 0 || (coverage && prefix >= coverage.fromMonth && prefix <= coverage.throughMonth);
+        const fullRegularDates = hasSchedule
           ? snapshots.filter(item => item.regular !== false).map(item => item.date)
           : nominalDates;
-        const dates = [...new Set(snapshots.length
-          ? snapshots.filter(item => item.regular !== false).map(item => item.date)
-          : canonicalRegularDates.length ? canonicalRegularDates : nominalDates)]
+        const dates = [...new Set(!hasSchedule && canonicalRegularDates.length ? canonicalRegularDates : fullRegularDates)]
           .filter(date => date >= monthStart && active(debt, date)).sort();
         paymentDates.set(debt.id, dates);
         const required = new Map<string, number>();
@@ -213,7 +220,8 @@ export function projectControlledSimulationDebt(input: {
             paidAboveRequired += Math.max(0, settled - requiredConfigured);
           }
         });
-        const count = Math.max(0, new Set(fullRegularDates).size || nominalDates.length);
+        const count = new Set(fullRegularDates).size;
+        paymentCounts.set(debt.id, count);
         const lifecycleEdit = latestEdit(debt.id, dates[0] && dates[0] >= firstVisible ? dates[0] : firstVisible);
         return {
           ...debt,
@@ -311,14 +319,7 @@ export function projectControlledSimulationDebt(input: {
       if (!payoffDate) return debt;
       const edit = latestEdit(debt.id, payoffDate < firstVisible ? firstVisible : payoffDate);
       if (!edit) return debt;
-      const prior = byId.get(debt.id)!;
-      const originalDate = paymentDates.get(debt.id)?.[0] ?? firstVisible;
-      const originalPerOccurrence = latestEdit(debt.id, originalDate < firstVisible ? firstVisible : originalDate)?.amount ?? prior.minimum;
-      const count = originalPerOccurrence > 0.005 ? debt.minimum / originalPerOccurrence : getBillOccurrenceDays({
-        frequency: prior.frequency ?? "monthly", due_day: prior.dueDay, day_of_week: prior.dayOfWeek,
-        next_payment_date: prior.nextPaymentDate, start_date: prior.startDate, end_date: prior.endDate,
-      }, month, year).length;
-      const nextMinimum = money(edit.amount * count);
+      const nextMinimum = money(edit.amount * (paymentCounts.get(debt.id) ?? 0));
       if (Math.abs(nextMinimum - debt.minimum) <= 0.005) return debt;
       rebudget = true;
       return { ...debt, minimum: nextMinimum };

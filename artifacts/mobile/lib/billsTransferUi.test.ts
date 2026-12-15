@@ -51,13 +51,13 @@ function harness(props: any = {}, pending?: () => Promise<unknown>, component = 
     "@/lib/moneyFormInput": { parseMoneyInput, parseDecimalInput }, "@/lib/dateLabels": { addDateOnlyDays, dateOnlyToLocalDate, MONTH_NAMES },
     "@/hooks/usePrivacyAlerts": { usePrivacyAlerts: () => ({ formError: (title: string) => state.errors.push(title), alert: (title: string) => state.errors.push(title) }) },
     "@/lib/haptics": { impactAsync: () => {}, ImpactFeedbackStyle: { Medium: "medium", Light: "light" } },
-    "@/constants/colors": { radius: 12 }, "@/components/ConfirmActionModal": { ConfirmActionOverlay: () => null },
+    "@/constants/colors": { radius: 12 }, "@/components/ConfirmActionModal": { ConfirmActionOverlay: primitive("ConfirmActionOverlay") },
     "@/components/PlannedTransferModal": { PlannedTransferModal: primitive("TransferEditor") },
     "@/components/PlannedTransferOccurrenceModal": { PlannedTransferOccurrenceModal: primitive("TransferDateEditor") },
     "@/components/BillFrequencyPicker": { BillFrequencyPicker: primitive("FrequencyPicker") },
     "@/components/BillPaymentHistoryPanel": { BillPaymentHistoryPanel: primitive("BillHistory") },
     "@/components/DebtPaymentPauseModal": { DebtPaymentPauseModal: primitive("PauseEditor") },
-    "@/hooks/useDesktopExperience": { useDesktopExperience: () => false }, "@/hooks/useLocalDay": { useLocalDay: () => {} },
+    "@/hooks/useDesktopExperience": { useDesktopExperience: () => false }, "@/hooks/useLocalDay": { useLocalDay: () => "2026-11-12" },
     "@/lib/dailyCheckingClose": { localDateInTimeZone: () => "2026-11-12" },
     "@/lib/debtPaymentPause": { activeDebtPaymentPause: () => undefined }, "@/lib/desktopModal": {},
     "@/lib/billImportance": { BILL_IMPORTANCE_OPTIONS: [], normalizeBillImportance: (v: unknown) => v ?? "must" },
@@ -137,6 +137,60 @@ test("converted source Bill is history-only even if the linked transfer is soft-
   assert.match(h.text(), /Changed to transfer/); assert.ok(h.all().some(n => n.type === "BillHistory"));
   assert.ok(!h.all().some(n => ["Bill name", "More bill actions", "Change to transfer"].includes(n.props.accessibilityLabel)));
   assert.doesNotMatch(h.text(), /Update Bill|Resume payments/); assert.equal(h.state.calls.length, 0);
+});
+
+test("future end dates allow Pause while this month's cutoff allows Resume and neither allows conversion", () => {
+  for (const [end_date, action] of [["2026-12-01", "Pause"], ["2026-11-30", "Resume"], ["2026-10-31", "Resume"]]) {
+    const h = harness({ editBill: { ...sourceBill, end_date }, onResume() {}, onStopFuture() {} }, undefined, "AddBillModal");
+    h.find("More bill actions").props.onPress(); h.render();
+    h.find(`${action} ${sourceBill.name}`);
+    assert.ok(!h.all().some(n => n.props.accessibilityLabel === `${action === "Pause" ? "Resume" : "Pause"} ${sourceBill.name}`));
+    h.find("More bill actions").props.onPress(); h.render();
+    h.find("More bill settings").props.onPress(); h.render();
+    assert.ok(!h.all().some(n => n.props.accessibilityLabel === "Change to transfer"));
+    assert.equal(h.state.calls.length, 0);
+  }
+});
+
+test("choosing the end before a later start cannot save, but a same-day range can", async () => {
+  const h = harness({ initialValues: { name: "Short schedule", amount: 50 } }, undefined, "AddBillModal");
+  h.find("More bill settings").props.onPress(); h.render();
+  h.find("End Date (optional)").props.onChange("2027-01-01"); h.render();
+  h.find("Start Date (optional)").props.onChange("2027-01-02"); h.render();
+  await pressSave(h, "Add Bill");
+  assert.deepEqual(h.state.errors, ["Check bill dates"]);
+  assert.equal(h.state.calls.length, 0);
+  h.find("More bill settings").props.onPress(); h.render();
+  h.find("Start Date (optional)").props.onChange("2027-01-01"); h.render();
+  await pressSave(h, "Add Bill");
+  assert.equal(h.state.calls.length, 1);
+  assert.equal(h.state.calls[0].args[0].start_date, "2027-01-01");
+  assert.equal(h.state.calls[0].args[0].end_date, "2027-01-01");
+});
+
+test("pausing a bill with a future cutoff explains that resuming will need a new end date", () => {
+  const h = harness({ editBill: { ...sourceBill, end_date: "2027-03-01" }, onStopFuture() {} }, undefined, "AddBillModal");
+  h.find("More bill actions").props.onPress(); h.render();
+  h.find(`Pause ${sourceBill.name}`).props.onPress(); h.render();
+  const request = h.all().find(n => n.type === "ConfirmActionOverlay")?.props.request;
+  assert.match(request.message, /replaces the end date/);
+  assert.match(request.message, /set that date again/);
+  assert.equal(h.state.calls.length, 0);
+});
+
+test("editing a stopped future bill preserves its original cutoff but rejects a newly reversed date range", async () => {
+  const editBill = { ...sourceBill, start_date: "2027-01-02", end_date: "2026-11-30" };
+  const h = harness({ editBill }, undefined, "AddBillModal");
+  h.find("Bill name").props.onChangeText("Renamed"); h.render();
+  await pressSave(h, "Update Bill");
+  assert.equal(h.state.calls.length, 1);
+  assert.deepEqual(h.state.calls[0].args[1], ["name"]);
+  const edited = harness({ editBill }, undefined, "AddBillModal");
+  edited.find("More bill settings").props.onPress(); edited.render();
+  edited.find("Start Date (optional)").props.onChange("2027-01-03"); edited.render();
+  await pressSave(edited, "Update Bill");
+  assert.deepEqual(edited.state.errors, ["Check bill dates"]);
+  assert.equal(edited.state.calls.length, 0);
 });
 
 test("existing Bill editing waits for transfer status but new Bills remain available during a failed read", async () => {

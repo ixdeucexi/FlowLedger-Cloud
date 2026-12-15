@@ -95,6 +95,8 @@ export interface PlanSimulationBillReference {
 
 export interface PlanSimulationDebtReference extends SnowballDebtInput {
   debt_payment_pauses?: readonly DebtPaymentPause[];
+  /** Months resolved by Forecast, including months with no regular payments. */
+  occurrenceCoverage?: { fromMonth: string; throughMonth: string };
   /** Exact source-commitment snapshots, never month-wide paid totals. */
   occurrences?: readonly {
     date: string;
@@ -575,11 +577,13 @@ export function projectPlanSimulation(input: {
   metrics: PlanSimulationMetricsBaseline;
   safetyFloor: number;
   definitionIssue?: string | null;
+  rangeLabel?: "forecast range" | "common comparison range";
   /** Pair a baseline/old-only option with a new debt scenario's exact model. */
   useDebtControlTimeline?: boolean;
 }): PlanSimulationResult {
   const baselineDays = input.baseline.days.map(day => ({ ...day, events: day.events.map(event => ({ ...event })) }));
-  const useDebtControlTimeline = input.useDebtControlTimeline || hasSimulationDebtControls(input.changes)
+  const hasDebtChanges = hasSimulationDebtControls(input.changes);
+  const useDebtControlTimeline = input.useDebtControlTimeline || hasDebtChanges
     || input.references.debts.some(debt => (debt.debt_payment_pauses?.length ?? 0) > 0);
   const baselineControlled = useDebtControlTimeline
     ? projectControlledSimulationDebt({ baseline: input.baseline, references: input.references, changes: [] })
@@ -657,11 +661,17 @@ export function projectPlanSimulation(input: {
     .sort((left, right) => changeEffectiveDate(left).localeCompare(changeEffectiveDate(right)));
   nonDebtChanges.forEach(change => {
     switch (change.type) {
-      case "income_add": {
+      case "income_add":
+      case "bill_add": {
+        const income = change.type === "income_add";
+        let applied = false;
         recurringSimulationDates(change.startDate, input.baseline.endDate, change.frequency).forEach((date, index) => {
           if (date < input.baseline.startDate) return;
-          addEvent(simulationEvent(change, date, change.amount, "scheduled_income", change.name, index));
+          if (!addEvent(simulationEvent(change, date, income ? change.amount : -change.amount, income ? "scheduled_income" : "bill", change.name, index))) return;
+          applied = true;
+          if (!income && date.startsWith(currentMonthPrefix)) requiredMonthlyOutflow += change.amount;
         });
+        if (!applied) addIssue(change.id, `${change.name} has no scheduled occurrence in the ${input.rangeLabel ?? "forecast range"}. Check the start date or extend the range.`);
         break;
       }
       case "income_once":
@@ -677,15 +687,6 @@ export function projectPlanSimulation(input: {
           const remaining = cents(Math.max(0, change.amount - Math.max(0, event.settledOccurrenceAmount ?? 0)));
           addEvent(replacementEvent(change, event, remaining, change.amount, reference.name, index));
         });
-        break;
-      }
-      case "bill_add": {
-        const dates = recurringSimulationDates(change.startDate, input.baseline.endDate, change.frequency);
-        dates.forEach((date, index) => {
-          if (date < input.baseline.startDate) return;
-          addEvent(simulationEvent(change, date, -change.amount, "bill", change.name, index));
-        });
-        requiredMonthlyOutflow += dates.filter(date => date.startsWith(currentMonthPrefix) && date >= input.baseline.startDate).length * change.amount;
         break;
       }
       case "bill_edit":
@@ -733,7 +734,9 @@ export function projectPlanSimulation(input: {
     }
   });
 
-  const controlledDebt = useDebtControlTimeline
+  // A paired payoff timeline or an existing pause needs the shared payoff model.
+  // Only explicit debt changes should replace Forecast's dated cash events.
+  const controlledDebt = hasDebtChanges
     ? projectControlledSimulationDebt({ baseline: input.baseline, references: input.references, changes: input.changes, historicalPrincipal: baselineControlled?.historicalPrincipal })
     : undefined;
   if (controlledDebt) {
@@ -743,6 +746,8 @@ export function projectPlanSimulation(input: {
     debtAllocations.push(...controlledDebt.allocations);
     debtExtraApplied = controlledDebt.debtExtraApplied;
     requiredMonthlyOutflow += controlledDebt.addedRequiredCurrentMonth;
+  } else if (baselineControlled) {
+    issues.push(...baselineControlled.issues);
   }
   const debtChanges = input.changes
     .filter((change): change is Extract<PlanSimulationChange, { type: "debt_extra" | "debt_payoff" }> => change.type === "debt_extra" || change.type === "debt_payoff")
@@ -847,7 +852,8 @@ export function projectPlanSimulation(input: {
     requiredAmountCovered: input.metrics.flowScoreRequiredAmountCovered,
     protectedDays,
   }).score;
-  const potentialDebtFreeDate = controlledDebt ? controlledDebt.potentialDebtFreeDate : comparablePayoffDate({
+  const payoffTimeline = controlledDebt ?? baselineControlled;
+  const potentialDebtFreeDate = payoffTimeline ? payoffTimeline.potentialDebtFreeDate : comparablePayoffDate({
     baseline: input.baseline,
     references: input.references,
     scenarioExtrasByMonth,

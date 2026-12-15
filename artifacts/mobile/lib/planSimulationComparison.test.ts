@@ -14,6 +14,16 @@ test("two options and Current plan share exact range, live baseline, references,
   assert.equal(JSON.stringify([a, b]), before);assert.equal(defaultScenarioComparisonHorizon([a, b]), 12);
   const fresh = compareSavedPlanScenarios({ baseline: baseline(6000), options: [a, b], references, metrics, safetyFloor: 400 });assert.equal(fresh.current.endingBalance, 6000);assert.equal(fresh.options[0].result.endingBalance, 5900);
 });
+test("saved recurring changes use scheduled dates inside the shared forecast", () => {
+  const ongoing: SavedComparisonOption = { ...a, draft: { ...a.draft, changes: [{ id: "active", type: "income_add", name: "Earlier", frequency: "monthly", amount: 10, startDate: "2026-08-27" }] } };
+  const future: SavedComparisonOption = { ...b, draft: { ...b.draft, changes: [{ id: "future", type: "bill_add", name: "Later", frequency: "monthly", amount: 50, startDate: "2027-04-01" }] } };
+  const { options } = compareSavedPlanScenarios({ baseline: baseline(), options: [ongoing, future], references, metrics, safetyFloor: 400 });
+  assert.equal(options[0].result.complete, true);
+  assert.equal(options[0].result.endingBalance, 5060);
+  assert.equal(options[1].result.complete, false);
+  assert.deepEqual(options[1].result.issues.map(issue => issue.changeId), ["future"]);
+  assert.match(options[1].result.issues[0].message, /common comparison range/);
+});
 test("missing references, unsupported definitions, out-of-common-range dates and below-zero options remain explicit", () => {
   const out = { ...b, draft: { ...b.draft, changes: [{ id: "future", type: "income_add" as const, name: "Later", amount: 100, frequency: "monthly" as const, startDate: "2027-12-01" }] } };
   const negative = { ...a, draft: { ...a.draft, changes: [{ ...a.draft.changes[0], amount: 6000 }] } } as SavedComparisonOption;

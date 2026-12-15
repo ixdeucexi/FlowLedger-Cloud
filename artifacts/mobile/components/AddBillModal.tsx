@@ -76,7 +76,10 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   const { user } = useAuth();
   const isDesktop = useDesktopExperience();
   const { bills, categories, settings, activeHousehold, canEditHousehold, householdTimeZone, pauseDebtPayments, editDebtPaymentPause, resumeDebtPayments, forecastAccounts, accountForecastReady, selectedForecastAccountRef, plannedAccountTransfers, plannedTransfersReady, plannedTransfersError, retryBudgetLoad, demoMode } = useBudget();
-  useLocalDay();
+  const localDay = useLocalDay();
+  // Stop future payments writes the end of the local month, as in Bills.
+  const stopped = editBill?.end_date &&
+    (editBill.is_debt || editBill.end_date.slice(0, 7) <= localDay.slice(0, 7));
   const today = localDateInTimeZone(new Date(), householdTimeZone);
   const convertedPlan = editBill ? plannedAccountTransfers.find(plan => plan.source_bill_id === editBill.id) : undefined;
   const statusUnverified = Boolean(editBill && !editBill.is_debt && !demoMode && !plannedTransfersReady);
@@ -305,7 +308,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   const noun = forceDebt || isDebt ? "Debt" : "Bill";
   const conversionUnavailable = !editBill ? ""
     : editBill.is_debt || isDebt ? "Debt payments stay in your debt plan. Add a separate transfer between your cash accounts."
-    : editBill.end_date ? "This bill’s schedule has already ended. You can add a separate transfer."
+    : editBill.end_date ? "Bills with an end date can’t be converted. You can add a separate transfer."
     : editBill.is_recurring && editBill.frequency !== "monthly" ? "Changing to a transfer is available for monthly and one-time bills."
     : "";
   const openTransfer = (convert: boolean) => {
@@ -343,6 +346,15 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
     const parsedRate = interestRate.trim() ? parseDecimalInput(interestRate, 4) : 0;
     if (parsedAmount === null || parsedAmount <= 0 || (isDebt && (parsedBalance === null || parsedRate === null))) { setMoreSettingsVisible(false); privacyAlerts.formError("Check bill amounts", "Enter valid nonnegative amounts. Payment and balance allow up to two decimal places; interest rate allows up to four."); return; }
     if (!name.trim()) { setMoreSettingsVisible(false); privacyAlerts.formError("Add a name", "Enter a name for this bill before saving."); return; }
+    // A previously stopped future schedule can legitimately end before it starts.
+    const startDate = billStartDate.trim();
+    const endDate = billEndDate.trim();
+    if (startDate && endDate && endDate < startDate &&
+      (startDate !== editBill?.start_date || endDate !== editBill?.end_date)) {
+      setMoreSettingsVisible(false);
+      privacyAlerts.formError("Check bill dates", "Choose an end date on or after the start date.");
+      return;
+    }
     if (frequency === "yearly" && isDebt) {
       privacyAlerts.formError("Choose a debt payment frequency", "Yearly is available for bills. Choose another frequency before changing this bill to debt.");
       return;
@@ -365,8 +377,8 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
       due_day: parseInt(dueDay) || 1,
       day_of_week: dayOfWeek,
       next_payment_date: nextPaymentDate.trim() || undefined,
-      start_date: billStartDate.trim() || undefined,
-      end_date: billEndDate.trim() || undefined,
+      start_date: startDate || undefined,
+      end_date: endDate || undefined,
       is_recurring: isDebt ? true : isRecurring,
       frequency,
       smart_priority: normalizeBillImportance(smartPriority, isDebt),
@@ -436,7 +448,9 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
     setFrequencyOpen(false);
     setConfirmation({
       title: `Pause ${noun}`,
-      message: `Pause "${editBill.name}" after this month's scheduled payments? Past months and saved monthly details will stay unchanged.`,
+      message: editBill.end_date
+        ? `Pause "${editBill.name}" after this month’s payments? This replaces the end date of ${pauseDateLabel(editBill.end_date)}. If you resume, set that date again to keep the original schedule.`
+        : `Pause "${editBill.name}" after this month's scheduled payments? Past months and saved monthly details will stay unchanged.`,
       confirmText: "Pause",
       destructive: true,
       onConfirm: doStopFuture,
@@ -512,7 +526,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
 
           {editBill && actionMenuVisible && !historyVisible && !moreSettingsVisible && !historyOnly ? (
             <View style={[styles.actionMenu, { backgroundColor: c.card, borderColor: c.border }]}>
-              {editBill.end_date && onResume ? (
+              {stopped && onResume ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Resume ${editBill.name}`}
@@ -526,7 +540,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
                   </View>
                 </Pressable>
               ) : null}
-              {!editBill.is_debt && !editBill.end_date && (onStopFuture || onDeleteMistake) && editBill.is_recurring ? (
+              {!editBill.is_debt && !stopped && (onStopFuture || onDeleteMistake) && editBill.is_recurring ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Pause ${editBill.name}`}

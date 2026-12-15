@@ -367,12 +367,28 @@ export interface FinancialProjectionMonth {
   year: number;
 }
 
-function parsedMonthSerial(date: string | null | undefined): number | null {
-  const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(date ?? "");
+const LAST_CALENDAR_YEAR = 2200;
+
+export function isForecastCalendarMonth(month: number, year: number): boolean {
+  return Number.isInteger(month) && month >= 0 && month < 12 &&
+    Number.isInteger(year) && year >= 2000 && year <= LAST_CALENDAR_YEAR;
+}
+
+// The engine also reads older bill history and up to a full payoff preview
+// (20 years) beyond the last calendar year.
+export function projectionMonthIndex(month: number, year: number): number | null {
+  if (!Number.isInteger(month) || month < 0 || month > 11 ||
+      !Number.isInteger(year) || year < 1900 || year > LAST_CALENDAR_YEAR + 20) return null;
+  return year * 12 + month;
+}
+
+export function parsedMonthSerial(date: string | null | undefined): number | null {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(date ?? "");
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]) - 1;
-  return month >= 0 && month <= 11 ? year * 12 + month : null;
+  if (match[3] && (Number(match[3]) < 1 || Number(match[3]) > new Date(year, month + 1, 0).getDate())) return null;
+  return projectionMonthIndex(month, year);
 }
 
 /**
@@ -390,8 +406,9 @@ export function financialProjectionPreparationMonths(input: {
   targetYear: number;
 }): FinancialProjectionMonth[] {
   const asOfSerial = parsedMonthSerial(input.asOfDate);
-  const targetSerial = input.targetYear * 12 + input.targetMonth;
-  if (asOfSerial === null || input.targetMonth < 0 || input.targetMonth > 11) {
+  const targetSerial = projectionMonthIndex(input.targetMonth, input.targetYear);
+  if (targetSerial === null) return [];
+  if (asOfSerial === null) {
     return [{ month: input.targetMonth, year: input.targetYear }];
   }
 

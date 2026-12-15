@@ -55,6 +55,7 @@ import { pendingMatchStatusLabel, pendingOccurrenceKeySet, pendingPlanMatchForOc
 import { resolveBillOccurrencePayment } from "@/lib/billOccurrencePayment";
 import type { SnowballProjectionResult } from "@/lib/snowball";
 import { isValidDateInMonth } from "@/lib/schedule";
+import { isForecastCalendarMonth } from "@/lib/financialProjectionCache";
 import type { ConfirmActionOptions } from "@/lib/confirmAction";
 import {
   buildDebtPaymentPlanSummary,
@@ -108,6 +109,13 @@ function formatCompactOverlayDate(date: string) {
 
 function isoDateForMonthDay(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function validCalendarDate(date?: string): string | null {
+  if (!date) return null;
+  const [year, monthNumber] = date.split("-").map(Number);
+  const month = monthNumber - 1;
+  return isForecastCalendarMonth(month, year) && isValidDateInMonth(date, month, year) ? date : null;
 }
 
 function dayFromIsoDate(date: string) {
@@ -500,13 +508,11 @@ export default function MonthlyScreen() {
   const paidSaveInFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    const openDate = Array.isArray(routeParams.openDate) ? routeParams.openDate[0] : routeParams.openDate;
+    const openDate = validCalendarDate(Array.isArray(routeParams.openDate) ? routeParams.openDate[0] : routeParams.openDate);
     const openDateAt = Array.isArray(routeParams.openDateAt) ? routeParams.openDateAt[0] : routeParams.openDateAt;
     const token = JSON.stringify([user?.id, activeHousehold?.householdId, openDate, openDateAt]);
-    if (!openDate || handledOpenDateRef.current === token || !/^\d{4}-\d{2}-\d{2}$/.test(openDate)) return;
-    const [year, monthNumber, day] = openDate.split("-").map(Number);
-    const parsed = new Date(year, monthNumber - 1, day, 12);
-    if (parsed.getFullYear() !== year || parsed.getMonth() !== monthNumber - 1 || parsed.getDate() !== day) return;
+    if (!openDate || handledOpenDateRef.current === token) return;
+    const [year, monthNumber] = openDate.split("-").map(Number);
     handledOpenDateRef.current = token;
     setSelectedForecastAccountRef(null);
     setSelectedYear(year);
@@ -518,7 +524,7 @@ export default function MonthlyScreen() {
     if (!user || !activeHousehold) return;
     const request = calendarPreferenceRequestRef.current;
     let active = true;
-    const requestedDate = Array.isArray(routeParams.openDate) ? routeParams.openDate[0] : routeParams.openDate;
+    const requestedDate = validCalendarDate(Array.isArray(routeParams.openDate) ? routeParams.openDate[0] : routeParams.openDate);
     const scopeKey = `${user.id}:${activeHousehold.householdId}`;
     const isColdCalendarStart = !calendarRuntimeScopes.has(scopeKey);
     calendarRuntimeScopes.add(scopeKey);
@@ -526,7 +532,7 @@ export default function MonthlyScreen() {
       if (!active || calendarPreferenceRequestRef.current !== request) return;
       const saved = preferences.calendar;
       const canRestore = !requestedDate && request.revision === 0;
-      const savedIsValid = saved && saved.month >= 0 && saved.month <= 11 && saved.year >= 2000 && saved.year <= 2200;
+      const savedIsValid = saved && isForecastCalendarMonth(saved.month, saved.year);
       if (canRestore && (isColdCalendarStart || !savedIsValid)) {
         setMonth(householdCurrentMonth);
         setSelectedYear(householdCurrentYear);
@@ -536,7 +542,7 @@ export default function MonthlyScreen() {
       } else if (canRestore && savedIsValid) {
         setMonth(saved.month);
         setSelectedYear(saved.year);
-        setSelectedDate(saved.selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(saved.selectedDate) ? saved.selectedDate : null);
+        setSelectedDate(saved.selectedDate && isValidDateInMonth(saved.selectedDate, saved.month, saved.year) ? saved.selectedDate : null);
       }
       // Readiness must render even when hydration was skipped, so the latest
       // user navigation is persisted after the pending read completes.
@@ -1714,23 +1720,15 @@ export default function MonthlyScreen() {
   const selectedDayItemCount = Math.max(selectedForecastEventCount, selectedVisibleItemCount);
 
   const changeMonth = useCallback((delta: number) => {
+    const nextIndex = selectedYear * 12 + month + delta;
+    const nextYear = Math.floor(nextIndex / 12);
+    const nextMonth = nextIndex % 12;
+    if (!isForecastCalendarMonth(nextMonth, nextYear)) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     selectCalendarDate(null);
-    setMonth(currentMonth => {
-      let nextMonth = currentMonth + delta;
-      let nextYear = selectedYear;
-      while (nextMonth < 0) {
-        nextMonth += 12;
-        nextYear -= 1;
-      }
-      while (nextMonth > 11) {
-        nextMonth -= 12;
-        nextYear += 1;
-      }
-      if (nextYear !== selectedYear) setSelectedYear(nextYear);
-      return nextMonth;
-    });
-  }, [selectCalendarDate, selectedYear, setSelectedYear]);
+    if (nextYear !== selectedYear) setSelectedYear(nextYear);
+    setMonth(nextMonth);
+  }, [month, selectCalendarDate, selectedYear, setSelectedYear]);
 
   const calendarSwipeResponder = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 28 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
@@ -1793,6 +1791,7 @@ export default function MonthlyScreen() {
   }, []);
 
   const chooseMonthFromSearch = useCallback((nextMonth: number) => {
+    if (!isForecastCalendarMonth(nextMonth, monthSearchYear)) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     selectCalendarDate(null);
     setMonth(nextMonth);
@@ -1802,7 +1801,7 @@ export default function MonthlyScreen() {
 
   const changeSearchYear = useCallback((delta: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setMonthSearchYear(current => current + delta);
+    setMonthSearchYear(current => isForecastCalendarMonth(0, current + delta) ? current + delta : current);
   }, []);
 
   const openPlannedDebtPaymentEditor = useCallback((event: FinancialEvent) => {
@@ -1875,6 +1874,7 @@ export default function MonthlyScreen() {
         getDays={getCalendarDailyBalances}
         onClose={() => setSafetyYearOpenScope(null)}
         onSelectDate={date => {
+          if (!validCalendarDate(date)) return;
           const [year, monthNumber] = date.split("-").map(Number);
           setSafetyYearOpenScope(null);
           setSelectedYear(year);

@@ -59,6 +59,47 @@ function debtPreviewFixture(): FinancialProjectionSnapshot {
 }
 const previewClock = { now: new Date("2026-10-01T12:00:00Z"), timeZone: "America/Chicago" };
 
+test("a direct calendar jump applies each long-term debt payment exactly once across month 240", () => {
+  const snapshot = debtPreviewFixture();
+  snapshot.bills[0].balance = 400000;
+  const sequential = createFinancialProjection(snapshot, previewClock);
+  sequential.getDailyBalances(7, 2046);
+  for (const [month, paymentNumber] of [[8, 240], [9, 241], [10, 242]]) {
+    const direct = createFinancialProjection(snapshot, previewClock);
+    const date = `2046-${String(month + 1).padStart(2, "0")}-15`;
+    const remaining = direct.getRemainingDebtPlanForMonth(month, 2046);
+    assert.deepEqual(remaining?.allocations.map(item => [item.date, item.amount]), [[date, 100]]);
+    const days = direct.getDailyBalances(month, 2046);
+    assert.deepEqual(days.flatMap(day => day.events ?? []).map(event => [event.date, event.amount]), [[date, -100]]);
+    assert.equal(days.at(-1)?.balance, 100000 - paymentNumber * 100);
+    assert.equal(direct.getDebtPlanForMonth(month, 2046)?.endingDebt, 400000 - paymentNumber * 100);
+    assert.deepEqual(days, sequential.getDailyBalances(month, 2046));
+    assert.equal(direct.getRemainingDebtPlanForMonth(month, 2046), remaining);
+    assert.equal(direct.getDebtPlanForMonth(8, 2026), null, "pre-start history never borrows a future plan");
+  }
+});
+
+test("invalid calendar targets and opening months cannot start an unbounded projection", () => {
+  const projection = createFinancialProjection(debtPreviewFixture(), previewClock);
+  for (const [month, year] of [[-1, 2027], [12, 2027], [0.5, 2027], [0, NaN], [0, Infinity], [0, 999999]]) {
+    assert.equal(projection.getRemainingDebtPlanForMonth(month, year), null);
+    assert.deepEqual(projection.getDailyBalances(month, year), []);
+  }
+  assert.equal(projection.getDailyBalances(9, 2026).at(-1)?.balance, 99900);
+  for (const date of ["invalid", "2026-00-01", "2026-13-01", "2026-02-30", "0001-01-01", "9999-01-01"]) {
+    const snapshot = bankObligationFixture();
+    snapshot.connectedBankAccounts = [];
+    snapshot.settings.starting_balance_date = date;
+    const malformed = createFinancialProjection(snapshot, previewClock);
+    assert.equal(malformed.getDailyBalances(9, 2026).at(-1)?.balance, 800, "use the default opening month");
+    snapshot.settings.starting_balance_date = "2026-10-01";
+    snapshot.accounts = [{ id: "manual", name: "Checking", account_type: "checking", current_balance: 50000,
+      balance_as_of: date, is_active: true, created_at: "2026-01-01" }];
+    const invalidBank = createFinancialProjection(snapshot, previewClock);
+    assert.equal(invalidBank.getDailyBalances(9, 2026).at(-1)?.balance, 900, "preserve the valid plan opening");
+  }
+});
+
 function crossMonthDebtPostingFixture(occurrenceDate = "2026-11-28", paidDate = "2026-12-01"): FinancialProjectionSnapshot {
   const snapshot = bankObligationFixture(paidDate);
   snapshot.settings.debtPayoffEnabled = true;
@@ -187,6 +228,39 @@ test("same-month partial reviews and unmatched legacy paid cash keep their autho
   assert.equal(legacy.getDebtMonthSettlements(11, 2026).get("late-debt")?.remainingRequired, 0);
   assert.equal(legacy.getDailyBalances(11, 2026)[0].net, -700);
   assert.equal(legacy.getDailyBalances(11, 2026)[0].events?.filter(event => event.id.startsWith("debt-pause-paid:")).length, 1);
+});
+
+test("a saved monthly due day stays inside the series and preserves a valid historical payment", () => {
+  const snapshot = bankObligationFixture("2026-10-01");
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { due_day: 2, start_date: "2026-10-15", end_date: "2026-11-12" });
+  snapshot.overrides = [8, 9, 10, 11].map(month => ({
+    id: String(month), bill_id: bill.id, month, year: 2026, paid_amount: 0, custom_due_day: 20,
+  }));
+  const projection = createFinancialProjection(snapshot, previewClock);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 8, 2026), []);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 9, 2026), [20], "the original date is after the start even though the new due day isn't");
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 10, 2026), []);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 11, 2026), []);
+  assert.equal(projection.getDailyBalances(11, 2026).at(-1)?.balance, 900);
+  assert.equal(projection.getCashFlow(10, 2026).totalBillsDue, 0);
+});
+
+test("quarterly due-day overrides preserve the cycle and keep explicit moves into other months", () => {
+  const snapshot = bankObligationFixture("2026-10-01");
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { frequency: "quarterly", due_day: 15, start_date: "2026-10-15", next_payment_date: "2026-10-15" });
+  snapshot.overrides = [9, 10, 11].map(month => ({
+    id: String(month), bill_id: bill.id, month, year: 2026, paid_amount: 0, custom_due_day: 20,
+  }));
+  snapshot.billDateMoves = [{ id: "move", bill_id: bill.id, from_date: "2026-10-20", to_date: "2026-11-01", created_at: "2026-10-01" }];
+  const projection = createFinancialProjection(snapshot, previewClock);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 9, 2026), []);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 10, 2026), [1]);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 11, 2026), []);
+  assert.deepEqual(projection.getBillOccurrencesInMonth(bill, 0, 2027), [15]);
+  assert.equal(projection.getCashFlow(10, 2026).totalBillsDue, 100);
+  assert.equal(projection.getDailyBalances(0, 2027).at(-1)?.balance, 800);
 });
 
 test("yearly bills reserve the full anniversary amount and ignore off-month due overrides", () => {
@@ -763,6 +837,27 @@ test("weekly occurrence exceptions change one amount and skip one date without c
   assert.deepEqual(billEvents.map(event => [event.date, event.amount]), [
     ["2026-09-02", -25], ["2026-09-09", -40], ["2026-09-23", -25], ["2026-09-30", -25],
   ]);
+});
+
+test("resolved move chains stay local to the projection revision and the bill's active range", () => {
+  const snapshot = bankObligationFixture();
+  const bill = snapshot.bills[0];
+  const edit = { bill_id: bill.id, created_at: "2026-09-10" };
+  snapshot.billDateMoves = [
+    { ...edit, id: "move", from_date: "2026-10-02", to_date: "2026-11-01", custom_amount: 125 },
+    { ...edit, id: "again", from_date: "2026-11-01", to_date: "2026-11-03" },
+    { ...edit, id: "skip", from_date: "2026-11-02", to_date: "2026-11-02", is_skipped: true },
+  ];
+  const original = createFinancialProjection(snapshot, previewClock);
+  assert.deepEqual(original.getBillOccurrencesInMonth(bill, 9, 2026), []);
+  assert.deepEqual(original.getBillOccurrencesInMonth(bill, 10, 2026), [3]);
+  assert.equal(original.getBillMonthlyTotal(bill, 10, 2026), 125);
+  const laterStart = { ...bill, start_date: "2026-11-01" };
+  assert.deepEqual(original.getBillOccurrencesInMonth(laterStart, 10, 2026), []);
+  const restored = createFinancialProjection({ ...snapshot, billDateMoves: [] }, previewClock);
+  assert.deepEqual(restored.getBillOccurrencesInMonth(bill, 10, 2026), [2]);
+  assert.equal(restored.getBillMonthlyTotal(bill, 10, 2026), 100);
+  assert.equal(original.getBillMonthlyTotal(bill, 10, 2026), 125);
 });
 
 test("ending a series ignores moved and custom exceptions on the selected and later occurrences", () => {

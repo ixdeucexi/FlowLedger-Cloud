@@ -65,7 +65,10 @@ export function SimulatorCalendar({ baseline, scenario, startDate, endDate, scen
   const cells = useMemo(() => month ? openCalendarMonthCells(simulationCalendarCells(month, scenarioDays, currentDays)) : [], [month, scenarioDays, currentDays]);
   const selected = simulationCalendarSelectedDay(cells, requestedDate);
   const index = month ? months.indexOf(month) : -1;
-  const difference = simulationCalendarDifference(selected?.scenario, selected?.current);
+  const differences = [
+    { label: "Daily net difference", value: simulationCalendarDifference(selected?.scenario, selected?.current, "net") },
+    { label: "Cumulative closing balance difference", value: simulationCalendarDifference(selected?.scenario, selected?.current, "balance") },
+  ];
   const monthTitle = month ? new Date(`${month}-01T12:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "No daily results";
   const navigate = (offset: number) => { const next = months[index + offset];if (next) { setRequestedMonth(next);setRequestedDate(null); } };
   const selectDate = (date: string) => {
@@ -108,8 +111,20 @@ export function SimulatorCalendar({ baseline, scenario, startDate, endDate, scen
     <View style={styles.legend}>{CALENDAR_CATEGORIES.map(category => <View key={category.id} style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: tones[category.id].color }]} /><AppText style={[styles.legendLabel, { color: c.mutedForeground }]}>{category.label}</AppText></View>)}</View>
     {selected ? <View style={[styles.details, { borderColor: c.border }]}>
       <View ref={detailsHeadingRef} focusable tabIndex={-1} accessibilityRole="header" accessibilityLabel={dateLabel(selected.date)}><AppText style={[styles.dayTitle, { color: c.foreground }]}>{dateLabel(selected.date)}</AppText></View>
+      <AppText sensitive style={[styles.scenarioName, { color: c.foreground }]}>Working draft · {scenarioName || "Untitled scenario"}</AppText>
       <View style={styles.totals}><DayTotals label="Scenario closing balance" day={selected.scenario} safetyFloor={safetyFloor} /><DayTotals label="Current plan closing balance" day={selected.current} safetyFloor={safetyFloor} /></View>
-      <View style={[styles.difference, { backgroundColor: c.background, borderColor: c.border }]}><AppText style={[styles.note, { color: c.mutedForeground }]}>Difference from current plan</AppText><ScrollView horizontal showsHorizontalScrollIndicator={false}><AppText sensitive style={[styles.differenceValue, { color: difference === null ? c.mutedForeground : difference >= 0 ? c.success : c.warning }]}>{difference === null ? "Not available" : `${difference > 0 ? "+" : ""}${money(difference)}`}</AppText></ScrollView></View>
+      <View style={[styles.difference, { backgroundColor: c.background, borderColor: c.border }]}>
+        <AppText style={[styles.eventSectionTitle, { color: c.foreground }]}>Compared with the current plan</AppText>
+        <View style={styles.totals}>
+          {differences.map(({ label, value }) => <View key={label} style={styles.eventCopy}>
+            <AppText style={[styles.totalLabel, { color: c.mutedForeground }]}>{label}</AppText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.moneyScroll}>
+              <AppText sensitive style={[styles.differenceValue, { color: value === null ? c.mutedForeground : value >= 0 ? c.success : c.warning }]}>{value === null ? "Not available" : `${value > 0 ? "+" : ""}${money(value)}`}</AppText>
+            </ScrollView>
+          </View>)}
+        </View>
+        <AppText style={[styles.note, { color: c.mutedForeground }]}>The closing balance includes changes from earlier days.</AppText>
+      </View>
       <View style={[styles.eventsColumns, width >= 768 && styles.eventsColumnsWide]}><DayEvents label="Scenario payments & deposits" day={selected.scenario} resolveEventLabel={resolveEventLabel} /><DayEvents label="Current plan payments & deposits" day={selected.current} resolveEventLabel={resolveEventLabel} /></View>
     </View> : null}
   </View>;
