@@ -16,6 +16,7 @@
     "lib/autoPendingApproval.test.ts",
     "lib/budgetMatching.test.ts",
     "lib/budgetMatchingPanel.test.ts",
+    "lib/zeroBudgetPlan.test.ts",
     "lib/budgetMatchingPerformance.test.ts",
     "lib/householdNames.test.ts",
     "lib/accountBalancesCard.test.ts",

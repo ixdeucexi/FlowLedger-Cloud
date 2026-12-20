@@ -15,7 +15,9 @@ new Function("require", "module", "exports", compiled)((name: string) => {
   if (name.endsWith("useColors")) return { useColors: () => ({}) };
   throw new Error(`Unexpected dependency: ${name}`);
 }, componentModule, componentModule.exports);
-const Panel = componentModule.exports.BudgetMatchingPanel;
+const Panel = (props: any) => componentModule.exports.BudgetMatchingPanel({
+  expanded: true, onToggle: () => {}, pendingCount: props.pending?.length ?? 0, autoMatchedCount: 0, ...props,
+});
 function nodes(value: any): any[] {
   if (!value || typeof value !== "object") return [];
   if (Array.isArray(value)) return value.flatMap(nodes);
@@ -26,6 +28,44 @@ function labelled(tree: any, label: string) {
   assert.ok(result, `Missing ${label}`);
   return result.props;
 }
+
+test("Bank activity disclosure shows only queue counts and the current filter until opened", () => {
+  let expanded = false;
+  const picker = React.createElement("account-picker");
+  const review = React.createElement("review");
+  const props = {
+    tab: "posted", pending: [], pendingCount: 4, postedCount: 2, autoMatchedCount: 1, ready: true,
+    accountLabel: "Everyday checking", accountPicker: picker, children: review, onToggle: () => { expanded = !expanded; },
+  };
+  const header = (tree: any) => labelled(tree, "Bank activity");
+  const collapsed = Panel({ ...props, expanded });
+  assert.equal(header(collapsed).accessibilityState.expanded, false);
+  assert.equal(header(collapsed)["aria-expanded"], false);
+  assert.equal(header(collapsed).accessibilityHint, "4 pending · 2 to review. 1 auto-matched. Everyday checking");
+  assert.equal(nodes(collapsed).some(n => n === picker || n === review || n.props?.accessibilityRole === "tab"), false);
+  header(collapsed).onPress();
+  const opened = Panel({ ...props, expanded });
+  assert.equal(header(opened).accessibilityState.expanded, true);
+  assert.equal(header(opened)["aria-expanded"], true);
+  assert.ok(nodes(opened).includes(picker));
+  assert.ok(nodes(opened).includes(review));
+  assert.equal(labelled(opened, "Show posted budget activity").accessibilityState.selected, true);
+  header(opened).onPress();
+  const afterUndo = Panel({ ...props, expanded, autoMatchedCount: 0, postedCount: 3 });
+  assert.equal(header(afterUndo).accessibilityHint, "4 pending · 3 to review. Everyday checking");
+  assert.equal(nodes(afterUndo).includes(review), false);
+});
+
+test("Bank activity withholds stale counts and controls until this household is ready", () => {
+  const picker = React.createElement("account-picker");
+  const props = { ready: false, tab: "pending", accountPicker: picker, accountLabel: "Old account",
+    pendingCount: 4, postedCount: 5, autoMatchedCount: 6, pending: [] };
+  const loading = Panel(props);
+  assert.equal(labelled(loading, "Bank activity").accessibilityHint, "Loading activity…");
+  assert.equal(nodes(loading).some(n => n === picker || n.props?.accessibilityRole === "tab"), false);
+  const empty = Panel({ ...props, ready: true, accountLabel: undefined, pendingCount: 0, postedCount: 0, autoMatchedCount: 0 });
+  assert.equal(labelled(empty, "Bank activity").accessibilityHint, "Nothing to review");
+});
 
 test("local Pending/Posted interactions preserve the surrounding draft and invoke existing match callbacks", () => {
   let tab = "pending";

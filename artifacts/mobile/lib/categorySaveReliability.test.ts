@@ -347,12 +347,11 @@ function restartScreenHarness() {
     setDrafts: (value: Record<string, string>) => { state.drafts = value; },
     setRepeatChanges: (value: boolean) => { state.repeat = value; },
     setMoveTarget: (value: null) => { state.move = value; },
-    setFilter: (value: string) => { state.filter = value; },
     setSaveMessage: (value: string) => { state.message = value; },
   };
   const javascript = transpileModule(body, { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
   const restart = new Function(...Object.keys(bindings), `${javascript}; return restartBudget;`)(...Object.values(bindings));
-  return { state, requested, restart, categoryBudgetsRef };
+  return { state, requested, restart: () => restart(() => { state.filter = "all"; }), categoryBudgetsRef };
 }
 
 test("restart waits for confirmation, stages zeroes and keeps the saved baseline unchanged", () => {
@@ -400,7 +399,7 @@ test("a refreshed saved budget invalidates a pending restart without overwriting
 
 function moveScreenHarness(pool = false) {
   const source = readFileSync("app/(tabs)/category-budget.tsx", "utf8");
-  const body = source.slice(source.indexOf("  const applyMove ="), source.indexOf("  const assignRemaining ="));
+  const body = source.slice(source.indexOf("  const applyMove ="), source.indexOf("  const useBillAmounts ="));
   const baseline = { Savings: 500, Food: 20, Other: 42.5 };
   const state = {
     drafts: { Savings: "100.00", Food: "20", Other: "50.00" } as Record<string, string>,

@@ -52,6 +52,7 @@ import {
   clearAppBadge,
   syncAppBadge,
 } from "@/lib/appBadge";
+import { planningTabPresentation } from "@/lib/planningMode";
 import { MOBILE_RIBBON_ITEMS } from "@/lib/mobileRibbon";
 import * as Haptics from "@/lib/haptics";
 import { isStoreCaptureMode } from "@/lib/demoMode";
@@ -541,6 +542,7 @@ function TabContent() {
     retryBudgetLoad,
     demoMode,
     activeHousehold,
+    settings,
     transactions,
     pendingBankTransactions,
     pendingPlanMatches,
@@ -864,7 +866,8 @@ function TabContent() {
                 ) : null,
             }}
           >
-            {MOBILE_RIBBON_ITEMS.map((tab) => {
+            {MOBILE_RIBBON_ITEMS.map((item) => {
+              const tab = item.name === "transactions" ? { ...item, ...planningTabPresentation(settings.zeroBasedBudgetEnabled) } : item;
               const isAdd = tab.name === "add";
               const isBills = tab.name === "bills";
               const isActivity = tab.name === "transactions";
@@ -934,7 +937,7 @@ function TabContent() {
                     tabBarBadge: badge,
                     tabBarBadgeStyle: badge ? styles.alertTabBadge : undefined,
                     tabBarAccessibilityLabel: isActivity && badge
-                      ? `Activity, ${activityReviewCount} item${activityReviewCount === 1 ? "" : "s"} need review and ${pendingAlertCount} unmatched transaction${pendingAlertCount === 1 ? "" : "s"} pending`
+                      ? `${tab.title}, ${activityReviewCount} item${activityReviewCount === 1 ? "" : "s"} need review and ${pendingAlertCount} unmatched transaction${pendingAlertCount === 1 ? "" : "s"} pending`
                       : isBills && badge
                         ? `Bills, ${overdueBillCount} past-due bill${overdueBillCount === 1 ? "" : "s"} need action`
                         : tab.title,

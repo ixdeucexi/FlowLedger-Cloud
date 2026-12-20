@@ -486,6 +486,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   }, [forecastAccountByRef]);
   const activityAccountLabel = useCallback((item: ActivityItem) => item.accountUnavailable ? "Account unavailable" : accountLabel(item.accountRef), [accountLabel]);
   const [showAutoMatches, setShowAutoMatches] = useState(false);
+  const [matchingExpanded, setMatchingExpanded] = useState<boolean | null>(null);
   const [matchingTab, setMatchingTab] = useState<BudgetMatchingTab>("pending");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
@@ -3668,22 +3669,32 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   );
 
   return (
-    <View style={[!matchingOnly && styles.screen, { backgroundColor: c.background }]}>
+    <View style={!matchingOnly && [styles.screen, { backgroundColor: c.background }]}>
       {!matchingOnly && !isDesktop ? <PremiumBackdrop variant="green" /> : null}
       {matchingOnly ? (
         <BudgetMatchingPanel
+          expanded={matchingExpanded === true}
+          onToggle={() => {
+            // Offer the populated queue on first open, then remember the chosen tab.
+            if (matchingExpanded === null && !inlinePendingRows.length && inlinePostedRows.length) setMatchingTab("posted");
+            setMatchingExpanded(!matchingExpanded);
+          }}
+          pendingCount={inlinePendingRows.length}
+          autoMatchedCount={inlineAutoMatches.length}
+          accountLabel={accountFilter === "unassigned" ? "Unassigned only" : accountFilter ? accountLabel(accountFilter) : undefined}
           tab={matchingTab}
           onTabChange={setMatchingTab}
           ready={matchingReady}
           canAssignBucket={canAssignBucket}
           canEdit={canEditHousehold}
-          accountPicker={<>
+          accountPicker={matchingExpanded ? <>
             {renderAccountFilter()}
             {inlineAutoMatches.length > 0 ? <View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Auto-matched (${inlineAutoMatches.length})`}
                 accessibilityState={{ expanded: showAutoMatches }}
+                aria-expanded={showAutoMatches}
                 onPress={() => setShowAutoMatches(open => !open)}
                 style={[styles.matchRow, { backgroundColor: c.success + "12", borderColor: c.success + "44", marginBottom: 0 }]}
               >
@@ -3715,12 +3726,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 </Pressable>;
               })}
             </View> : null}
-          </>}
-          pending={inlinePendingRows.map(row => {
+          </> : null}
+          pending={matchingExpanded && matchingTab === "pending" ? inlinePendingRows.map(row => {
             const ref = transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts);
             const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === row.plaid_transaction_id);
             return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, bucket: match?.target_type === "bucket" && match.status === "active" ? match.target_name : undefined, status: match ? pendingMatchStatusLabel(match) : undefined };
-          })}
+          }) : []}
           postedCount={inlinePostedRows.length}
           onAssignBucket={id => {
             if (!matchingReady || !inlinePendingRows.some(row => row.plaid_transaction_id === id)) return;

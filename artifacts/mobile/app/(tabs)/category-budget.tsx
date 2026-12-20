@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { PlanViewSelector } from "@/components/PlanViewSelector";
+import { BudgetMove } from "@/components/zeroBudget/BudgetMove";
+import { ZeroBudgetPlan } from "@/components/zeroBudget/ZeroBudgetPlan";
 import { ActivityScreen } from "@/components/ActivityScreen";
 import { useAuth } from "@/context/AuthContext";
 import { useBudget } from "@/context/BudgetContext";
@@ -79,7 +81,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
   const [moveError, setMoveError] = useState("");
   const moveScopeRef = useRef<{ key: string; version: number } | null>(null);
   const categoryInputs = useRef(new Map<string, React.ElementRef<typeof TextInput>>());
-  useBackDismiss(!!moveTarget, () => setMoveTarget(null));
+  useBackDismiss(!settings.zeroBasedBudgetEnabled && !!moveTarget, () => setMoveTarget(null));
   const editableCategories = useMemo(() => categories.filter(isSpendingBudgetCategory), [categories]);
   const editableCategoryKeys = useMemo(() => new Set(editableCategories.map(category => normalizeCategoryInput(category).toLowerCase())), [editableCategories]);
   const canEditCategory = (category: string) => editableCategoryKeys.has(normalizeCategoryInput(category).toLowerCase());
@@ -215,19 +217,24 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
   }, [categoryBudgets, drafts]);
   const previewBudgets = draftPreview.budgets;
 
+  const plannedBills = useMemo(() => getMonthlyBills(month, year)
+    .filter(isBillEligibleForUpcomingPlan)
+    .map(bill => ({ category: bill.is_debt ? "Debt" : bill.category || "Other", amount: getBillMonthlyTotal(bill, month, year) })),
+    [getMonthlyBills, getBillMonthlyTotal, month, year]);
+  const billAmounts = useMemo(() => new Map(buildCategoryPlan(editableCategories, plannedBills, [])
+    .map(row => [row.category, row.budgeted])), [editableCategories, plannedBills]);
+
   const categoryPlan = useMemo(() => {
     return buildCategoryPlan(
       editableCategories,
-      getMonthlyBills(month, year)
-        .filter(isBillEligibleForUpcomingPlan)
-        .map(bill => ({ category: bill.is_debt ? "Debt" : bill.category || "Other", amount: getBillMonthlyTotal(bill, month, year) })),
+      plannedBills,
       getTransactionsForMonth(month, year).flatMap(tx => transactionCategoryParts(tx)).filter(tx => tx.category !== "Income"),
       Object.entries(previewBudgets).map(([category, amount]) => ({ category, amount })),
     ).map(row => {
       const hasBudget = settings.zeroBasedBudgetEnabled || Object.prototype.hasOwnProperty.call(previewBudgets, row.category) || row.budgeted > 0.005;
       return hasBudget ? { ...row, hasBudget } : { ...row, hasBudget, remaining: 0, percentUsed: 0, status: "available" as const };
     }).sort((left, right) => statusRank(left.status) - statusRank(right.status) || left.remaining - right.remaining);
-  }, [previewBudgets, editableCategories, getBillMonthlyTotal, getMonthlyBills, getTransactionsForMonth, month, year, settings.zeroBasedBudgetEnabled]);
+  }, [previewBudgets, editableCategories, plannedBills, getTransactionsForMonth, month, year, settings.zeroBasedBudgetEnabled]);
 
   const visibleRows = categoryPlan.filter(row => filter === "all" || row.status === filter);
   const monthlyIncome = getMonthlyIncome(month, year);
@@ -247,6 +254,10 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
     : enteredMoveAmount !== null && selectedMoveSource && enteredMoveAmount > selectedMoveSource.available
       ? `You can use up to ${money(selectedMoveSource.available)} from ${selectedMoveSource.label}.` : "");
   const hasDirtyEdits = dirtyRef.current.size > 0;
+  // A recurring edit is a choice for one draft. Never carry it into a new draft or household.
+  useEffect(() => {
+    if (settings.zeroBasedBudgetEnabled && !hasDirtyEdits) setRepeatChanges(false);
+  }, [settings.zeroBasedBudgetEnabled, currentScopeKey, hasDirtyEdits]);
   const overspentRows = categoryPlan.filter(row => row.hasBudget && row.remaining < -0.005);
   const overspentTotal = overspentRows.reduce((sum, row) => sum + Math.abs(row.remaining), 0);
   const budgetedTotal = categoryPlan.reduce((sum, row) => sum + row.budgeted, 0);
@@ -355,24 +366,12 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
     } catch (error) { setMoveError(error instanceof Error ? error.message : "Check this budget adjustment and try again."); }
   };
 
-  const assignRemaining = (row: CategoryPlanRow) => {
-    if (!editingAllowedRef.current || activeScopeKeyRef.current !== currentScopeKey || busyRef.current || unassigned <= 0
-      || !canEditCategory(row.category)) return;
-    try {
-      parseCategoryBudgetChanges(drafts, [...dirtyRef.current]);
-      dirtyRef.current.add(row.category);
-      setDrafts(previous => ({ ...previous, [row.category]: (Math.round((row.budgeted + unassigned) * 100) / 100).toFixed(2) }));
-      setSaveMessage(`Added ${money(unassigned)} to ${row.category}. Save to keep this budget.`);
-    } catch (error) { setSaveMessage(error instanceof Error ? error.message : "Check your category amounts first."); }
-  };
-
   const useBillAmounts = (row: CategoryPlanRow) => {
     if (!editingAllowedRef.current || activeScopeKeyRef.current !== currentScopeKey || busyRef.current
       || !canEditCategory(row.category)) return;
     dirtyRef.current.add(row.category);
     setDrafts(previous => ({ ...previous, [row.category]: "" }));
-    setSaveMessage(settings.zeroBasedBudgetEnabled ? "Save to use bill totals. Enter 0 to budget $0."
-      : repeatChanges ? "Save to clear this budget and stop repeating it." : "Save to clear this month’s budget.");
+    setSaveMessage(repeatChanges ? "Save to clear this budget and stop repeating it." : "Save to clear this month’s budget.");
   };
 
   const navigateFromBudget = (navigate: () => void) => {
@@ -390,7 +389,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
 
   const reloadSavedBudgets = () => confirmBudgetAction({ title: "Reload saved budgets?", message: "Your unsaved edits will be discarded. The latest saved budgets will load.", cancelText: "Keep editing", confirmText: "Reload", destructive: true, onConfirm: () => setLoadAttempt(value => value + 1) });
 
-  const restartBudget = () => {
+  const restartBudget = (onRestarted: () => void) => {
     if (!restartAllowedRef.current || busyRef.current) return;
     let nextDrafts: Record<string, string>;
     try { nextDrafts = buildCategoryBudgetRestartDraft(editableCategories, categoryPlan, categoryBudgets); }
@@ -411,7 +410,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         setDrafts(nextDrafts);
         setRepeatChanges(false);
         setMoveTarget(null);
-        setFilter("all");
+        onRestarted();
         setSaveMessage("Category budgets are zero in this draft. Review and Save.");
       },
     });
@@ -433,6 +432,10 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
     }
     const applyCopy = () => { if (version === scopeVersion.current && activeScopeKeyRef.current === key && !dirtyRef.current.size) void persistBudgets(previous, undefined, false); };
     if (!Object.keys(categoryBudgets).length) {
+      if (settings.zeroBasedBudgetEnabled) {
+        confirmBudgetAction({ title: "Copy last month’s budget?", message: "This saves last month’s category amounts for this month only.", confirmText: "Copy and save", onConfirm: applyCopy });
+        return;
+      }
       applyCopy();
       return;
     }
@@ -467,6 +470,56 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
     );
   }
 
+  if (settings.zeroBasedBudgetEnabled) {
+    const ready = loadReady && loadedScopeKeyRef.current === currentScopeKey;
+    const version = scopeVersion.current;
+    const applyAmount = (category: string, value: string) => {
+      if (!editingAllowedRef.current || busyRef.current || activeScopeKeyRef.current !== currentScopeKey
+        || scopeVersion.current !== version || !canEditCategory(category)) return;
+      const amount = parseCategoryBudgetChanges({ [category]: value }, [category])[category];
+      const saved = Object.hasOwn(categoryBudgets, category) ? categoryBudgets[category] : null;
+      if (amount === saved) dirtyRef.current.delete(category);
+      else dirtyRef.current.add(category);
+      setDrafts(previous => ({ ...previous, [category]: value }));
+      setSaveMessage("");
+    };
+    const discard = () => confirmBudgetAction({
+      title: "Discard budget changes?", message: "This removes your unsaved edits for this month.",
+      cancelText: "Keep editing", confirmText: "Discard", destructive: true,
+      onConfirm: () => {
+        dirtyRef.current.clear();
+        setDrafts(Object.fromEntries(editableCategories.map(name =>
+          [name, Object.hasOwn(categoryBudgets, name) ? String(categoryBudgets[name]) : ""])));
+        setRepeatChanges(false);
+        setSaveMessage("");
+        if (budgetConflict || !loadReady) setLoadAttempt(value => value + 1);
+      },
+    });
+    const target = moveTarget && categoryPlan.find(row => row.category === moveTarget.category);
+    const moveValid = !!selectedMoveSource && enteredMoveAmount !== null && enteredMoveAmount > 0 && !moveInputError;
+    return <ZeroBudgetPlan key={currentScopeKey} embedded={embedded} month={month} year={year} monthLabel={MONTH_FULL[month] + " " + year}
+      summary={zeroBudgetSummary} rows={categoryPlan} overspentCount={overspentRows.length} overspentTotal={overspentTotal}
+      amounts={previewBudgets} billAmounts={billAmounts} dirty={dirtyRef.current}
+      saving={saving} ready={ready} error={loadError ? "Could not confirm saved budgets. Retry before editing." : draftPreview.error}
+      message={saveMessage} canEdit={editingAllowedRef.current} canEditCategory={canEditCategory} viewer={!canEditHousehold}
+      conflict={budgetConflict} repeat={repeatChanges} onRepeat={setRepeatChanges} onApply={applyAmount}
+      onMove={openMove} onMonth={shiftMonth} onBack={() => navigateFromBudget(() => router.back())}
+      onRetry={() => {
+        if (budgetConflict || draftPreview.error) reloadSavedBudgets();
+        else if (dirtyRef.current.size) refreshBudgetsRef.current();
+        else setLoadAttempt(value => value + 1);
+      }}
+      onIncome={openIncome} onCopy={() => void copyPreviousMonth()} onReset={restartBudget} onDiscard={discard} onSave={saveDrafts}
+      bank={<ActivityScreen key={currentScopeKey + (canEditHousehold ? ":editor" : ":viewer")}
+        presentation="matching" matchingPeriod={{ month, year }} />}
+      move={target && editingAllowedRef.current && moveScopeRef.current?.key === currentScopeKey && moveScopeRef.current.version === version
+        ? <BudgetMove target={target} options={sourceOptions} selected={selectedMoveSource} value={moveAmount}
+          error={moveError || moveInputError} valid={moveValid}
+          select={source => { setMoveSource(source); setMoveError(""); }}
+          change={value => { setMoveAmount(value); setMoveError(""); }} onApply={applyMove} onClose={() => setMoveTarget(null)} />
+        : null} />;
+  }
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={[styles.screen, { backgroundColor: c.background, paddingTop: insets.top + 10 }]}>
       <PremiumBackdrop variant="green" />
@@ -481,15 +534,11 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
           <Feather name="chevron-left" size={20} color={c.foreground} />
         </Pressable>}
         <View style={styles.headerCopy}>
-          {embedded ? <PlanViewSelector textStyle={styles.title} /> : <Text style={[styles.title, { color: c.foreground }]}>{settings.zeroBasedBudgetEnabled ? "Zero-Based Budget" : "Category budgets"}</Text>}
-          <Text style={[styles.subtitle, { color: c.mutedForeground }]}>{settings.zeroBasedBudgetEnabled ? "Plan this month’s income" : "Set a monthly amount for each category"}</Text>
+          {embedded ? <PlanViewSelector textStyle={styles.title} /> : <Text style={[styles.title, { color: c.foreground }]}>Category budgets</Text>}
+          <Text style={[styles.subtitle, { color: c.mutedForeground }]}>Set a monthly amount for each category</Text>
           <DataFreshnessLabel compact />
         </View>
         <View style={styles.headerActions}>
-        {settings.zeroBasedBudgetEnabled ? <Pressable {...(Platform.OS === "web" ? { title: `Start over ${MONTH_FULL[month]} ${year} budget` } : {})} accessibilityRole="button" accessibilityLabel={`Start over ${MONTH_FULL[month]} ${year} budget`} accessibilityHint="Prepare a new draft with category budgets set to zero" disabled={!restartAllowed} onPress={restartBudget}
-          style={[styles.restartBtn, { backgroundColor: c.card, borderColor: c.border, opacity: restartAllowed ? 1 : 0.45 }]}>
-          <Feather name="rotate-ccw" size={18} color={c.primary} />
-        </Pressable> : null}
         <Pressable accessibilityRole="button" accessibilityLabel="Save monthly budgets" disabled={!editingAllowedRef.current} onPress={saveDrafts} style={[styles.saveBtn, { backgroundColor: c.primary, opacity: editingAllowedRef.current ? 1 : 0.5 }]}>
           <Text style={[styles.saveText, { color: c.primaryForeground }]}>{saving ? "Saving…" : "Save"}</Text>
         </Pressable>
@@ -515,43 +564,15 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         <Text style={[styles.copyPreviousText, { color: canEditHousehold ? c.primary : c.mutedForeground }]}>Copy previous month</Text>
       </Pressable>
 
-      {settings.zeroBasedBudgetEnabled ? <>
-        <View style={[styles.zeroSummary, { backgroundColor: c.card, borderColor: c.border }]}>
-          <View style={styles.zeroSummaryHeader}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>{monthlyIncome <= 0 ? "Plan your income" : unassigned < 0 ? "Budget exceeds income" : "Left to budget"}</Text>
-              <Text style={[styles.zeroAmount, { color: unassigned < 0 ? c.destructive : unassigned > 0 ? c.primary : c.success }]}>{money(Math.abs(unassigned))}</Text>
-            </View>
-            <Feather name={monthlyIncome > 0 && unassigned === 0 ? "check-circle" : "pie-chart"} size={28} color={monthlyIncome > 0 && unassigned === 0 ? c.success : c.primary} />
-          </View>
-          <View style={[styles.summaryRow, styles.zeroSummaryStats]}>
-            <SummaryBox label="Monthly income" value={money(zeroBudgetSummary.plannedIncome)} color={c.success} />
-            <SummaryBox label="Budgeted" value={money(zeroBudgetSummary.assigned)} color={c.primary} />
-          </View>
-          <Text style={[styles.noticeText, { color: c.mutedForeground }]}>{monthlyIncome <= 0
-            ? "Add monthly income, then set your category budgets."
-            : unassigned < 0 ? `Category budgets exceed monthly income by ${money(Math.abs(unassigned))}.`
-              : unassigned > 0 ? "Set category amounts below."
-                : "Your monthly income is fully budgeted."}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={monthlyIncome <= 0 ? "Add planned income" : "Review planned income"} onPress={openIncome} style={styles.inlineButton}>
-            <Feather name="trending-up" size={14} color={c.primary} /><Text style={[styles.actionText, { color: c.primary }]}>{monthlyIncome <= 0 ? "Add income" : "Review income"}</Text>
-          </Pressable>
-        </View>
-        {overspentRows.length ? <Pressable accessibilityRole="button" accessibilityLabel="Show overspent categories" onPress={() => setFilter("over")} style={[styles.notice, { backgroundColor: c.warning + "14", borderColor: c.warning + "55" }]}>
-          <Feather name="alert-circle" size={18} color={c.warning} />
-          <View style={{ flex: 1 }}><Text style={[styles.actionText, { color: c.foreground }]}>{overspentRows.length} {overspentRows.length === 1 ? "category" : "categories"} over budget</Text><Text style={[styles.noticeText, { color: c.mutedForeground }]}>{money(overspentTotal)} above their budgets. Review the categories below.</Text></View>
-          <Feather name="chevron-right" size={17} color={c.warning} />
-        </Pressable> : null}
-        <Text style={[styles.totalsNote, { color: c.mutedForeground }]}>Budget totals are separate from account balances.</Text>
-      </> : <View style={styles.summaryRow}>
+      <View style={styles.summaryRow}>
           <SummaryBox label="Budgeted" value={money(budgetedTotal)} color={c.primary} />
           <SummaryBox label="Spent" value={money(spentTotal)} color={c.mutedForeground} />
           <SummaryBox label="Left" value={money(budgetedTotal - spentTotal)} color={budgetedTotal >= spentTotal ? c.success : c.destructive} />
-      </View>}
-      {!settings.zeroBasedBudgetEnabled ? <Text style={[styles.totalsNote, { color: c.mutedForeground }]}>Totals cover categories with a monthly budget or planned bill amount.</Text> : null}
+      </View>
+      <Text style={[styles.totalsNote, { color: c.mutedForeground }]}>Totals cover categories with a monthly budget or planned bill amount.</Text>
 
       <View style={[styles.applyCard, { backgroundColor: c.card, borderColor: c.border }]}>
-        {!settings.zeroBasedBudgetEnabled ? <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>Apply edited budgets</Text> : null}
+        <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>Apply edited budgets</Text>
         <View style={styles.applyOptions}>
           {[{ repeat: false, label: "This month only" }, { repeat: true, label: "Every month" }].map(option => (
             <Pressable key={String(option.repeat)} accessibilityRole="radio" accessibilityLabel={option.label}
@@ -563,19 +584,11 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
             </Pressable>
           ))}
         </View>
-        <Text style={[styles.rowSub, { color: c.mutedForeground }]}>{settings.zeroBasedBudgetEnabled
-          ? repeatChanges ? `Edited amounts repeat from ${MONTH_FULL[month]}.` : "Edits apply to this month. Save when ready."
-          : repeatChanges ? `Repeats from ${MONTH_FULL[month]} ${year}. Clearing a budget stops it from this month.`
+        <Text style={[styles.rowSub, { color: c.mutedForeground }]}>{repeatChanges ? `Repeats from ${MONTH_FULL[month]} ${year}. Clearing a budget stops it from this month.`
             : "Only this month changes. Your repeating budgets stay in place for other months."}</Text>
-        {!settings.zeroBasedBudgetEnabled ? <Text style={[styles.rowSub, { color: c.mutedForeground }]}>A blank budget uses planned bills, if any. Spending updates as transactions are recorded.</Text> : null}
+        <Text style={[styles.rowSub, { color: c.mutedForeground }]}>A blank budget uses planned bills, if any. Spending updates as transactions are recorded.</Text>
         {!canEditHousehold ? <Text style={[styles.rowSub, { color: c.mutedForeground }]}>You have view-only access to this household.</Text> : null}
       </View>
-
-      {settings.zeroBasedBudgetEnabled ? <ActivityScreen
-        key={`${currentScopeKey}:${canEditHousehold ? "editor" : "viewer"}`}
-        presentation="matching"
-        matchingPeriod={{ month, year }}
-      /> : null}
 
       <View style={styles.filterRow}>
         {(["all", "over", "watch", "available"] as Filter[]).map(item => (
@@ -606,7 +619,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
               </View>
               <View style={styles.editLine}>
                 <View style={styles.editLabel}>
-                  <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>{settings.zeroBasedBudgetEnabled ? "Category budget" : "Monthly budget"}</Text>
+                  <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>Monthly budget</Text>
                   {canEditHousehold && rowEditable ? <Pressable accessibilityRole="button" accessibilityLabel={`Edit budget for ${row.category}`}
                     disabled={!editingAllowedRef.current} onPress={() => focusBudget(row)} style={[styles.editButton, { backgroundColor: c.primary + "18" }]}>
                     <Feather name="edit-2" size={13} color={c.primary} /><Text style={[styles.actionText, { color: c.primary }]}>Edit budget</Text>
@@ -632,21 +645,16 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
                   />
                 </View>
               </View>
-              {settings.zeroBasedBudgetEnabled ? <Text style={[styles.rowSub, { color: c.mutedForeground }]}>Blank uses bill amounts. Enter 0 for no budget.</Text> : null}
               {!rowEditable ? <Text style={[styles.rowSub, { color: c.mutedForeground }]}>Historical category · manage active categories in Settings.</Text> : null}
               {canEditHousehold && rowEditable && <View style={styles.actions}>
-                {settings.zeroBasedBudgetEnabled && unassigned > 0 ? <Pressable accessibilityRole="button" accessibilityLabel={`Add remaining to ${row.category}`}
-                  disabled={!editingAllowedRef.current} onPress={() => assignRemaining(row)} style={[styles.actionBtn, { backgroundColor: c.primary + "18" }]}>
-                  <Text style={[styles.actionText, { color: c.primary }]}>Add remaining</Text>
-                </Pressable> : null}
-                <Pressable accessibilityRole="button" accessibilityLabel={settings.zeroBasedBudgetEnabled ? `Use planned bills for ${row.category}` : `Clear budget for ${row.category}`}
+                <Pressable accessibilityRole="button" accessibilityLabel={`Clear budget for ${row.category}`}
                   disabled={!editingAllowedRef.current} onPress={() => useBillAmounts(row)}
                   style={[styles.actionBtn, { backgroundColor: c.muted }]}>
-                  <Text style={[styles.actionText, { color: c.mutedForeground }]}>{settings.zeroBasedBudgetEnabled ? "Use bill amounts" : "Clear budget"}</Text>
+                  <Text style={[styles.actionText, { color: c.mutedForeground }]}>Clear budget</Text>
                 </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={settings.zeroBasedBudgetEnabled ? `Move budget to ${row.category}` : `Move money to ${row.category}`}
+                <Pressable accessibilityRole="button" accessibilityLabel={`Move money to ${row.category}`}
                   disabled={!editingAllowedRef.current} onPress={() => openMove(row)} style={[styles.actionBtn, { backgroundColor: c.success + "18" }]}>
-                  <Text style={[styles.actionText, { color: c.success }]}>{settings.zeroBasedBudgetEnabled ? "Move budget" : "Move money"}</Text>
+                  <Text style={[styles.actionText, { color: c.success }]}>Move money</Text>
                 </Pressable>
               </View>}
             </View>
@@ -671,7 +679,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         <Pressable style={styles.overlay} onPress={() => setMoveTarget(null)}>
           <Pressable style={[styles.sheet, { backgroundColor: c.card }]} onPress={() => {}}>
             <View style={[styles.handle, { backgroundColor: c.mutedForeground }]} />
-            <Text style={[styles.sheetTitle, { color: c.foreground }]}>{settings.zeroBasedBudgetEnabled ? "Move budget to" : "Move money to"} {moveTarget?.category}</Text>
+            <Text style={[styles.sheetTitle, { color: c.foreground }]}>Move money to {moveTarget?.category}</Text>
             <Text style={[styles.noticeText, { color: c.mutedForeground }]}>Choose a source. The adjustment stays in your draft until you Save changes.</Text>
             {sourceOptions.length ? <ScrollView style={styles.sourceList} showsVerticalScrollIndicator contentContainerStyle={styles.sourceScroller} keyboardShouldPersistTaps="handled">
               {sourceOptions.map(option => {
@@ -745,7 +753,6 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
   headerCopy: { flex: 1, minWidth: 150 },
   headerActions: { flexDirection: "row", gap: 8, alignItems: "center", marginLeft: "auto" },
-  restartBtn: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   backBtn: { width: 44, height: 44, borderRadius: 15, alignItems: "center", justifyContent: "center" },
   title: { fontSize: 26, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.8 },
   subtitle: { fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
@@ -757,11 +764,7 @@ const styles = StyleSheet.create({
   copyPreviousButton: { alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36, paddingHorizontal: 12, marginTop: -6, marginBottom: 8 },
   copyPreviousText: { fontSize: 12, fontFamily: "Inter_700Bold" },
   summaryRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, marginBottom: 10 },
-  zeroSummaryStats: { paddingHorizontal: 0, marginBottom: 0 },
   summaryBox: { flexGrow: 1, flexShrink: 1, minWidth: 80, maxWidth: "100%", borderRadius: 14, paddingHorizontal: 8, paddingVertical: 12, alignItems: "center", backgroundColor: "rgba(148,163,184,0.10)" },
-  zeroSummary: { marginHorizontal: 16, marginBottom: 12, borderRadius: 22, padding: 16, borderWidth: 1, gap: 10 },
-  zeroSummaryHeader: { flexDirection: "row", gap: 12, alignItems: "center" },
-  zeroAmount: { fontSize: 34, fontFamily: "Inter_800ExtraBold", marginTop: 4, letterSpacing: -1 },
   notice: { marginHorizontal: 16, marginBottom: 12, padding: 12, borderWidth: 1, borderRadius: 16, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   noticeText: { fontSize: 12, fontFamily: "Inter_500Medium", lineHeight: 18 },
   inlineButton: { minHeight: 40, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
