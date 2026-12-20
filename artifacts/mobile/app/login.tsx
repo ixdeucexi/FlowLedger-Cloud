@@ -150,7 +150,7 @@ export default function LoginScreen() {
           ]}>
             <View style={[styles.hero, desktop && styles.desktopHero]}>
               <FlowBackdrop />
-              <Text style={[styles.tagline, desktop && styles.desktopTagline]}>Your money, clearly.</Text>
+              <Text style={[styles.tagline, desktop && styles.desktopTagline]}>Forecast your balance day&nbsp;by&nbsp;day.</Text>
             </View>
 
             <View style={[styles.form, desktop && styles.desktopForm]}>

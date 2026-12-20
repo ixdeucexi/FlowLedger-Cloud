@@ -14,7 +14,7 @@ import {
 
 // Conversion receipts intentionally keep their existing financial identity.
 // Display classification is unrelated to transferring a bill's future schedule.
-const TRANSFER_BILL_FIELDS = BILL_EDITABLE_FIELDS.filter(field => field !== "is_subscription");
+const TRANSFER_BILL_FIELDS = BILL_EDITABLE_FIELDS.filter(field => field !== "is_subscription" && field !== "merchant_logo_ref");
 
 export function billTransferCutoff(firstDate: string): string {
   if (!validPlannedTransferDate(firstDate)) throw new Error("Choose a valid first transfer date.");

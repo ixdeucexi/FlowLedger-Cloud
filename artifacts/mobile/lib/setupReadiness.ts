@@ -56,27 +56,27 @@ const STAGE_COPY: Record<SetupStageId, Omit<SetupStageStatus, "id" | "complete">
   priorities: {
     label: "Choose your priorities",
     shortLabel: "Priorities",
-    detail: "Tell Flo where you are starting and what should come first.",
+    detail: "Pick a starting point and at least one goal. Flo will help you plan ahead.",
   },
   starting_money: {
-    label: "Bring in your money",
-    shortLabel: "Bring in money",
-    detail: "Connect your bank or enter a trusted starting balance, then confirm what FlowLedger should use.",
+    label: "Add your account",
+    shortLabel: "Account",
+    detail: "Start with the balance in the account you use to pay bills.",
   },
   cashflow: {
     label: "Add income and bills",
     shortLabel: "Cash flow",
-    detail: "Add what comes in and what must go out, or confirm that a section does not apply.",
+    detail: "Use paydays and due dates to see how your balance could change each day.",
   },
   debt_savings: {
     label: "Add debt and savings",
     shortLabel: "Debt & savings",
-    detail: "Build the payoff and savings branches that matter to your plan.",
+    detail: "Add loans and credit cards here, separate from bills. Then choose what to save for.",
   },
   review: {
     label: "Review your first plan",
     shortLabel: "Review",
-    detail: "Confirm the safety cushion, check the facts, and open your Forecast.",
+    detail: "Check your numbers and choose how far ahead to look.",
   },
 };
 

@@ -1,6 +1,48 @@
 /** Display only. These labels never participate in transaction matching or budgeting. */
 export type BadgeKind = "bill" | "debt" | "expense" | "income" | "transfer" | "goal";
 
+// Common words such as Farmers and Travelers need an exact name or an
+// insurance qualifier. A farmers market should still get its grocery badge.
+const insuranceName = (name: string) => new RegExp(
+  "^(?:" + name + ")(?:$| (?:ins|insur|insurance|mutual|auto|automobile|car|home|homeowners?|renters?|life|health|dental|premium|policy|payment|pmt)\\b)",
+);
+const insurers = [
+  ["aaa", insuranceName("aaa")],
+  ["aetna", /^aetna\b/],
+  ["aflac", /^aflac\b/],
+  ["allstate", insuranceName("all ?state")],
+  ["amfam", insuranceName("am ?fam|american family")],
+  ["amica", /^amica\b/],
+  ["autoowners", insuranceName("auto ?owners")],
+  ["bcbs", /^(?:bcbs(?:al|il|tx|ma|nc|ga|mi|fl)?|blue ?cross (?:and )?blue ?shield)\b/],
+  ["cigna", /^(?:my ?)?cigna\b/],
+  ["deltadental", /^delta ?dental\b/],
+  ["erie", /^erie (?:ins|insurance|indemnity)\b/],
+  ["farmers", insuranceName("farmers")],
+  ["geico", /^geico\b/],
+  ["globe", /^globe ?life\b/],
+  ["guardian", /^guardian (?:life|insurance|dental)\b/],
+  ["humana", /^(?:my ?)?humana\b/],
+  ["kaiser", /^kaiser ?permanente\b/],
+  ["lemonade", /^lemonade (?:ins|insurance|renters?|home|pet)\b/],
+  ["libertymutual", /^liberty ?mutual\b/],
+  ["massmutual", /^(?:mass|massachusetts) ?mutual\b/],
+  ["metlife", /^(?:met ?life|metropolitan life)\b/],
+  ["mutualomaha", /^mutual of omaha\b/],
+  ["nationalgeneral", /^(?:national general|nat ?gen)\b/],
+  ["nationwide", insuranceName("nationwide")],
+  ["newyorklife", /^(?:new york|ny) ?life\b/],
+  ["northwestern", /^northwestern mutual\b/],
+  ["progressive", insuranceName("progressive|prog")],
+  ["statefarm", /^state ?farm\b/],
+  ["general", /^the general (?:ins|insurance|auto)\b/],
+  ["hartford", /^(?:the hartford\b|hartford (?:ins|insurance|life|fire)\b)/],
+  ["travelers", insuranceName("(?:the )?travelers")],
+  ["uhc", /^(?:united ?health ?care|uhc)\b/],
+  ["usaa", /^usaa\b/],
+] as const;
+const insurerIds = new Set<string>(insurers.map(([id]) => id));
+
 // Match whole words at the beginning of a merchant label. Narrower services
 // take precedence, and ambiguous common words require a known qualifier.
 const merchants = [
@@ -36,7 +78,7 @@ const merchants = [
   ["discover", /^discover(?:$| (?:card|credit|bank|it|epayment|payment|personal|student|financial)\b)/],
   ["bankofamerica", /^(?:bank of america|bofa|bkofamerica)\b/],
   ["wellsfargo", /^wells ?fargo\b/],
-  ["statefarm", /^state ?farm\b/],
+  ...insurers,
   ["shell", /^shell(?:$| (?:gas|oil|station|service|fuel|\d+)\b)/],
   ["adp", /^adp(?:$| (?:payroll|direct|pay)\b)/],
 ] as const;
@@ -58,6 +100,20 @@ export function merchantForLabel(label?: string | null): MerchantId | undefined 
   const vendor = value.replace(/^(?:paypal|sq|tst|ppl) /, "");
   const find = (text: string) => merchants.find(([, match]) => match.test(text))?.[0];
   return find(vendor) ?? (vendor !== value ? find(value) : undefined);
+}
+
+/** Catalog search is more permissive than matching a bill to an image. */
+export function matchesMerchantSearch(name: string, query: string): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term || name.toLowerCase().includes(term)) return true;
+  const compact = term.replace(/[\s.-]+/g, "");
+  if (!compact) return false;
+  if (name.toLowerCase().replace(/[\s.-]+/g, "").includes(compact)) return true;
+  const id = merchantForLabel(name);
+  if (!id) return false;
+  if (id === "chatgpt") return "openai".includes(compact) || merchantForLabel(term) === id;
+  if (!insurerIds.has(id)) return false;
+  return (compact.length >= 3 && "insurance".startsWith(compact)) || merchantForLabel(term) === id;
 }
 
 const categories = [

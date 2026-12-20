@@ -53,6 +53,14 @@ export function SimulatorChoiceChips({ values, selected, onSelect, desktopDebtNa
     const disabled = !boundariesReady || (direction < 0 ? offset <= 1 : offset >= maximum - 1);
     return <Pressable accessibilityRole="button" accessibilityLabel={direction < 0 ? "Previous debt choices" : "Next debt choices"} accessibilityState={{ disabled }} aria-disabled={disabled} disabled={disabled} onPress={() => scroll(direction)} style={[styles.arrow, { borderColor: c.border, opacity: disabled ? 0.35 : 1 }]}><Feather name={direction < 0 ? "chevron-left" : "chevron-right"} size={18} color={c.primary} /></Pressable>;
   };
+  const scrollable = desktopDebtNavigation && isDesktop;
+  const choices = values.map(value => {
+    const active = value.id === selected;
+    return <Pressable key={value.id} onLayout={!scrollable ? undefined : event => { const x = event.nativeEvent.layout.x; setChipPositions(previous => previous[value.id] === x ? previous : { ...previous, [value.id]: x }); }} accessibilityRole="radio" aria-checked={active} accessibilityState={{ checked: active }} onPress={() => onSelect(value.id)} style={({ pressed }) => [styles.chip, scrollable ? (viewportWidth > 0 && { maxWidth: debtChipMaxWidth }) : [styles.wrapChip, values.length === 4 && { flexGrow: 1, flexBasis: containerWidth < 405 ? "47%" : 96 }], { backgroundColor: active ? c.primary : c.background, borderColor: active ? c.primary : c.border, opacity: pressed ? 0.75 : 1 }]}>
+      <AppText style={[styles.chipText, { color: active ? c.primaryForeground : c.foreground }]}>{value.label}</AppText>
+    </Pressable>;
+  });
+  if (!scrollable) return <View style={styles.wrapped} onLayout={event => setContainerWidth(event.nativeEvent.layout.width)}>{choices}</View>;
   return <View style={styles.row} onLayout={event => setContainerWidth(event.nativeEvent.layout.width)}>
     {showArrows ? arrow(-1) : null}
     <ScrollView ref={scrollRef} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.scroll}
@@ -60,12 +68,7 @@ export function SimulatorChoiceChips({ values, selected, onSelect, desktopDebtNa
       onContentSizeChange={width => setContentWidth(width)}
       scrollEventThrottle={16}
       onScroll={event => { const next = Math.max(0, Math.min(maximum, event.nativeEvent.contentOffset.x)); offsetRef.current = next; setOffset(next); }}>
-      {values.map(value => {
-        const active = value.id === selected;
-        return <Pressable key={value.id} onLayout={event => { const x = event.nativeEvent.layout.x; setChipPositions(previous => previous[value.id] === x ? previous : { ...previous, [value.id]: x }); }} accessibilityRole="radio" aria-checked={active} accessibilityState={{ checked: active }} onPress={() => onSelect(value.id)} style={({ pressed }) => [styles.chip, desktopDebtNavigation && isDesktop && viewportWidth > 0 ? { maxWidth: debtChipMaxWidth } : null, { backgroundColor: active ? c.primary : c.background, borderColor: active ? c.primary : c.border, opacity: pressed ? 0.75 : 1 }]}>
-          <AppText style={[styles.chipText, { color: active ? c.primaryForeground : c.foreground }]}>{value.label}</AppText>
-        </Pressable>;
-      })}
+      {choices}
     </ScrollView>
     {showArrows ? arrow(1) : null}
   </View>;
@@ -75,5 +78,7 @@ const styles = StyleSheet.create({
   arrow: { width: 40, height: 44, flexShrink: 0, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   scroll: { flexGrow: 1, flexShrink: 1, minWidth: 0 }, chips: { gap: 7, paddingRight: 2 },
   chip: { minHeight: 44, flexShrink: 0, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
-  chipText: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_700Bold" },
+  wrapped: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  wrapChip: { maxWidth: "100%", paddingVertical: 7 },
+  chipText: { textAlign: "center", flexShrink: 1, fontSize: 12, fontFamily: "Inter_700Bold" },
 });

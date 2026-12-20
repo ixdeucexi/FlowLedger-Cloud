@@ -1,3 +1,4 @@
+import { FloLauncher } from "@/components/FloLauncher";
 import { PrivacyPressable as Pressable, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -46,7 +47,11 @@ export default function HowFlowLedgerWorksScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const isDesktop = useDesktopExperience();
-  const { height } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
+  const [navWidth, setNavWidth] = useState(width);
+  // Always land on whole chips when advancing, even on the narrowest phone.
+  const slots = Math.max(1, Math.min(FLOW_GUIDE_SECTIONS.length, Math.floor((navWidth - 8) / (138 * fontScale))));
+  const stepWidth = (navWidth - 16 - 8 * (slots - 1)) / slots;
   const params = useLocalSearchParams<{
     section?: string;
     stage?: string;
@@ -93,11 +98,11 @@ export default function HowFlowLedgerWorksScreen() {
 
     if (!isDesktop && viewport.width > 0) {
       sectionNavRef.current?.scrollTo({
-        x: guideTabScrollOffset(tab.x, tab.width, viewport.width),
+        x: Math.max(0, index - Math.floor((slots - 1) / 2)) * (stepWidth + 8),
         animated,
       });
     }
-  }, [isDesktop]);
+  }, [isDesktop, slots, stepWidth]);
 
   useEffect(() => {
     setSectionIndex(flowGuideSectionIndex(routeSection));
@@ -184,7 +189,7 @@ export default function HowFlowLedgerWorksScreen() {
                   style={({ pressed }) => [styles.navItem, index === sectionIndex && { backgroundColor: c.primary + "18", borderColor: c.primary + "45" }, { opacity: pressed ? 0.76 : 1 }]}
                 >
                   <View style={[styles.navNumber, { backgroundColor: index <= sectionIndex ? c.primary : c.muted }]}><AppText tone="label" style={[styles.navNumberText, { color: index <= sectionIndex ? c.primaryForeground : c.foreground }]}>{index + 1}</AppText></View>
-                  <View style={styles.navCopy}><AppText style={[styles.navTitle, { color: index === sectionIndex ? c.primary : c.foreground }]}>{item.title}</AppText><AppText numberOfLines={2} style={[styles.navDescription, { color: c.mutedForeground }]}>{item.description}</AppText></View>
+                  <View style={styles.navCopy}><AppText style={[styles.navTitle, { color: index === sectionIndex ? c.primary : c.foreground }]}>{item.title}</AppText><AppText style={[styles.navDescription, { color: c.mutedForeground }]}>{item.description}</AppText></View>
                 </Pressable>
               ))}
             </ScrollView>
@@ -192,11 +197,14 @@ export default function HowFlowLedgerWorksScreen() {
             <ScrollView
               ref={sectionNavRef}
               horizontal
-              style={styles.mobileSectionNav}
+              style={[styles.mobileSectionNav, { height: Math.max(60, 32 + 28 * fontScale) }]}
+              snapToInterval={stepWidth + 8}
+              decelerationRate="fast"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.mobileStepStrip}
               accessibilityRole="tablist"
               onLayout={({ nativeEvent: { layout } }) => {
+                setNavWidth(layout.width);
                 sectionNavViewport.current = layout;
                 requestAnimationFrame(() => scrollSectionTabIntoView(sectionIndex, false));
               }}
@@ -211,7 +219,7 @@ export default function HowFlowLedgerWorksScreen() {
                     if (index === sectionIndex) requestAnimationFrame(() => scrollSectionTabIntoView(index, false));
                   }}
                   onPress={() => goTo(index)}
-                  style={[styles.mobileStep, { backgroundColor: index === sectionIndex ? c.primary : c.muted, borderColor: index === sectionIndex ? c.primary : c.border }]}
+                  style={[styles.mobileStep, { width: stepWidth, backgroundColor: index === sectionIndex ? c.primary : c.muted, borderColor: index === sectionIndex ? c.primary : c.border }]}
                 >
                   <AppText style={[styles.mobileStepText, { color: index === sectionIndex ? c.primaryForeground : c.mutedForeground }]}>{index + 1}. {item.title}</AppText>
                 </Pressable>
@@ -232,6 +240,7 @@ export default function HowFlowLedgerWorksScreen() {
         <View style={[styles.footer, !isDesktop && styles.footerMobile, { borderTopColor: c.border, paddingBottom: isDesktop ? 14 : Math.max(14, insets.bottom) }]}>
           <View style={styles.progressCopy}><AppText style={[styles.progressText, { color: c.mutedForeground }]}>Section {sectionIndex + 1} of {FLOW_GUIDE_SECTIONS.length}</AppText><View style={[styles.progressTrack, { backgroundColor: c.muted }]}><View style={[styles.progressFill, { backgroundColor: c.primary, width: `${((sectionIndex + 1) / FLOW_GUIDE_SECTIONS.length) * 100}%` }]} /></View></View>
           <View style={styles.footerActions}>
+            {!isDesktop && <FloLauncher desktop={false} inline />}
             {sectionIndex > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Previous section" onPress={() => goTo(sectionIndex - 1)} style={[styles.secondaryButton, { borderColor: c.border }]}><Feather name="arrow-left" size={15} color={c.foreground} /><AppText tone="button" style={[styles.secondaryText, { color: c.foreground }]}>Previous</AppText></Pressable> : null}
             <Pressable accessibilityRole="button" accessibilityLabel={lastSection ? "Close How FlowLedger works" : "Next section"} onPress={() => lastSection ? close() : goTo(sectionIndex + 1)} style={[styles.primaryButton, { backgroundColor: c.primary }]}><AppText tone="button" style={[styles.primaryText, { color: c.primaryForeground }]}>{lastSection ? "Got it" : "Next"}</AppText><Feather name={lastSection ? "check" : "arrow-right"} size={15} color={c.primaryForeground} /></Pressable>
           </View>
@@ -401,8 +410,8 @@ const styles = StyleSheet.create({
   navItem: { minHeight: 58, borderWidth: 1, borderColor: "transparent", borderRadius: 14, padding: 9, flexDirection: "row", alignItems: "center", gap: 9 },
   navNumber: { width: 28, height: 28, borderRadius: 9, alignItems: "center", justifyContent: "center" }, navNumberText: { fontSize: 11, fontFamily: "Inter_800ExtraBold" },
   navCopy: { flex: 1, minWidth: 0 }, navTitle: { fontSize: 13, fontFamily: "Inter_700Bold" }, navDescription: { fontSize: 11, lineHeight: 15, fontFamily: "Inter_500Medium", marginTop: 2 },
-  mobileSectionNav: { height: 60, minHeight: 60, maxHeight: 60, flexBasis: 60, flexGrow: 0, flexShrink: 0 },
-  mobileStepStrip: { gap: 7, paddingHorizontal: 14, paddingVertical: 8 }, mobileStep: { minHeight: 44, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" }, mobileStepText: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  mobileSectionNav: { minHeight: 60, flexGrow: 0, flexShrink: 0 },
+  mobileStepStrip: { gap: 8, paddingHorizontal: 8, paddingVertical: 8 }, mobileStep: { minHeight: 44, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" }, mobileStepText: { textAlign: "center", fontSize: 11, fontFamily: "Inter_700Bold" },
   contentScroll: { flex: 1 }, content: { padding: 18, paddingBottom: 30 }, contentDesktop: { width: "100%", maxWidth: 800, alignSelf: "center", paddingHorizontal: 24 },
   card: { borderWidth: 1, borderRadius: 24, padding: 17, marginBottom: 16 }, cardHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 13 }, cardIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" }, cardHeaderCopy: { flex: 1 }, cardEyebrow: { fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.9 }, cardTitle: { fontSize: 19, lineHeight: 24, fontFamily: "Inter_800ExtraBold", marginTop: 2 },
   sectionTitleWrap: { marginTop: 4, marginBottom: 10 }, sectionTitle: { fontSize: 19, lineHeight: 24, fontFamily: "Inter_800ExtraBold" }, sectionDescription: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium", marginTop: 3 },
@@ -415,6 +424,6 @@ const styles = StyleSheet.create({
   nextTitle: { fontSize: 18, lineHeight: 24, fontFamily: "Inter_800ExtraBold" }, nextAmount: { fontSize: 22, fontFamily: "Inter_800ExtraBold", marginTop: 6 }, callout: { borderWidth: 1, borderRadius: 14, padding: 12, marginTop: 14 },
   algorithmGrid: { gap: 9 }, algorithmCard: { borderWidth: 1, borderRadius: 16, padding: 13, flexDirection: "row", alignItems: "flex-start", gap: 11 }, algorithmIcon: { width: 37, height: 37, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   faqRow: { paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth }, faqQuestion: { fontSize: 14, lineHeight: 19, fontFamily: "Inter_700Bold" },
-  footer: { minHeight: 78, borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }, progressCopy: { flex: 1, maxWidth: 260 }, progressText: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginBottom: 6 }, progressTrack: { height: 5, borderRadius: 999, overflow: "hidden" }, progressFill: { height: "100%", borderRadius: 999 }, footerActions: { flexDirection: "row", alignItems: "center", gap: 8 }, secondaryButton: { minHeight: 44, borderWidth: 1, borderRadius: 13, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }, secondaryText: { fontSize: 13, fontFamily: "Inter_700Bold" }, primaryButton: { minHeight: 44, minWidth: 100, borderRadius: 13, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }, primaryText: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
+  footer: { minHeight: 78, borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }, progressCopy: { flex: 1, maxWidth: 260 }, progressText: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginBottom: 6 }, progressTrack: { height: 5, borderRadius: 999, overflow: "hidden" }, progressFill: { height: "100%", borderRadius: 999 }, footerActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }, secondaryButton: { minHeight: 44, borderWidth: 1, borderRadius: 13, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }, secondaryText: { fontSize: 13, fontFamily: "Inter_700Bold" }, primaryButton: { minHeight: 44, minWidth: 100, borderRadius: 13, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 }, primaryText: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
   footerMobile: { minHeight: 112, flexDirection: "column", alignItems: "stretch", gap: 9 },
 });

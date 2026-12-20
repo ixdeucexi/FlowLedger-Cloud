@@ -2,7 +2,7 @@ import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as
 import Feather from "@expo/vector-icons/Feather";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
@@ -520,7 +520,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
           <View style={styles.zeroSummaryHeader}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>{monthlyIncome <= 0 ? "Plan your income" : unassigned < 0 ? "Budget exceeds income" : "Left to budget"}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.zeroAmount, { color: unassigned < 0 ? c.destructive : unassigned > 0 ? c.primary : c.success }]}>{money(Math.abs(unassigned))}</Text>
+              <Text style={[styles.zeroAmount, { color: unassigned < 0 ? c.destructive : unassigned > 0 ? c.primary : c.success }]}>{money(Math.abs(unassigned))}</Text>
             </View>
             <Feather name={monthlyIncome > 0 && unassigned === 0 ? "check-circle" : "pie-chart"} size={28} color={monthlyIncome > 0 && unassigned === 0 ? c.success : c.primary} />
           </View>
@@ -595,11 +595,11 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
                 <View style={[styles.icon, { backgroundColor: color + "18" }]}>
                   <Feather name={row.status === "over" ? "alert-triangle" : row.status === "watch" ? "eye" : "tag"} size={15} color={color} />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={styles.rowCopy}>
                   <Text style={[styles.rowName, { color: c.foreground }]}>{row.category}</Text>
                   <Text style={[styles.rowSub, { color: c.mutedForeground }]}>{row.hasBudget ? `Spent ${money(row.spent)} of ${money(row.budgeted)}` : `Spent ${money(row.spent)} · No monthly budget`}</Text>
                 </View>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65} style={[styles.leftValue, { color }]}>{row.hasBudget ? `${money(row.remaining)} left` : "No limit"}</Text>
+                <Text style={[styles.leftValue, { color }]}>{row.hasBudget ? `${money(row.remaining)} left` : "No limit"}</Text>
               </View>
               <View style={[styles.track, { backgroundColor: c.muted }]}>
                 <View style={[styles.fill, { backgroundColor: color, width: `${Math.min(100, row.percentUsed)}%` as any }]} />
@@ -681,7 +681,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
                   accessibilityRole="radio" accessibilityLabel={`Move from ${option.label}`} accessibilityState={{ checked: selected }}
                   onPress={() => { setMoveSource(option.source); setMoveError(""); }}
                   style={[styles.sourceChip, { backgroundColor: selected ? c.primary : c.muted, borderColor: selected ? c.primary : c.border }]}>
-                  <Text numberOfLines={2} style={[styles.sourceName, { color: selected ? c.primaryForeground : c.foreground }]}>{option.label}</Text>
+                  <Text style={[styles.sourceName, { color: selected ? c.primaryForeground : c.foreground }]}>{option.label}</Text>
                   <Text style={[styles.sourceMeta, { color: selected ? c.primaryForeground : c.mutedForeground }]}>{money(option.available)} available</Text>
                 </Pressable>;
               })}
@@ -718,9 +718,10 @@ export default function CategoryBudgetRoute() {
 
 function SummaryBox({ label, value, color }: { label: string; value: string; color: string }) {
   const c = useColors();
+  const { width } = useWindowDimensions();
   return (
     <View style={styles.summaryBox}>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.55} style={[styles.summaryValue, { color }]}>{value}</Text>
+      <Text style={[styles.summaryValue, { color, fontSize: width < 370 ? 14 : 17 }]}>{value}</Text>
       <Text style={[styles.summaryLabel, { color: c.mutedForeground }]}>{label}</Text>
     </View>
   );
@@ -757,14 +758,14 @@ const styles = StyleSheet.create({
   copyPreviousText: { fontSize: 12, fontFamily: "Inter_700Bold" },
   summaryRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, marginBottom: 10 },
   zeroSummaryStats: { paddingHorizontal: 0, marginBottom: 0 },
-  summaryBox: { flex: 1, minWidth: 80, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 12, alignItems: "center", backgroundColor: "rgba(148,163,184,0.10)" },
+  summaryBox: { flexGrow: 1, flexShrink: 1, minWidth: 80, maxWidth: "100%", borderRadius: 14, paddingHorizontal: 8, paddingVertical: 12, alignItems: "center", backgroundColor: "rgba(148,163,184,0.10)" },
   zeroSummary: { marginHorizontal: 16, marginBottom: 12, borderRadius: 22, padding: 16, borderWidth: 1, gap: 10 },
   zeroSummaryHeader: { flexDirection: "row", gap: 12, alignItems: "center" },
   zeroAmount: { fontSize: 34, fontFamily: "Inter_800ExtraBold", marginTop: 4, letterSpacing: -1 },
   notice: { marginHorizontal: 16, marginBottom: 12, padding: 12, borderWidth: 1, borderRadius: 16, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   noticeText: { fontSize: 12, fontFamily: "Inter_500Medium", lineHeight: 18 },
   inlineButton: { minHeight: 40, flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6 },
-  summaryValue: { fontSize: 17, fontFamily: "Inter_800ExtraBold" },
+  summaryValue: { textAlign: "center", fontFamily: "Inter_800ExtraBold" },
   summaryLabel: { fontSize: 10, fontFamily: "Inter_700Bold", marginTop: 2, textTransform: "uppercase" },
   statusNotice: { marginHorizontal: 16, marginBottom: 12, padding: 12, borderWidth: 1, borderRadius: 14, gap: 6 },
   reviewLink: { marginHorizontal: 16, marginBottom: 10, borderWidth: 1, borderRadius: 18, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 },
@@ -783,15 +784,16 @@ const styles = StyleSheet.create({
   applyCard: { borderWidth: 1, borderRadius: 18, padding: 14, marginHorizontal: 16, marginBottom: 14, gap: 8 },
   applyOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   applyOption: { minHeight: 42, borderRadius: 12, paddingHorizontal: 14, justifyContent: "center" },
-  filterRow: { flexDirection: "row", gap: 8, paddingHorizontal: 16, marginBottom: 2 },
+  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, marginBottom: 2 },
   filterChip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
   filterText: { fontSize: 12, fontFamily: "Inter_800ExtraBold" },
   rowCard: { borderWidth: 1, borderRadius: 22, padding: 14, marginBottom: 12, gap: 10, shadowColor: "#000", shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.16, shadowRadius: 18, elevation: 4 },
   rowTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   icon: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  rowCopy: { flexGrow: 1, flexShrink: 1, flexBasis: 130, minWidth: 0 },
   rowName: { fontSize: 15, fontFamily: "Inter_800ExtraBold" },
   rowSub: { fontSize: 11, fontFamily: "Inter_400Regular", marginTop: 2 },
-  leftValue: { maxWidth: "52%", fontSize: 16, fontFamily: "Inter_800ExtraBold" },
+  leftValue: { maxWidth: "100%", marginLeft: "auto", fontSize: 16, fontFamily: "Inter_800ExtraBold" },
   track: { height: 7, borderRadius: 4, overflow: "hidden" },
   fill: { height: 7, borderRadius: 4 },
   editLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 },
@@ -812,8 +814,8 @@ const styles = StyleSheet.create({
   sheetTitle: { fontSize: 20, fontFamily: "Inter_800ExtraBold", textAlign: "center" },
   sourceScroller: { gap: 8, paddingVertical: 2 },
   sourceList: { maxHeight: 180, flexShrink: 1 },
-  sourceChip: { minHeight: 48, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 12 },
-  sourceName: { flex: 1, minWidth: 0, fontSize: 13, fontFamily: "Inter_800ExtraBold" },
+  sourceChip: { minHeight: 48, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 2 },
+  sourceName: { flexGrow: 1, flexShrink: 1, flexBasis: 112, minWidth: 0, fontSize: 13, fontFamily: "Inter_800ExtraBold" },
   sourceMeta: { fontSize: 11, fontFamily: "Inter_500Medium", marginTop: 3 },
   error: { fontSize: 12, fontFamily: "Inter_700Bold", textAlign: "center" },
   sheetPrimary: { minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },

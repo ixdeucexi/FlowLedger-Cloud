@@ -63,9 +63,9 @@ const STARTING_POINT_OPTIONS: {
 }[] = [
   { id: "first_budget", label: "This is my first budget", description: "Explain the essentials as we build the plan.", icon: "book-open" },
   { id: "switching_apps", label: "I'm switching apps", description: "Help me confirm what I already know.", icon: "refresh-cw" },
-  { id: "catching_up", label: "I need to catch up", description: "Protect urgent bills first and start building breathing room.", icon: "trending-up" },
-  { id: "paycheck_to_paycheck", label: "I run out before payday", description: "Focus on reaching the next paycheck safely.", icon: "calendar" },
-  { id: "building_room", label: "I want to get further ahead", description: "Build protected days and breathing room.", icon: "trending-up" },
+  { id: "catching_up", label: "I need to catch up", description: "Show me which bills need attention first.", icon: "trending-up" },
+  { id: "paycheck_to_paycheck", label: "I run out before payday", description: "Help me spot days when my balance could run low.", icon: "calendar" },
+  { id: "building_room", label: "I want to get further ahead", description: "Help me build a cushion for unexpected costs.", icon: "trending-up" },
 ];
 
 const SAVINGS_OPTIONS: { id: SavingsGoalOption; label: string }[] = [
@@ -423,7 +423,7 @@ function SetupWizard() {
           />
         ))}
       </SectionCard>
-      <SectionCard title="What should Flo help with first?" subtitle="Choose every option that fits.">
+      <SectionCard title="What should Flo help with first?" subtitle="Choose one or more.">
         <View style={styles.chipGrid}>
           {HELP_OPTIONS.map(option => (
             <ChoiceChip key={option.id} icon={option.icon} label={option.label} selected={preferences.help.includes(option.id)} onPress={() => toggleHelp(option.id)} />
@@ -450,24 +450,7 @@ function SetupWizard() {
 
   const renderStartingMoney = () => (
     <>
-      <SectionCard title="Bring in your money" subtitle="Connect a bank to bring in balances and checking activity, or enter a starting account yourself. Your place is saved as you go.">
-        <View style={styles.importCallout}>
-          <View style={styles.importCalloutIcon}><Feather name="zap" size={18} color={colors.secondaryForeground} /></View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.importCalloutTitle}>Choose how to bring in your money</Text>
-            <Text style={styles.importCalloutText}>Paid plans can securely connect a bank through Plaid. Every plan can enter balances manually or import a statement.</Text>
-          </View>
-        </View>
-        <PlanFeatureGate feature="plaid_sync" compact>
-          <PlaidLinkButton colors={colors} onConnected={refreshBankData} />
-        </PlanFeatureGate>
-        {connectedAccountCount > 0 ? (
-          <View style={styles.connectedNotice}>
-            <Feather name="check-circle" size={16} color={colors.success} />
-            <Text style={styles.connectedNoticeText}>{connectedAccountCount} connected account{connectedAccountCount === 1 ? "" : "s"} available. Confirm your everyday account below.</Text>
-          </View>
-        ) : null}
-        <View style={styles.importDivider}><View style={styles.importDividerLine} /><Text style={styles.importDividerText}>OR ENTER MANUALLY</Text><View style={styles.importDividerLine} /></View>
+      <SectionCard title="Starting balance" subtitle="Enter your balance and the date it applies to. No bank connection needed.">
         <ActionButton
           icon={activeAccount ? "edit-2" : "plus"}
           label={activeAccount ? "Review starting account" : "Enter starting account"}
@@ -480,10 +463,16 @@ function SetupWizard() {
           style={styles.importLink}
         >
           <Feather name="upload" size={16} color={colors.secondaryForeground} />
-          <Text style={styles.importLinkText}>Have a CSV? Import a bank statement instead</Text>
+          <Text style={styles.importLinkText}>Import a bank statement (CSV)</Text>
         </Pressable>
       </SectionCard>
-      <SectionCard title="Your everyday account" subtitle="This confirmed balance is the trusted starting point for Forecast. A confirmed $0 balance is valid.">
+      <SectionCard title="Your everyday account" subtitle="Your forecast starts from this balance. You can enter $0.">
+        {connectedAccountCount > 0 ? (
+          <View style={styles.connectedNotice}>
+            <Feather name="check-circle" size={16} color={colors.success} />
+            <Text style={styles.connectedNoticeText}>{connectedAccountCount} connected account{connectedAccountCount === 1 ? "" : "s"} available.</Text>
+          </View>
+        ) : null}
         {activeAccount ? (
           <DataRow
             icon="credit-card"
@@ -493,16 +482,21 @@ function SetupWizard() {
             action="Review"
             onPress={() => { setSelectedAccount(activeAccount); setAccountModalVisible(true); }}
           />
+        ) : connectedCheckingAccounts.length ? (
+          <EmptyState icon="credit-card" text="Your connected checking account is ready. You can continue without adding it again." />
         ) : (
-          <EmptyState icon="credit-card" text="Choose the checking or cash account you use for everyday money after connecting, or add one manually above." />
+          <EmptyState icon="credit-card" text="Add your everyday checking or cash account above." />
         )}
       </SectionCard>
+      <PlanFeatureGate feature="plaid_sync" compact>
+        <PlaidLinkButton colors={colors} onConnected={refreshBankData} />
+      </PlanFeatureGate>
     </>
   );
 
   const renderCashflow = () => (
     <>
-      <SectionCard title="Income" subtitle="Add paychecks, deposits, or recurring income.">
+      <SectionCard title="Income" subtitle="Start with your next payday and the amount you take home.">
         {incomes.map(item => (
           <DataRow key={item.id} icon="arrow-down-left" title={item.name} detail={item.frequency} value={`$${Number(item.amount).toFixed(2)}`} action="Edit" onPress={() => { setEditIncome(item); setIncomeModalVisible(true); }} />
         ))}
@@ -512,7 +506,7 @@ function SetupWizard() {
           <NoneButton label="I don't have income" selected={hasSetupConfirmation(progress, "income_none")} onPress={() => void setConfirmation("income_none", !hasSetupConfirmation(progress, "income_none"))} />
         </View>
       </SectionCard>
-      <SectionCard title="Bills" subtitle="Add recurring obligations so Forecast can show where to build more room.">
+      <SectionCard title="Bills" subtitle="Add regular bills like rent or electricity. Loans and credit cards go in the next step.">
         {recurringBills.map(item => (
           <DataRow key={item.id} icon="file-text" title={item.name} detail={item.frequency} value={`$${Number(item.amount).toFixed(2)}`} action="Edit" onPress={() => { setEditBill(item); setBillModalVisible(true); }} />
         ))}
@@ -527,7 +521,7 @@ function SetupWizard() {
 
   const renderDebtSavings = () => (
     <>
-      <SectionCard title="Debt payoff" subtitle="Add balances, minimums, due dates, and APRs so payoff guidance is honest.">
+      <SectionCard title="Debt payoff" subtitle="For each debt, enter the balance, minimum payment, due date and annual interest rate (APR).">
         {debts.map(item => (
           <DataRow key={item.id} icon="trending-down" title={item.name} detail={`$${Number(item.amount).toFixed(2)} minimum`} value={`$${Number(item.balance ?? 0).toFixed(2)}`} action="Edit" onPress={() => { setEditDebt(item); setDebtModalVisible(true); }} />
         ))}
@@ -552,7 +546,7 @@ function SetupWizard() {
 
   const renderReview = () => (
     <>
-      <SectionCard title="Safety settings" subtitle="Choose the cushion and Forecast range you want FlowLedger to protect.">
+      <SectionCard title="Safety settings" subtitle="Choose how much to keep in reserve and how many months to forecast (1–24).">
         <View style={[styles.fieldRow, !isDesktop && styles.fieldRowMobile]}>
           <View style={styles.fieldWrap}>
             <Text style={styles.fieldLabel}>Safety cushion</Text>
@@ -564,14 +558,14 @@ function SetupWizard() {
           </View>
         </View>
       </SectionCard>
-      <SectionCard title="Plan check" subtitle="These are the facts FlowLedger will use. Nothing is estimated as complete.">
+      <SectionCard title="Plan check" subtitle="Check these details before you open your dashboard.">
         <ReviewRow label="Starting account" value={activeAccount ? `${activeAccount.name} · $${Number(activeAccount.current_balance).toFixed(2)}` : connectedCheckingAccounts.length ? `${connectedCheckingAccounts.length} connected checking account${connectedCheckingAccounts.length === 1 ? "" : "s"}` : "Missing"} complete={Boolean(activeAccount?.balance_as_of) || connectedCheckingAccounts.length > 0} />
         <ReviewRow label="Income" value={incomes.length ? `${incomes.length} source${incomes.length === 1 ? "" : "s"}` : "Confirmed none"} complete={incomes.length > 0 || hasSetupConfirmation(progress, "income_none")} />
         <ReviewRow label="Recurring bills" value={recurringBills.length ? `${recurringBills.length} added` : "Confirmed none"} complete={recurringBills.length > 0 || hasSetupConfirmation(progress, "bills_none")} />
         <ReviewRow label="Debt" value={debts.length ? `${debts.length} added` : "Confirmed none"} complete={debts.length > 0 || hasSetupConfirmation(progress, "debts_none")} />
         <ReviewRow label="Savings goals" value={savingsGoals.length ? `${savingsGoals.length} added` : readiness.wantsSavings ? "Not named yet" : "Optional"} complete={!readiness.wantsSavings || savingsGoals.length > 0 || hasSetupConfirmation(progress, "goals_none")} />
       </SectionCard>
-      <SectionCard title="After setup" subtitle="Open the Dashboard now, or let Flo point out the four main parts of your real plan.">
+      <SectionCard title="After setup" subtitle="Open Forecast to see your balance day by day. Use Simulator to try a purchase without changing your plan.">
         <ActionButton
           icon="compass"
           label="Open Guided Tour"
@@ -808,9 +802,18 @@ function DataRow({ icon, title, detail, value, action, onPress }: { icon: React.
   const content = (
     <>
       <View style={styles.dataIcon}><Feather name={icon} size={17} color={colors.secondaryForeground} /></View>
-      <View style={{ flex: 1 }}><Text style={styles.dataTitle}>{title}</Text><Text style={styles.dataDetail}>{detail}</Text></View>
-      {value ? <Text style={styles.dataValue}>{value}</Text> : null}
-      {action ? <Text style={styles.dataAction}>{action}</Text> : null}
+      <View style={styles.dataBody}>
+        <View style={styles.dataCopy}>
+          <Text style={styles.dataTitle}>{title}</Text>
+          <Text style={styles.dataDetail}>{detail}</Text>
+        </View>
+        {value || action ? (
+          <View style={styles.dataSummary}>
+            {value ? <Text style={styles.dataValue}>{value}</Text> : null}
+            {action ? <Text style={styles.dataAction}>{action}</Text> : null}
+          </View>
+        ) : null}
+      </View>
     </>
   );
   return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={`${action ?? "Open"} ${title}`} onPress={onPress} style={styles.dataRow}>{content}</Pressable> : <View style={styles.dataRow}>{content}</View>;
@@ -849,7 +852,7 @@ function SaveIndicator({ state, message }: { state: SaveState; message: string }
   if (state === "idle" && !message) return null;
   const icon = state === "saving" ? "loader" : state === "error" ? "alert-circle" : "check-circle";
   const color = state === "error" ? colors.destructive : state === "saved" ? colors.success : colors.mutedForeground;
-  return <View style={styles.saveIndicator}><Feather name={icon} size={14} color={color} /><Text numberOfLines={2} style={[styles.saveIndicatorText, { color }]}>{message}</Text></View>;
+  return <View style={styles.saveIndicator}><Feather name={icon} size={14} color={color} /><Text style={[styles.saveIndicatorText, { color }]}>{message}</Text></View>;
 }
 
 export default function SetupScreen() {
@@ -916,15 +919,8 @@ const createSetupStyles = (colors: SetupColors) => StyleSheet.create({
   sectionTitle: { color: colors.foreground, fontSize: 18, fontFamily: "Inter_700Bold" },
   sectionSubtitle: { color: colors.mutedForeground, fontSize: 13, lineHeight: 19, marginTop: 4, fontFamily: "Inter_500Medium" },
   sectionContent: { gap: 10, marginTop: 14 },
-  importCallout: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.secondary },
-  importCalloutIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
-  importCalloutTitle: { color: colors.secondaryForeground, fontSize: 13, fontFamily: "Inter_700Bold" },
-  importCalloutText: { color: colors.foreground, fontSize: 12, lineHeight: 17, marginTop: 3, fontFamily: "Inter_500Medium" },
   connectedNotice: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 3 },
   connectedNoticeText: { flex: 1, color: colors.success, fontSize: 12, lineHeight: 17, fontFamily: "Inter_700Bold" },
-  importDivider: { flexDirection: "row", alignItems: "center", gap: 9, marginVertical: 2 },
-  importDividerLine: { flex: 1, height: 1, backgroundColor: colors.muted },
-  importDividerText: { color: colors.mutedForeground, fontSize: 9, letterSpacing: 1, fontFamily: "Inter_700Bold" },
   importLink: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 8 },
   importLinkText: { flexShrink: 1, color: colors.secondaryForeground, fontSize: 12, fontFamily: "Inter_700Bold", textAlign: "center" },
   optionCard: { minHeight: 68, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.background, flexDirection: "row", alignItems: "center", gap: 11, padding: 12 },
@@ -942,9 +938,12 @@ const createSetupStyles = (colors: SetupColors) => StyleSheet.create({
   subChoiceLabel: { color: colors.foreground, fontSize: 12, fontFamily: "Inter_700Bold", marginBottom: 9 },
   dataRow: { minHeight: 60, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.background, flexDirection: "row", alignItems: "center", gap: 10, padding: 10 },
   dataIcon: { width: 36, height: 36, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
+  dataBody: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 6 },
+  dataCopy: { flexBasis: 132, flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  dataSummary: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", maxWidth: "100%", gap: 10 },
   dataTitle: { color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
   dataDetail: { color: colors.mutedForeground, fontSize: 11, marginTop: 2, textTransform: "capitalize", fontFamily: "Inter_500Medium" },
-  dataValue: { maxWidth: "44%", textAlign: "right", color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
+  dataValue: { color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
   dataAction: { color: colors.secondaryForeground, fontSize: 11, fontFamily: "Inter_700Bold" },
   emptyState: { minHeight: 60, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
   emptyText: { flex: 1, color: colors.mutedForeground, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
@@ -976,7 +975,7 @@ const createSetupStyles = (colors: SetupColors) => StyleSheet.create({
   footerInnerDesktop: { maxWidth: 1120, alignSelf: "center", paddingLeft: 322 },
   backButton: { minWidth: 72, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   backText: { color: colors.foreground, fontSize: 13, fontFamily: "Inter_700Bold" },
-  primaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  primaryButton: { flex: 1, minHeight: 50, padding: 8, borderRadius: 17, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   primaryText: { flexShrink: 1, textAlign: "center", color: colors.primaryForeground, fontSize: 14, fontFamily: "Inter_700Bold" },
   leaveButton: { minHeight: 48, minWidth: 80, alignItems: "center", justifyContent: "center" },
   leaveText: { textAlign: "center", color: colors.secondaryForeground, fontSize: 12, fontFamily: "Inter_700Bold" },

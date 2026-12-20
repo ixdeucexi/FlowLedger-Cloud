@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "@/components/AppText";
+import { matchesMerchantSearch } from "@/lib/merchantArtwork";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import {
   PrivacyPressable as Pressable,
@@ -119,11 +120,11 @@ function Library({ userId, demo, admin, initialReview, onClose }: {
     const keys = new Set(community.map(row => merchantLogoKey(row.name)));
     const builtIns = BUILT_IN_MERCHANT_NAMES.filter(name => !keys.has(merchantLogoKey(name)))
       .map(name => ({ name, logo: null }));
-    const query = search.trim().toLowerCase();
+    const query = search.trim();
     return [
       ...community.map(logo => ({ name: logo.name, logo })),
       ...builtIns,
-    ].filter(row => row.name.toLowerCase().includes(query));
+    ].filter(row => matchesMerchantSearch(row.name, query));
   }, [logos, search]);
 
   const confirm = async ({ action, logo }: Choice) => {

@@ -14,11 +14,17 @@ function merchantLogoKey(value) {
 }
 
 const BUILT_IN_MERCHANT_NAMES = Object.freeze([
-  "Adobe", "ADP", "Amazon", "American Express", "Apple", "Apple Music",
-  "Bank of America", "Capital One", "Cash App", "Chase", "ChatGPT", "Costco",
-  "Discover", "Disney+", "Google", "Hulu", "Netflix", "PayPal", "Peacock",
-  "Prime Video", "Shell", "Spotify", "Starbucks", "State Farm", "Target", "Tesla",
-  "T-Mobile", "Uber", "Uber Eats", "Venmo", "Walmart", "Wells Fargo",
+  "AAA Insurance", "Adobe", "ADP", "Aetna", "Aflac", "Allstate", "Amazon",
+  "American Express", "American Family Insurance", "Amica", "Apple", "Apple Music",
+  "Auto-Owners Insurance", "Bank of America", "Blue Cross Blue Shield", "Capital One",
+  "Cash App", "Chase", "ChatGPT", "Cigna", "Costco", "Delta Dental", "Discover",
+  "Disney+", "Erie Insurance", "Farmers Insurance", "GEICO", "Globe Life", "Google",
+  "Guardian Life", "Hulu", "Humana", "Kaiser Permanente", "Lemonade Insurance",
+  "Liberty Mutual", "MassMutual", "MetLife", "Mutual of Omaha", "National General",
+  "Nationwide", "Netflix", "New York Life", "Northwestern Mutual", "PayPal", "Peacock",
+  "Prime Video", "Progressive", "Shell", "Spotify", "Starbucks", "State Farm", "T-Mobile",
+  "Target", "Tesla", "The General Insurance", "The Hartford", "Travelers", "Uber",
+  "Uber Eats", "UnitedHealthcare", "USAA", "Venmo", "Walmart", "Wells Fargo",
   "Whole Foods", "YMCA", "YouTube",
 ]);
 

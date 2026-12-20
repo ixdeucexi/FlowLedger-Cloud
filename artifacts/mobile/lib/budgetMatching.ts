@@ -6,6 +6,23 @@ export type BudgetMatchingPeriod = { month: number; year: number };
 export type BudgetMatchingAccount = ForecastAccountRef | "unassigned" | null;
 export type BudgetMatchingTab = "pending" | "posted";
 
+/** A pending charge can start a reserve, never a purchase or a posted match. */
+export function pendingBucketCandidate(
+  row: PendingPlaidActivityRow | undefined,
+  today: string,
+  canEdit: boolean,
+  alreadyPlanned: boolean,
+) {
+  if (!canEdit || alreadyPlanned || !row || !row.plaid_transaction_id ||
+    !Number.isFinite(row.amount) || row.amount >= -0.005 || isInferredPendingBankHold(row)) return null;
+  return {
+    pendingId: row.plaid_transaction_id,
+    name: row.merchant_name?.trim() || row.name.trim() || "Pending charge",
+    amount: Math.abs(row.amount),
+    date: row.transaction_date < today ? today : row.transaction_date,
+  };
+}
+
 export function budgetMatchingMonth(period: BudgetMatchingPeriod): string | null {
   if (!Number.isInteger(period.month) || period.month < 0 || period.month > 11
     || !Number.isInteger(period.year) || period.year < 1 || period.year > 9999) return null;

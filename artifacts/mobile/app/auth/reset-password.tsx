@@ -1,7 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useAuth } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
@@ -31,7 +31,12 @@ export default function ResetPasswordScreen() {
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+    <ScrollView
+      style={{ backgroundColor: colors.background }}
+      contentContainerStyle={styles.screen}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+    >
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={[styles.icon, { backgroundColor: `${colors.primary}1f` }]}>
           <Feather name={saved ? "check" : "lock"} size={28} color={saved ? "#34d399" : colors.primary} />
@@ -87,18 +92,18 @@ export default function ResetPasswordScreen() {
           </Pressable>
         ) : null}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
+  screen: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 24 },
   card: { width: "100%", maxWidth: 430, borderRadius: 24, borderWidth: 1, padding: 24, alignItems: "stretch" },
   icon: { width: 58, height: 58, borderRadius: 18, alignItems: "center", justifyContent: "center", alignSelf: "center", marginBottom: 14 },
   title: { fontSize: 26, fontFamily: "Inter_800ExtraBold", textAlign: "center" },
   body: { marginTop: 8, marginBottom: 22, fontSize: 14, lineHeight: 21, fontFamily: "Inter_500Medium", textAlign: "center" },
   inputRow: { minHeight: 52, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center" },
-  input: { flex: 1, minHeight: 52, paddingHorizontal: 16, fontSize: 16, fontFamily: "Inter_500Medium" },
+  input: { flex: 1, minWidth: 0, minHeight: 52, paddingHorizontal: 16, fontSize: 16, fontFamily: "Inter_500Medium" },
   eye: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   confirmInput: { minHeight: 52, marginTop: 12, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, fontSize: 16, fontFamily: "Inter_500Medium" },
   error: { marginTop: 12, color: "#f87171", fontSize: 13, lineHeight: 18, fontFamily: "Inter_600SemiBold" },

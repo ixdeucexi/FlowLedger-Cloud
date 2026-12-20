@@ -1,3 +1,4 @@
+import { FloLauncher } from "@/components/FloLauncher";
 import { usePrivacyAlerts } from "@/hooks/usePrivacyAlerts";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { parseMoneyInput } from "@/lib/moneyFormInput";
@@ -384,7 +385,7 @@ function SnowballPlanScreen() {
           </Pressable>
           <View style={styles.headerCopy}>
             <Text style={[styles.eyebrow, { color: c.primary }]}>DEBT PAYOFF PLAN</Text>
-            <Text style={[styles.title, isDesktop && styles.desktopTitle, { color: c.foreground }]}>Debt Payoff Planner</Text>
+            <Text style={[styles.title, isDesktop && styles.desktopTitle, !isDesktop && width < 360 && { fontSize: 24 }, { color: c.foreground }]}>Debt Payoff Planner</Text>
             {isDesktop ? <Text style={[styles.headerSubtitle, { color: c.mutedForeground }]}>See the full payoff order, preview safe extra money, and follow the exact schedule used by Forecast.</Text> : null}
             <DataFreshnessLabel compact />
           </View>
@@ -394,6 +395,7 @@ function SnowballPlanScreen() {
               <Text style={[styles.forecastBadgeText, { color: c.mutedForeground }]}>USES FORECAST SCHEDULE</Text>
             </View>
           ) : null}
+          <FloLauncher desktop={isDesktop} inline />
         </View>
 
         <PlanFeatureGate feature="debt_payoff" compact>

@@ -29,7 +29,6 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { FloLauncher } from "@/components/FloLauncher";
 import { BiometricLockGate } from "@/components/BiometricLockGate";
 import { ConfirmActionModal } from "@/components/ConfirmActionModal";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
@@ -50,7 +49,6 @@ import { ThemeProvider, useThemeMode } from "@/context/ThemeContext";
 import { MoneyPrivacyProvider } from "@/context/MoneyPrivacyContext";
 import { MoneyPrivacyBar } from "@/components/privacy/MoneyPrivacyControls";
 import { useColors } from "@/hooks/useColors";
-import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { NetworkStatusProvider } from "@/hooks/useNetworkStatus";
 import {
   readLastAppRoute,
@@ -410,9 +408,7 @@ function RootNavigator({
     useBiometricLock();
   const { ready: themeReady } = useThemeMode();
   const router = useRouter();
-  const pathname = usePathname();
   const rootSegments: readonly string[] = useSegments();
-  const isDesktop = useDesktopExperience();
   const [appReady, setAppReady] = useState(false);
   const [privacyShielded, setPrivacyShielded] = useState(
     !isPrivacySurfaceActive(),
@@ -519,11 +515,10 @@ function RootNavigator({
   const onPendingAuthRoute =
     firstRootSegment === "login" ||
     (firstRootSegment === "auth" && secondRootSegment !== "reset-password");
+  // Signed-out callback and recovery screens own their retry/error UI.
+  // Only a successful sign-in needs to wait for the destination to mount.
   const navigationReady =
-    appReady &&
-    (session
-      ? !onPlaceholderRoute && !onPendingAuthRoute
-      : !onPlaceholderRoute && firstRootSegment !== "auth");
+    appReady && !onPlaceholderRoute && (!session || !onPendingAuthRoute);
   const currentPrivacyScopeKey = session
     ? `${session.user.id}:${activeHousehold?.householdId ?? "personal"}`
     : null;
@@ -882,14 +877,6 @@ function RootNavigator({
               <PwaInstallPrompt />
               <PlaidOAuthResume />
               <ConfirmActionModal />
-              {!biometricLocked &&
-              [
-                "/snowball-plan",
-                "/planned-debt-payment",
-                "/plan-simulator",
-              ].includes(pathname) ? (
-                <FloLauncher desktop={isDesktop} />
-              ) : null}
             </GestureHandlerRootView>
           </MerchantLogoProvider>
         ) : null}

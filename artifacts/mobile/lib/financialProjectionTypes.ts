@@ -28,6 +28,8 @@ export interface Bill {
   is_recurring: boolean;
   /** null keeps automatic clues; explicit choices control subscription display. */
   is_subscription?: boolean | null;
+  /** Artwork only. Null or absent keeps automatic merchant matching. */
+  merchant_logo_ref?: string | null;
   frequency: "monthly" | "quarterly" | "yearly" | "biweekly" | "weekly";
   created_at: string;
   smart_priority?: BillImportance;

@@ -76,7 +76,7 @@ export function floContext(pathname: string) {
   return CONTEXT_BY_PATH[pathname] ?? { label: "Ask Flo", entityType: "account" };
 }
 
-export function FloLauncher({ desktop }: { desktop: boolean }) {
+export function FloLauncher({ desktop, inline = false }: { desktop: boolean; inline?: boolean }) {
   const c = useColors();
   const router = useRouter();
   const pathname = usePathname();
@@ -99,6 +99,10 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
   }, [undoScope]);
 
   if (
+    (!inline && [
+      "/more", "/reports", "/review", "/transfers", "/accounts", "/how-flowledger-works",
+      "/plan-simulator", "/planned-debt-payment", "/snowball-plan",
+    ].includes(pathname)) ||
     !preference.ready ||
     hideFloOnBudgetPage(pathname, settings.zeroBasedBudgetEnabled) ||
     isFeatureLocked("flo_basic") ||
@@ -130,7 +134,7 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
   return (
     <View
       pointerEvents="box-none"
-      style={[
+      style={inline ? styles.inlineSlot : [
         styles.slot,
         {
           right: (desktop ? 24 : 16) + insets.right,
@@ -138,7 +142,7 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
         },
       ]}
     >
-      {preference.error ? (
+      {preference.error && !inline ? (
         <Text
           accessibilityRole="alert"
           style={{
@@ -172,15 +176,21 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
             void saveVisibility(true);
           }}
           style={[
-            styles.undoButton,
+            inline ? styles.undoInline : styles.undoButton,
             { backgroundColor: c.card, borderColor: c.primary + "70" },
           ]}
         >
-          <Feather name="eye-off" size={16} color={c.mutedForeground} />
-          <Text style={{ color: c.mutedForeground }}>Flo hidden</Text>
-          <Text style={{ color: c.primary, fontFamily: "Inter_700Bold" }}>
-            {preference.saving ? "Saving…" : "Undo"}
-          </Text>
+          {inline ? (
+            <Text style={{ color: c.primary, fontFamily: "Inter_700Bold", fontSize: 11 }}>Undo</Text>
+          ) : (
+            <>
+              <Feather name="eye-off" size={16} color={c.mutedForeground} />
+              <Text style={{ color: c.mutedForeground }}>Flo hidden</Text>
+              <Text style={{ color: c.primary, fontFamily: "Inter_700Bold" }}>
+                {preference.saving ? "Saving…" : "Undo"}
+              </Text>
+            </>
+          )}
         </Pressable>
       ) : (
         <Pressable
@@ -209,7 +219,7 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
           }}
           style={({ pressed }) => [
             styles.button,
-            desktop && styles.buttonDesktop,
+            inline ? styles.buttonInline : desktop && styles.buttonDesktop,
             {
               backgroundColor: c.card,
               borderColor: c.primary + "70",
@@ -217,13 +227,13 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
             },
           ]}
         >
-          <FloLogo size={desktop ? 30 : 34} />
-          {desktop ? (
+          <FloLogo size={inline ? 28 : desktop ? 30 : 34} />
+          {desktop && !inline ? (
             <Text style={[styles.label, { color: c.foreground }]}>
               {context.label}
             </Text>
           ) : null}
-          {desktop ? (
+          {desktop && !inline ? (
             <Feather name="arrow-up-right" size={15} color={c.primary} />
           ) : null}
         </Pressable>
@@ -233,6 +243,9 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  inlineSlot: { flexShrink: 0, alignSelf: "center" },
+  buttonInline: { width: 44, height: 44, borderRadius: 22, elevation: 0, shadowOpacity: 0 },
+  undoInline: { width: 44, minHeight: 44, borderWidth: 1, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   slot: { position: "absolute", zIndex: 35 },
   button: {
     width: 54,

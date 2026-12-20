@@ -254,7 +254,7 @@ function CalendarDebtPaymentCard({
     >
       <View style={styles.dayBillTop}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{name}</Text>
+          <Text style={[styles.dayBillName, { color: c.foreground }]}>{name}</Text>
           <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>{paymentType} payment</Text>
         </View>
         <View style={styles.dayDebtBadgeRow}>
@@ -2454,7 +2454,7 @@ export default function MonthlyScreen() {
                           <View key={`reserve-${item.id}-${item.reservedDate}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.warning + "40" }]}>
                             <View style={styles.dayBillTop}>
                               <View style={{ flex: 1, minWidth: 0 }}>
-                                <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{item.name}</Text>
+                                <Text style={[styles.dayBillName, { color: c.foreground }]}>{item.name}</Text>
                                 <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
                                   {item.sourceType === "bill" ? "Bill" : "Debt payment"} · originally due {formatShortDate(item.originalDate)}
                                 </Text>
@@ -2477,7 +2477,7 @@ export default function MonthlyScreen() {
                           <View key={`overlay-income-${item.incomeId}-${item.day}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.success + "40" }]}>
                             <View style={styles.dayBillTop}>
                               <View style={{ flex: 1, minWidth: 0 }}>
-                                <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{item.name}</Text>
+                                <Text style={[styles.dayBillName, { color: c.foreground }]}>{item.name}</Text>
                                 <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>{FREQ_LABELS[item.frequency] ?? item.frequency}</Text>
                               </View>
                               <Text style={[styles.dayOverlayAmount, { color: c.success }]}>+${item.amount.toFixed(2)}</Text>
@@ -2581,7 +2581,7 @@ export default function MonthlyScreen() {
                             }]}>
                               <View style={styles.dayBillTop}>
                                 <View style={{ flex: 1 }}>
-                                  <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{bill.name}</Text>
+                                  <Text style={[styles.dayBillName, { color: c.foreground }]}>{bill.name}</Text>
                                   <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
                                     {bill.category}{bill.is_debt ? " · debt" : ""} · {FREQ_LABELS[bill.frequency] ?? bill.frequency}{movedIn ? ` · moved from ${formatShortDate(movedIn.from_date)}` : ""}
                                   </Text>
@@ -2879,7 +2879,7 @@ export default function MonthlyScreen() {
                         <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Planned transfers</Text>
                         {calendarVisibleForecastEvents(selectedForecastDay?.events).filter(event => event.sourceType === "planned_transfer").map(event => (
                           <Pressable key={event.id} accessibilityRole="button" accessibilityLabel={`Adjust ${event.name || "planned transfer"} for ${event.transferOccurrenceDate ?? event.date}`} onPress={() => openDesktopCalendarEvent(event)} style={[styles.dayOverlayRow, { gap: 12 }]}>
-                            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={2} style={[styles.dayOverlayRowName, { color: c.foreground }]}>{event.name || "Planned transfer"}</Text><Text style={{ fontSize: 12, color: c.mutedForeground }}>Planned only · adjust this date</Text></View>
+                            <View style={{ flex: 1, minWidth: 0 }}><Text style={[styles.dayOverlayRowName, { color: c.foreground }]}>{event.name || "Planned transfer"}</Text><Text style={{ fontSize: 12, color: c.mutedForeground }}>Planned only · adjust this date</Text></View>
                             <Text sensitive style={[styles.dayOverlayAmount, { color: event.amount >= 0 ? c.success : c.foreground, flexShrink: 0 }]}>{event.amount >= 0 ? "+" : "−"}{Math.abs(event.amount).toLocaleString("en-US", { style: "currency", currency: "USD" })}</Text><Feather name="chevron-right" size={16} color={c.primary} />
                           </Pressable>
                         ))}
@@ -2892,7 +2892,7 @@ export default function MonthlyScreen() {
                         {displayedGoalsForSelectedDay.map(goal => (
                           <View key={`overlay-goal-${goal.id}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "66" }]}>
                             <View style={styles.dayOverlayRow}>
-                              <Text numberOfLines={1} style={[styles.dayOverlayRowName, { color: c.foreground }]}>★ {goal.name}</Text>
+                              <Text style={[styles.dayOverlayRowName, { color: c.foreground }]}>★ {goal.name}</Text>
                               <Text style={[styles.dayOverlayAmount, { color: c.primary }]}>-${goal.amount.toFixed(2)}</Text>
                             </View>
                             <View style={styles.dayBillActions}>
@@ -2922,7 +2922,7 @@ export default function MonthlyScreen() {
                           return (
                             <View key={`overlay-plan-${plan.id}`} style={styles.dayOverlayRow}>
                               <Pressable onPress={() => openEditPlan(plan)} style={styles.dayOverlayRowMain}>
-                                <Text numberOfLines={1} style={[styles.dayOverlayRowName, { color: c.foreground }]}>◆ {plan.name}</Text>
+                                <Text style={[styles.dayOverlayRowName, { color: c.foreground }]}>◆ {plan.name}</Text>
                                 <Text style={[styles.dayOverlayAmount, { color: amount >= 0 ? c.success : c.primary }]}>{amount >= 0 ? "+" : "-"}${Math.abs(amount).toFixed(2)}</Text>
                               </Pressable>
                               <Pressable
@@ -2952,8 +2952,8 @@ export default function MonthlyScreen() {
                             >
                               <View style={styles.dayBillTop}>
                                 <View style={{ flex: 1 }}>
-                                  <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{group.name}</Text>
-                                  <Text numberOfLines={1} style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
+                                  <Text style={[styles.dayBillName, { color: c.foreground }]}>{group.name}</Text>
+                                  <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
                                     Spending bucket · {group.transactionIds.length} matched charge{group.transactionIds.length === 1 ? "" : "s"}
                                   </Text>
                                 </View>
@@ -3034,8 +3034,8 @@ export default function MonthlyScreen() {
                             >
                               <View style={styles.dayBillTop}>
                                 <View style={{ flex: 1 }}>
-                                  <Text numberOfLines={1} style={[styles.dayBillName, { color: c.foreground }]}>{displayName}</Text>
-                                  <Text numberOfLines={1} style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
+                                  <Text style={[styles.dayBillName, { color: c.foreground }]}>{displayName}</Text>
+                                  <Text style={[styles.dayBillMeta, { color: c.mutedForeground }]}>
                                     {tx.category} · {sourceLabel}
                                   </Text>
                                 </View>

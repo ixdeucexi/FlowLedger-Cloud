@@ -5,7 +5,7 @@ import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View
 import { useColors } from "@/hooks/useColors";
 import type { BudgetMatchingTab } from "@/lib/budgetMatching";
 
-type PendingRow = { id: string; name: string; amount: string; date: string; account: string; status?: string; unavailable: boolean };
+type PendingRow = { id: string; name: string; amount: string; date: string; account: string; status?: string; reserved: boolean; unavailable: boolean };
 type Props = {
   tab: BudgetMatchingTab;
   onTabChange: (tab: BudgetMatchingTab) => void;
@@ -14,12 +14,13 @@ type Props = {
   ready: boolean;
   canEdit: boolean;
   onOpenPending: (id: string) => void;
+  onAddBucket: (id: string) => void;
   accountPicker: React.ReactNode;
   children: React.ReactNode;
 };
 
 /** Local tabs keep the category editor mounted, including unsaved drafts. */
-export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, ready, canEdit, onOpenPending, accountPicker, children }: Props) {
+export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, ready, canEdit, onOpenPending, onAddBucket, accountPicker, children }: Props) {
   const c = useColors();
   return <View style={[styles.panel, { borderColor: c.border, backgroundColor: c.card }]}>
     <Text accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>Match bank activity</Text>
@@ -32,11 +33,40 @@ export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, re
     </View>
     {!ready ? <Text accessibilityLiveRegion="polite" style={[styles.copy, { color: c.mutedForeground }]}>Loading this household’s activity…</Text> : tab === "posted" ? children : <>
       {!canEdit ? <Text style={[styles.copy, { color: c.mutedForeground }]}>A household editor can match pending payments.</Text> : null}
-      {pending.length ? pending.map(row => <Pressable key={row.id} accessibilityRole="button" accessibilityLabel={`${row.status ? "View pending match for" : "Match pending payment"} ${row.name}`} accessibilityState={{ disabled: !canEdit || row.unavailable }} disabled={!canEdit || row.unavailable} onPress={() => onOpenPending(row.id)} style={({ pressed }) => [styles.row, { borderColor: c.border, opacity: !canEdit || row.unavailable ? 0.55 : pressed ? 0.75 : 1 }]}>
-        <Feather name="clock" size={19} color={c.warning} />
-        <View style={styles.rowCopy}><Text style={[styles.name, { color: c.foreground }]}>{row.name}</Text><Text style={[styles.copy, { color: c.mutedForeground }]}>{row.date} · {row.account}</Text><Text style={[styles.copy, { color: c.warning }]}>{row.status ?? "Pending · not counted yet"}</Text></View>
-        <Text style={[styles.amount, { color: c.destructive }]}>{row.amount}</Text><Feather name="chevron-right" size={16} color={c.mutedForeground} />
-      </Pressable>) : <Text style={[styles.copy, { color: c.mutedForeground }]}>No pending payments to match for this month and account. Posted activity is available in Posted.</Text>}
+      {pending.length ? pending.map(row => (
+        <View key={row.id} style={{ borderTopWidth: 1, borderColor: c.border }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${row.status ? "View pending match for" : "Match pending payment"} ${row.name}`}
+            accessibilityState={{ disabled: !canEdit || row.unavailable }}
+            disabled={!canEdit || row.unavailable}
+            onPress={() => onOpenPending(row.id)}
+            style={({ pressed }) => [styles.row, { opacity: !canEdit || row.unavailable ? 0.55 : pressed ? 0.75 : 1 }]}
+          >
+            <Feather name="clock" size={19} color={c.warning} />
+            <View style={styles.rowCopy}>
+              <Text style={[styles.name, { color: c.foreground }]}>{row.name}</Text>
+              <Text style={[styles.copy, { color: c.mutedForeground }]}>{row.date} · {row.account}</Text>
+              <Text style={[styles.copy, { color: c.warning }]}>{row.status ?? (row.reserved ? "Bucket created · match after posting" : "Pending · not counted yet")}</Text>
+            </View>
+            <View style={styles.rowAmount}>
+              <Text style={[styles.amount, { color: c.destructive }]}>{row.amount}</Text>
+              <Feather name="chevron-right" size={16} color={c.mutedForeground} />
+            </View>
+          </Pressable>
+          {canEdit && !row.unavailable && !row.status && !row.reserved && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Add bucket for ${row.name}`}
+              onPress={() => onAddBucket(row.id)}
+              style={({ pressed }) => [styles.bucket, { backgroundColor: c.primary + "16", opacity: pressed ? 0.75 : 1 }]}
+            >
+              <Feather name="archive" size={16} color={c.primary} />
+              <Text style={[styles.name, { color: c.primary }]}>Add bucket</Text>
+            </Pressable>
+          )}
+        </View>
+      )) : <Text style={[styles.copy, { color: c.mutedForeground }]}>No pending payments to match for this month and account. Posted activity is available in Posted.</Text>}
     </>}
   </View>;
 }
@@ -48,8 +78,10 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", gap: 8 },
   tab: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
   tabText: { fontSize: 13, fontFamily: "Inter_700Bold" },
-  row: { flexDirection: "row", alignItems: "center", gap: 9, borderTopWidth: 1, paddingVertical: 12, minHeight: 68, flexWrap: "wrap" },
+  row: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 12, minHeight: 68, flexWrap: "wrap" },
   rowCopy: { flex: 1, minWidth: 130, gap: 3 },
+  bucket: { minHeight: 44, alignSelf: "flex-start", flexDirection: "row", gap: 7, alignItems: "center", paddingHorizontal: 14, borderRadius: 12 },
+  rowAmount: { flexDirection: "row", alignItems: "center", gap: 8 },
   name: { fontSize: 13, fontFamily: "Inter_700Bold" },
   amount: { fontSize: 13, fontFamily: "Inter_700Bold" },
 });

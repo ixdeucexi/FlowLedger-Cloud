@@ -20,6 +20,7 @@ export const BILL_EDITABLE_FIELDS = [
   "debt_payment_pauses",
   "funding_account_ref",
   "is_subscription",
+  "merchant_logo_ref",
 ] as const;
 
 export type BillEditableField = typeof BILL_EDITABLE_FIELDS[number];
@@ -33,6 +34,7 @@ const NULLABLE_BILL_FIELDS = new Set<BillEditableField>([
   "smart_priority",
   "funding_account_ref",
   "is_subscription",
+  "merchant_logo_ref",
 ]);
 
 export function changedBillEditableFields<T extends Partial<Record<BillEditableField, unknown>>>(

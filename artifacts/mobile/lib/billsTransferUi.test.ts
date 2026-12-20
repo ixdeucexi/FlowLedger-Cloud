@@ -54,6 +54,7 @@ function harness(props: any = {}, pending?: () => Promise<unknown>, component = 
     "@/constants/colors": { radius: 12 }, "@/components/ConfirmActionModal": { ConfirmActionOverlay: primitive("ConfirmActionOverlay") },
     "@/components/PlannedTransferModal": { PlannedTransferModal: primitive("TransferEditor") },
     "@/components/PlannedTransferOccurrenceModal": { PlannedTransferOccurrenceModal: primitive("TransferDateEditor") },
+    "@/components/BillLogoPicker": { BillLogoButton: primitive("BillLogoButton"), BillLogoPicker: primitive("BillLogoPicker") },
     "@/components/BillFrequencyPicker": { BillFrequencyPicker: primitive("FrequencyPicker") },
     "@/components/BillPaymentHistoryPanel": { BillPaymentHistoryPanel: primitive("BillHistory") },
     "@/components/DebtPaymentPauseModal": { DebtPaymentPauseModal: primitive("PauseEditor") },
@@ -355,4 +356,49 @@ test("classification-only edits preserve legacy priority and nullable schedule f
   assert.equal(saved.priority, 3);
   assert.deepEqual(fields, ["is_subscription"]);
   assert.deepEqual(expected, { is_subscription: null });
+});
+
+test("logo selection stays in the editor draft until saved and updates only this bill’s logo", async () => {
+  const editBill = { ...sourceBill, frequency: "yearly", include_in_snowball: true, merchant_logo_ref: null };
+  const h = harness({ editBill }, undefined, "AddBillModal");
+  const button = () => h.all().find(n => n.type === "BillLogoButton")!;
+  const picker = () => h.all().find(n => n.type === "BillLogoPicker")!;
+  assert.equal(button().props.value, null);
+  button().props.onPress(); h.render();
+  assert.ok(picker());
+  h.state.backHandler(); h.render();
+  assert.equal(button().props.value, null);
+  assert.equal(h.state.closed, 0);
+  button().props.onPress(); h.render();
+  picker().props.onChange("builtin:chatgpt"); h.render();
+  assert.equal(button().props.value, "builtin:chatgpt");
+  assert.equal(h.state.calls.length, 0);
+  await pressSave(h, "Update Bill");
+  const [saved, fields, expected] = h.state.calls[0].args;
+  assert.deepEqual(fields, ["merchant_logo_ref"]);
+  assert.deepEqual(expected, { merchant_logo_ref: null });
+  assert.equal(saved.merchant_logo_ref, "builtin:chatgpt");
+  assert.equal(saved.amount, editBill.amount);
+  assert.equal(saved.due_day, editBill.due_day);
+  assert.equal(saved.name, editBill.name);
+  h.state.props.editBill = saved; h.render();
+  assert.equal(button().props.value, "builtin:chatgpt");
+  button().props.onPress(); h.render();
+  picker().props.onChange(null); h.render();
+  await pressSave(h, "Update Bill");
+  const [cleared, clearFields, oldValue] = h.state.calls[1].args;
+  assert.deepEqual(clearFields, ["merchant_logo_ref"]);
+  assert.deepEqual(oldValue, { merchant_logo_ref: "builtin:chatgpt" });
+  assert.equal(cleared.merchant_logo_ref, null);
+});
+
+test("new bills can save a shared logo reference and viewers cannot open the picker", async () => {
+  const ref = "shared:bc92e838-4faa-462e-9048-1b761c359125";
+  const h = harness({ initialValues: { name: "Home", amount: 45 } }, undefined, "AddBillModal");
+  h.all().find(n => n.type === "BillLogoButton")!.props.onPress(); h.render();
+  h.all().find(n => n.type === "BillLogoPicker")!.props.onChange(ref); h.render();
+  await pressSave(h, "Add Bill");
+  assert.equal(h.state.calls[0].args[0].merchant_logo_ref, ref);
+  h.state.budget.canEditHousehold = false; h.render();
+  assert.equal(h.all().find(n => n.type === "BillLogoButton")!.props.disabled, true);
 });

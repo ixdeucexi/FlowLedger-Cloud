@@ -261,7 +261,7 @@ function MobileDashboardContent({
   const { user } = useAuth();
   const { isAdmin } = useMembership();
   const {
-    getPaidAmount, getBillMonthlyTotal, getMonthlyBills,
+    getPaidAmount, getBillMonthlyTotal, getMonthlyBills, getBillById,
     addGoal, updateGoal, deleteGoal,
     addBill, getDailyBalances, getTransactionsForMonth, settings,
     accounts, updateAccount, updateConnectedBankAccountDisplayName, forecastConfidence,
@@ -1174,7 +1174,7 @@ overview: (<View style={styles.overview}>
                     >
                       <View style={styles.referenceGoalTopRow}>
                         <Pressable accessibilityRole="button" accessibilityLabel={`Personalize ${goal.name}`} accessibilityHint={bucketPersonalization.unavailableReason ?? undefined} disabled={!bucketPersonalization.available} style={{ opacity: bucketPersonalization.available ? 1 : 0.5 }} onPress={event => { event.stopPropagation(); bucketPersonalization.open(goal.id); }}><BucketThumbnail goalId={goal.id} name={goal.name} size={28} /></Pressable>
-                        <AppText style={[styles.referenceGoalName, { color: c.foreground }]} numberOfLines={1}>{goal.name}</AppText>
+                        <AppText style={[styles.referenceGoalName, { color: c.foreground }]}>{goal.name}</AppText>
                         <AppText    style={[styles.referenceGoalAmounts, { color: c.mutedForeground }]}>{bucket ? `${formatDashboardCurrency(bucket.remaining)} left` : `${formatDashboardCurrency(goal.current_amount)} / ${formatDashboardCurrency(goal.target_amount)}`}</AppText>
                       </View>
                       <AppText style={{ color: c.mutedForeground, fontSize: 11 }}>{bucket ? `${formatDashboardCurrency(bucket.planned)} planned · ${formatDashboardCurrency(bucket.spent)} spent` : goal.target_amount > 0 ? `${Math.round(percent)}% funded` : "No savings target set"}</AppText>
@@ -1202,7 +1202,7 @@ overview: (<View style={styles.overview}>
                   style={[styles.referenceSavingsItem, { backgroundColor: c.card, borderColor: c.border }]}
                 >
                   <View style={styles.referenceSavingsIdentity}>
-                    <AppText style={[styles.referenceSavingsName, { color: c.foreground }]} numberOfLines={1}>
+                    <AppText style={[styles.referenceSavingsName, { color: c.foreground }]}>
                       {account.name}
                     </AppText>
                     {account.mask ? (
@@ -1300,13 +1300,14 @@ overview: (<View style={styles.overview}>
                   style={({ pressed }) => [styles.upcomingRow, { borderTopWidth: index ? 1 : 0, borderTopColor: c.border, opacity: pressed ? 0.75 : 1 }]}
                 >
                   <MerchantBadge
+                    logoRef={getBillById(payment.id)?.merchant_logo_ref}
                     name={payment.name}
                     category={payment.category}
                     kind={payment.isDebt ? "debt" : "bill"}
                     size={38}
                   />
                   <View style={styles.rowCopy}>
-                    <AppText style={[styles.rowName, { color: c.foreground }]} numberOfLines={1}>{payment.name}</AppText>
+                    <AppText style={[styles.rowName, { color: c.foreground }]}>{payment.name}</AppText>
                     <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{label}{payment.pending ? " · Pending at bank" : ""}</AppText>
                   </View>
                   <AppText style={[styles.amount, { color: c.foreground }]}>{`−${amount}`}</AppText>
@@ -2133,7 +2134,7 @@ const styles = StyleSheet.create({
   referenceHeroFrontWide: { minHeight: 320, alignItems: "stretch" },
   referenceSavingsList: { marginTop: 8, gap: 5 },
   referenceSavingsItem: { flexWrap: "wrap", minHeight: 31, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  referenceSavingsIdentity: { flex: 1, minWidth: 120, flexDirection: "row", alignItems: "center", gap: 6 },
+  referenceSavingsIdentity: { flex: 1, minWidth: 120, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   referenceSavingsName: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_700Bold" },
   referenceSavingsMask: { fontSize: 9, fontFamily: "Inter_600SemiBold" },
   referenceSavingsValue: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6 },

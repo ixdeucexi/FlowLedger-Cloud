@@ -768,12 +768,12 @@ export default function BillsScreen() {
         ]}
       >
         <View style={styles.merchantColumn}>
-          <MerchantBadge name={item.name} category={item.category} kind="bill" size={38} />
+          <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="bill" size={38} />
         </View>
         <View style={styles.cardBody}>
           <View style={styles.cardTop}>
             <View style={styles.cardLeft}>
-              <Text style={[styles.billName, { color: c.foreground }]} numberOfLines={2}>
+              <Text style={[styles.billName, { color: c.foreground }]}>
                 {item.name}
               </Text>
             </View>
@@ -903,7 +903,7 @@ export default function BillsScreen() {
         ]}
       >
         <View style={styles.merchantColumn}>
-          <MerchantBadge name={item.name} category={item.category} kind="debt" size={32} />
+          <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="debt" size={32} />
           <View
             style={[
               styles.priorityBadge,
@@ -919,7 +919,7 @@ export default function BillsScreen() {
         <View style={styles.cardBody}>
           <View style={styles.cardTop}>
             <View style={styles.cardLeft}>
-              <Text style={[styles.debtName, { color: c.foreground }]} numberOfLines={2}>
+              <Text style={[styles.debtName, { color: c.foreground }]}>
                 {item.name}
               </Text>
             </View>
@@ -1136,8 +1136,6 @@ export default function BillsScreen() {
                 {activeTab === "debt" ? "Past due debt payment" : "Past due bill"}
               </Text>
               <Text
-                numberOfLines={1}
-                ellipsizeMode="tail"
                 style={[
                   styles.overdueTitle,
                   { color: c.foreground },
@@ -1791,6 +1789,7 @@ export default function BillsScreen() {
                           <View style={styles.debtAlgoHeader}>
                             {activeDebtTarget ? (
                               <MerchantBadge
+                                logoRef={activeDebtTarget.merchant_logo_ref}
                                 name={activeDebtTarget.name}
                                 category={activeDebtTarget.category}
                                 kind="debt"
@@ -1815,7 +1814,6 @@ export default function BillsScreen() {
                                   styles.debtAlgoTitle,
                                   { color: c.foreground },
                                 ]}
-                                numberOfLines={2}
                               >
                                 {activeDebtTarget?.name ?? "No active target"}
                               </Text>

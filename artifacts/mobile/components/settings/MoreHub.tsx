@@ -3,6 +3,8 @@ import Feather from "@expo/vector-icons/Feather";
 import type { ComponentProps } from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
 
+import { FloLauncher } from "@/components/FloLauncher";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { useColors } from "@/hooks/useColors";
 import {
   settingsSectionById,
@@ -44,6 +46,7 @@ export function MoreHub({
   unreadNotificationCount,
 }: MoreHubProps) {
   const colors = useColors();
+  const isDesktop = useDesktopExperience();
   const { width: viewportWidth, fontScale } = useWindowDimensions();
   const compactLayout = isCompactSettingsLayout(
     viewportWidth / Math.max(1, fontScale),
@@ -52,7 +55,10 @@ export function MoreHub({
 
   return (
     <>
-      <Text style={[styles.title, { color: colors.foreground }]}>Settings</Text>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.foreground }]}>Settings</Text>
+        {!isDesktop && <FloLauncher desktop={false} inline />}
+      </View>
 
       <View
         style={[
@@ -127,7 +133,6 @@ export function MoreHub({
               onPress={action.onPress}
               style={({ pressed }) => [
                 styles.quickCard,
-                !stackQuickAccess && styles.quickCardSquare,
                 compactLayout && styles.quickCardCompact,
                 stackQuickAccess && styles.quickCardStacked,
                 {
@@ -153,7 +158,6 @@ export function MoreHub({
                     compactLayout && styles.quickLabelCompact,
                     { color: colors.foreground },
                   ]}
-                  numberOfLines={stackQuickAccess ? undefined : 2}
                 >
                   {action.label}
                 </Text>
@@ -163,7 +167,6 @@ export function MoreHub({
                       styles.quickDescription,
                       { color: colors.mutedForeground },
                     ]}
-                    numberOfLines={1}
                   >
                     {action.description}
                   </Text>
@@ -303,11 +306,12 @@ export function MoreHub({
 }
 
 const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 },
   title: {
+    flexShrink: 1,
     fontSize: 29,
     fontFamily: "Inter_800ExtraBold",
     letterSpacing: -0.9,
-    marginBottom: 12,
   },
   householdHeading: {
     borderWidth: 1,
@@ -359,6 +363,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     flexBasis: 0,
     maxWidth: 132,
+    minHeight: 110,
     borderWidth: 1,
     borderRadius: 16,
     padding: 9,
@@ -367,7 +372,6 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   quickGridStacked: { flexDirection: "column" },
-  quickCardSquare: { aspectRatio: 1 },
   quickCardStacked: {
     flexBasis: "auto",
     width: "100%",
@@ -375,7 +379,7 @@ const styles = StyleSheet.create({
     minHeight: 76,
     padding: 12,
   },
-  quickCardCompact: { padding: 6, gap: 4 },
+  quickCardCompact: { minHeight: 88, padding: 6, gap: 4 },
   quickIcon: {
     width: 30,
     height: 30,
@@ -386,12 +390,14 @@ const styles = StyleSheet.create({
   quickIconCompact: { width: 24, height: 24, borderRadius: 8 },
   quickCopy: { width: "100%", minWidth: 0, alignItems: "center" },
   quickLabel: {
+    width: "100%",
     fontFamily: "Inter_700Bold",
     fontSize: 13,
     textAlign: "center",
   },
   quickLabelCompact: { fontSize: 12 },
   quickDescription: {
+    width: "100%",
     fontFamily: "Inter_500Medium",
     fontSize: 11,
     marginTop: 2,

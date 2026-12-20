@@ -22,7 +22,7 @@ export function HouseholdSwitcher({
 }) {
   const colors = useColors();
   const router = useRouter();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const {
     activeHousehold,
     householdRole,
@@ -123,11 +123,11 @@ export function HouseholdSwitcher({
         </View>
         {!compact ? (
           <View style={styles.triggerCopy}>
-            <Text numberOfLines={1} style={[styles.triggerName, { color: colors.foreground }]}>
+            <Text style={[styles.triggerName, { color: colors.foreground }]}>
               {currentName}
             </Text>
             {appearance === "settings" ? (
-              <Text numberOfLines={1} style={[styles.triggerMeta, { color: colors.mutedForeground }]}>
+              <Text style={[styles.triggerMeta, { color: colors.mutedForeground }]}>
                 {householdRole ? accessLabel(householdRole) : "Private"}
               </Text>
             ) : null}
@@ -153,6 +153,7 @@ export function HouseholdSwitcher({
             onPress={() => undefined}
             style={[
               styles.sheet,
+              height < 660 && styles.shortSheet,
               Platform.OS === "web" && styles.webSheet,
               { backgroundColor: colors.card, borderColor: colors.border },
             ]}
@@ -180,7 +181,6 @@ export function HouseholdSwitcher({
             <ScrollView
               contentContainerStyle={styles.householdList}
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={households.length > 4}
               style={styles.householdScroller}
             >
               {households.map((household) => {
@@ -218,7 +218,7 @@ export function HouseholdSwitcher({
                       />
                     </View>
                     <View style={styles.householdCopy}>
-                      <Text numberOfLines={1} style={[styles.householdName, { color: colors.foreground }]}>
+                      <Text style={[styles.householdName, { color: colors.foreground }]}>
                         {householdDisplayName(household)}
                       </Text>
                       <Text style={[styles.householdMeta, { color: colors.mutedForeground }]}>
@@ -294,7 +294,8 @@ export function HouseholdSwitcher({
 const styles = StyleSheet.create({
   headerTrigger: {
     minWidth: 52,
-    maxWidth: 154,
+    maxWidth: 216,
+    paddingVertical: 5,
     minHeight: 44,
     borderWidth: 1,
     borderRadius: 15,
@@ -337,6 +338,7 @@ const styles = StyleSheet.create({
     shadowRadius: 34,
     elevation: 20,
   },
+  shortSheet: { maxHeight: "100%" },
   webSheet: { maxWidth: 540 },
   sheetHeader: { flexDirection: "row", alignItems: "flex-start", gap: 11, marginBottom: 16 },
   sheetIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },

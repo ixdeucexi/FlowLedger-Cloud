@@ -1,3 +1,4 @@
+import { FloLauncher } from "@/components/FloLauncher";
 import { PrivacyPressable as Pressable, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -159,6 +160,7 @@ export default function PlannedDebtPaymentScreen() {
               <AppText tone="title" style={[styles.title, { color: c.foreground }]}>Edit planned debt payment</AppText>
               <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{debt.name} · {formattedDate}</AppText>
             </View>
+            <FloLauncher desktop={isDesktop} inline />
           </View>
 
           <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -282,7 +284,7 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 11, marginTop: 20, marginBottom: 8 },
   inputWrap: { height: 56, flexDirection: "row", alignItems: "center", borderWidth: 1.5, borderRadius: 15 },
   dollar: { fontSize: 22, paddingLeft: 14 },
-  input: { flex: 1, height: 54, paddingHorizontal: 8, fontSize: 22, fontFamily: "Inter_700Bold", outlineStyle: "none" as never },
+  input: { flex: 1, minWidth: 0, height: 54, paddingHorizontal: 8, fontSize: 22, fontFamily: "Inter_700Bold", outlineStyle: "none" as never },
   error: { fontSize: 12, marginTop: 7 },
   occurrenceCopy: { fontSize: 12, marginTop: 7 },
   infoCallout: { flexDirection: "row", alignItems: "flex-start", gap: 9, borderWidth: 1, borderRadius: 14, padding: 12, marginTop: 15 },

@@ -413,10 +413,10 @@ function UpcomingBills({
                 ]}
               >
                 <View style={styles.upcomingBillCell}>
-                  <MerchantBadge name={row.bill.name} category={row.bill.category} kind="bill" size={34} />
+                  <MerchantBadge logoRef={row.bill.merchant_logo_ref} name={row.bill.name} category={row.bill.category} kind="bill" size={34} />
                   <View style={styles.merchantCopy}>
-                    <Text style={styles.rowStrong} numberOfLines={1}>{row.bill.name}</Text>
-                    <Text style={styles.rowMuted} numberOfLines={1}>{row.bill.category}</Text>
+                    <Text style={styles.rowStrong}>{row.bill.name}</Text>
+                    <Text style={styles.rowMuted}>{row.bill.category}</Text>
                   </View>
                 </View>
                 <View style={styles.upcomingDate}>
@@ -590,7 +590,7 @@ function BillsTable({
               style={({ pressed }) => [table.row, pressed && styles.pressed]}
             >
               <View style={[styles.colBill, styles.merchantCell]}>
-                <MerchantBadge name={row.bill.name} category={row.bill.category} kind="bill" size={30} />
+                <MerchantBadge logoRef={row.bill.merchant_logo_ref} name={row.bill.name} category={row.bill.category} kind="bill" size={30} />
                 <View style={styles.merchantCopy}>
                   <Text style={table.cellStrong}>{row.bill.name}</Text>
                   <Text style={styles.rowMuted}>{row.bill.category}</Text>
@@ -838,7 +838,7 @@ function DebtsDesktop({
                 style={({ pressed }) => [table.row, pressed && styles.pressed]}
               >
                 <View style={[styles.debtColName, styles.merchantCell]}>
-                  <MerchantBadge name={bill.name} category={bill.category} kind="debt" size={30} />
+                  <MerchantBadge logoRef={bill.merchant_logo_ref} name={bill.name} category={bill.category} kind="debt" size={30} />
                   <View style={styles.merchantCopy}>
                     <Text style={table.cellStrong}>{bill.name}</Text>
                     <Text style={styles.rowMuted}>
@@ -950,6 +950,7 @@ const styles = StyleSheet.create({
   },
   upcomingRow: {
     minHeight: 62,
+    paddingVertical: 7,
     flexDirection: "row",
     alignItems: "center",
     gap: 16,

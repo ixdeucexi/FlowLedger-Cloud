@@ -69,7 +69,11 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
     for (const logo of logos) {
       const key = merchantLogoKey(logo.name);
       if (key && logo.status === "approved" && logo.image) {
-        entries.set(key, { id: logo.id, source: { uri: logo.image }, scale: 0.82 });
+        const art = { id: logo.id, source: { uri: logo.image }, scale: 0.82 };
+        entries.set(key, art);
+        // Name keys never contain a colon. A saved selection can only resolve
+        // to an image still present in the approved catalog.
+        entries.set(`shared:${logo.id}`, art);
       }
     }
     return entries;
@@ -91,7 +95,9 @@ export function useMerchantLogos() {
   return useContext(LibraryContext);
 }
 
-export function useApprovedMerchantArtwork(label?: string | null) {
+export function useApprovedMerchantArtwork(label?: string | null, logoRef?: string | null) {
   const artwork = useContext(ArtworkContext);
-  return label && artwork.size ? artwork.get(merchantLogoKey(label)) : undefined;
+  if (!artwork.size) return undefined;
+  const selected = logoRef?.startsWith("shared:") ? artwork.get(logoRef) : undefined;
+  return selected ?? (label ? artwork.get(merchantLogoKey(label)) : undefined);
 }

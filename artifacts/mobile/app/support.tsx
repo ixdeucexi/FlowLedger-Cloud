@@ -18,8 +18,8 @@ export default function SupportScreen() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const version = Constants.expoConfig?.version ?? "1.0.0";
-  const build = Constants.nativeBuildVersion ?? "development";
+  const version = Constants.expoConfig?.version ?? "2.0.0";
+  const build = Constants.nativeBuildVersion;
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -67,7 +67,7 @@ export default function SupportScreen() {
           <Feather name="chevron-right" size={18} color={colors.mutedForeground} />
         </Pressable>
 
-        <Text style={[styles.note, { color: colors.mutedForeground }]}>FlowLedger organizes and forecasts your plan; it does not move money or make bank payments. App version {version} · build {build}.</Text>
+        <Text style={[styles.note, { color: colors.mutedForeground }]}>FlowLedger forecasts your balances. You stay in control of payments and transfers. App version {version}{build ? ` · build ${build}` : ""}.</Text>
       </ScrollView>
     </View>
   );

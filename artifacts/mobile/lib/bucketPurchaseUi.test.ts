@@ -311,3 +311,25 @@ test("leaving More wrappers cannot write overview params into Flo during a stale
     assert.deepEqual(h.navigated, ["overview"], "same-route section Back still closes its section");
   }
 });
+
+test("a pending bucket reserves in the household plan without a second account outflow or purchase", async () => {
+  const writes: any[] = [];
+  const h = harness("GoalModal", { selectedForecastAccountRef: "bank:11111111-1111-4111-8111-111111111111" });
+  Object.assign(h.props, {
+    initialName: "Market", initialTargetAmount: 42.99, initialTargetDate: "2027-01-04",
+    lockedMode: "budget", pendingChargeReserve: true, saveLabel: "Create bucket",
+    onSave: async (goal: any) => { writes.push(goal); },
+  });
+  const tree = h.render();
+  assert.equal(flatten(tree).some(node => node.type === "AccountForecastPicker"), false);
+  assert.equal(writes.length, 0);
+  const save = flatten(tree).find(node => node.type === "Pressable" && copy(node).includes("Create bucket"));
+  await save.props.onPress();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].goal_type, "planned_expense");
+  assert.equal(writes[0].target_amount, 42.99);
+  assert.equal(writes[0].name, "Market");
+  assert.equal(writes[0].current_amount, 0);
+  assert.equal(writes[0].funding_account_ref, null);
+  assert.equal(writes[0].deposit_account_ref, null);
+});

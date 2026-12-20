@@ -33,6 +33,7 @@ export type DesktopActivityRow = {
   label: string;
   category: string;
   badgeKind: React.ComponentProps<typeof MerchantBadge>["kind"];
+  logoRef?: string | null;
   source:
     | "transaction"
     | "bank_transaction"
@@ -154,7 +155,7 @@ export function DesktopActivityPage({
   onLoadMore: () => void;
 }) {
   const { width } = useWindowDimensions();
-  const stackInsights = width < 1200;
+  const stackInsights = width < 1320;
   const stackHero = width < 1100;
   const [tab, setTab] = useState<ActivityTab>("All Activity");
   const [account, setAccount] = useState("All Accounts");
@@ -493,11 +494,13 @@ export function DesktopActivityPage({
               }
             />
             <View nativeID="guided-tour-transactions" style={styles.filters}>
-              <DesktopSearch
-                value={controlledSearch}
-                onChangeText={onSearchChange}
-                placeholder="Search merchant or description..."
-              />
+              <View style={styles.activitySearch}>
+                <DesktopSearch
+                  value={controlledSearch}
+                  onChangeText={onSearchChange}
+                  placeholder="Search merchant or description..."
+                />
+              </View>
               <FilterButton
                 label={dateRangeLabel}
                 onPress={onDateRangePress}
@@ -620,6 +623,7 @@ export function DesktopActivityPage({
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
+                        styles.activityRow,
                         pressed && styles.pressed,
                       ]}
                     >
@@ -632,11 +636,12 @@ export function DesktopActivityPage({
                         <MerchantBadge
                           name={row.label}
                           category={row.category}
+                          logoRef={row.logoRef}
                           kind={row.badgeKind}
                           size={28}
                         />
                         <View style={styles.descriptionCopy}>
-                          <Text style={table.cellStrong} numberOfLines={1}>
+                          <Text style={table.cellStrong}>
                             {row.label}
                           </Text>
                           {row.debtName ? (
@@ -646,10 +651,7 @@ export function DesktopActivityPage({
                                 size={9}
                                 color={palette.purple}
                               />
-                              <Text
-                                style={styles.debtIndicatorText}
-                                numberOfLines={1}
-                              >
+                              <Text style={styles.debtIndicatorText}>
                                 Applied to {row.debtName}
                               </Text>
                             </View>
@@ -657,12 +659,9 @@ export function DesktopActivityPage({
                         </View>
                       </View>
                       <View style={styles.colCategory}>
-                        <StatusBadge label={row.category} tone="gray" truncate />
+                        <StatusBadge label={row.category} tone="gray" />
                       </View>
-                      <Text
-                        style={[table.cellText, styles.colAccount]}
-                        numberOfLines={1}
-                      >
+                      <Text style={[table.cellText, styles.colAccount]}>
                         {row.accountName ?? "—"}
                       </Text>
                       <View style={styles.colAmount}>
@@ -685,7 +684,6 @@ export function DesktopActivityPage({
                       </View>
                       <View style={styles.colType}>
                         <StatusBadge
-                          truncate
                           label={
                             row.pending ? "Pending" : sourceLabel(row.source)
                           }
@@ -756,7 +754,7 @@ export function DesktopActivityPage({
                         <View
                           style={[styles.dot, { backgroundColor: item.color }]}
                         />
-                        <Text style={styles.spendingLabel} numberOfLines={1}>
+                        <Text style={styles.spendingLabel}>
                           {item.label}
                         </Text>
                         <Text style={styles.spendingAmount}>
@@ -1024,6 +1022,7 @@ const styles = StyleSheet.create({
     padding: 10,
     flexWrap: "wrap",
   },
+  activitySearch: { flexDirection: "row", flexGrow: 1, flexBasis: 280, maxWidth: 330 },
   loadedScopeNotice: {
     minHeight: 36,
     flexDirection: "row",
@@ -1041,12 +1040,13 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: "Inter_600SemiBold",
   },
-  colDate: { flex: 0.82, minWidth: 60 },
-  colDescription: { flex: 1.7, minWidth: 90 },
-  colCategory: { flex: 1.05, minWidth: 70 },
-  colAccount: { flex: 1, minWidth: 62 },
+  activityRow: { paddingVertical: 8 },
+  colDate: { flex: 0.82, minWidth: 84, paddingRight: 6 },
+  colDescription: { flex: 1.7, minWidth: 136, paddingRight: 6 },
+  colCategory: { flex: 1.05, minWidth: 100, paddingRight: 6 },
+  colAccount: { flex: 1, minWidth: 88, paddingRight: 6 },
   colAmount: { flex: 0.92, minWidth: 160 },
-  colType: { flex: 0.88, minWidth: 65 },
+  colType: { flex: 0.88, minWidth: 81 },
   colAction: { width: 24, alignItems: "flex-end" },
   descriptionCell: { flexDirection: "row", alignItems: "center", gap: 7 },
   descriptionCopy: { flex: 1, minWidth: 0 },

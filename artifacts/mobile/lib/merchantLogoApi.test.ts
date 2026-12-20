@@ -121,7 +121,10 @@ test("approved badges take priority and a failed shared image falls back to bund
     },
     "@/lib/merchantArtwork": { merchantForLabel: (label: string) => label && "netflix", categoryArtwork: () => ["zap", "gold"] },
   });
-  function render(kind: string) { cursor = 0; return MerchantBadge({ name: "Netflix", kind }).child; }
+  function render(kind: string, logoRef?: string) { cursor = 0; return MerchantBadge({ name: "Netflix", kind, logoRef }).child; }
+  assert.equal(render("bill", "builtin:chatgpt").props.source, "../assets/merchants/chatgpt.png");
+  assert.equal(render("bill", "builtin:unknown").props.source.uri, row.image);
+  assert.equal(render("transfer", "builtin:chatgpt").type, "Feather");
   assert.equal(render("transfer").type, "Feather");
   assert.equal(render("goal").type, "Feather");
   const shared = render("bill");
@@ -168,6 +171,8 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
   assert.equal(query!.gcTime, 0);
   assert.equal(provider.useApprovedMerchantArtwork("northside water").source.uri, row.image);
   assert.equal(provider.useApprovedMerchantArtwork("Northside Water Co"), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("Different bill", `shared:${row.id}`).source.uri, row.image);
+  assert.equal(provider.useApprovedMerchantArtwork("Different bill", "shared:missing"), undefined);
   resume!("active");
   assert.equal(refetches, 0);
   await provider.useMerchantLogos().refresh();
@@ -179,6 +184,7 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
   auth = { user: { id: "other-owner" }, demoMode: false };
   render();
   assert.equal(provider.useApprovedMerchantArtwork(row.name), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("Different bill", `shared:${row.id}`), undefined);
   for (const [userId, demoMode, connected] of [["owner", false, false], ["demo", false, true], ["owner", true, true]] as const) {
     auth = { user: { id: userId }, demoMode };
     online = connected;

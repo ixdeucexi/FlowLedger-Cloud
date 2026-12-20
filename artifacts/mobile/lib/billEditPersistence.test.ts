@@ -41,6 +41,7 @@ function bill(overrides: Partial<EditableBill> = {}): EditableBill {
     debt_payment_pauses: [],
     funding_account_ref: null,
     is_subscription: null,
+    merchant_logo_ref: null,
     ...overrides,
   };
 }
@@ -585,5 +586,20 @@ test("bill type preserves legacy null, explicit false, sparse conflicts and Auto
   assert.deepEqual(billEditableDbPatch({}, ["is_subscription"]), { is_subscription: null });
   for (const value of [undefined, "false", "true", 0, 1]) {
     assert.equal(normalizeBillRow({ is_subscription: value }).is_subscription, null);
+  }
+});
+
+test("legacy bills default to automatic artwork and selected logos survive reload and sparse updates", () => {
+  const automatic = bill({ merchant_logo_ref: null });
+  assert.deepEqual(changedBillEditableFields(bill({ merchant_logo_ref: undefined }), automatic), []);
+  for (const ref of ["builtin:chatgpt", "shared:bc92e838-4faa-462e-9048-1b761c359125"]) {
+    const selected = bill({ merchant_logo_ref: ref });
+    const fields = changedBillEditableFields(automatic, selected);
+    assert.deepEqual(fields, ["merchant_logo_ref"]);
+    assert.deepEqual(billEditableDbPatch(selected, fields), { merchant_logo_ref: ref });
+    assert.deepEqual(billEditableDbPatch(automatic, fields), { merchant_logo_ref: null });
+    assert.deepEqual(billEditableDbPatch({}, fields), { merchant_logo_ref: null });
+    assert.equal(normalizeBillRow({ ...selected, id: "b" }).merchant_logo_ref, ref);
+    assert.deepEqual(changedBillEditableFields(selected, { ...selected, name: "New" }), ["name"]);
   }
 });

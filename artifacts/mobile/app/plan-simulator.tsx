@@ -1,3 +1,5 @@
+import { PauseControls, ScenarioOutlook, ScenarioShortcuts, ScenarioSummary } from "@/components/SimulatorWorkspace";
+import { FloLauncher } from "@/components/FloLauncher";
 import { PrivacyPressable as Pressable, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { SimulatorChoiceChips as ChoiceChips } from "@/components/SimulatorChoiceChips";
 import Feather from "@expo/vector-icons/Feather";
@@ -42,7 +44,6 @@ import {
   planSimulationStorageKey,
   projectPlanSimulation,
   safePlanSimulationName,
-  PLAN_SIMULATION_HORIZONS,
   type PlanSimulationChange,
   type PlanSimulationDefinition,
   type PlanSimulationHorizon,
@@ -200,6 +201,7 @@ function ChangeComposer({
   startDate,
   endDate,
   editingChange,
+  initialType,
   onSave,
   onCancel,
 }: {
@@ -207,11 +209,21 @@ function ChangeComposer({
   startDate: string;
   endDate: string;
   editingChange: PlanSimulationChange | null;
+  initialType?: ChangeKind;
   onSave: (change: PlanSimulationChange) => string | null;
   onCancel: () => void;
 }) {
   const c = useColors();
-  const [fields, setFields] = useState(() => simulationEditorFields(editingChange, startDate));
+  const accent = c.isDark ? "#5DE1C4" : "#007568";
+  const contrast = c.isDark ? "#062C27" : "#FFFFFF";
+  const [fields, setFields] = useState(() => {
+    const initial = simulationEditorFields(editingChange, startDate);
+    return initialType && !editingChange ? { ...initial, type: initialType } : initial;
+  });
+  const [choosingType, setChoosingType] = useState(!editingChange && !initialType);
+  const [group, setGroup] = useState(() => changeGroup(editingChange?.type ?? initialType ?? "income_add"));
+  const [choosingTarget, setChoosingTarget] = useState(false);
+  const [query, setQuery] = useState("");
   const [dateCustomized, setDateCustomized] = useState(Boolean(editingChange));
   const [error, setError] = useState("");
   const { type, name, amount, date, newDate, frequency, targetId, balance, apr, resumeDate } = fields;
@@ -220,7 +232,6 @@ function ChangeComposer({
     setFields(previous => ({ ...previous, [key]: value, ...(key === "date" && previous.type === "debt_pause" && previous.resumeDate === defaultSimulationResumeDate(previous.date) ? { resumeDate: defaultSimulationResumeDate(value) } : {}) }));
     setError("");
   };
-  const group = changeGroup(type);
   const option = CHANGE_OPTIONS.find(item => item.type === type)!;
   const needsIncome = type === "income_edit" || type === "income_pause";
   const needsBill = type === "bill_edit" || type === "bill_pause" || type === "bill_move";
@@ -232,7 +243,14 @@ function ChangeComposer({
     ? references.incomes.map(income => ({ id: income.id, label: income.name }))
     : needsBill ? references.bills.filter(bill => !bill.isDebt).map(bill => ({ id: bill.id, label: bill.name }))
     : needsDebt ? references.debts.filter(debt => debt.balance > 0.005 && (!debt.endDate || debt.endDate.slice(0, 10) >= startDate)).map(debt => ({ id: debt.id, label: `${debt.name} · ${money(debt.balance)}` })) : [];
-  const missingTarget = Boolean(targetId && !targetChoices.some(item => item.id === targetId));
+  const target = targetChoices.find(item => item.id === targetId);
+  const showTargets = (needsIncome || needsDebt || needsBill) && (choosingTarget || !target);
+  const targetName = needsIncome ? "income source" : needsDebt ? "debt" : "bill";
+  const canSearch = targetChoices.length > 6;
+  const search = canSearch ? query.trim().toLowerCase() : "";
+  const visibleTargets = search ? targetChoices.filter(item => item.label.toLowerCase().includes(search)) : targetChoices;
+  const baseAmount = needsIncome ? references.incomes.find(income => income.id === targetId)?.amount
+    : needsBill ? references.bills.find(bill => bill.id === targetId)?.amount : undefined;
   const selectedDebt = needsDebt ? references.debts.find(debt => debt.id === targetId) : undefined;
   const targetStartsOutsideRange = (type === "debt_edit" || type === "debt_pause") && selectedDebt?.startDate && selectedDebt.startDate.slice(0, 10) > endDate;
   const currentRegularPayment = selectedDebt ? simulationDebtPaymentLabelAmount(selectedDebt, date) : 0;
@@ -240,6 +258,10 @@ function ChangeComposer({
   const outsideRange = date < startDate || date > endDate || type === "bill_move" && (newDate < startDate || newDate > endDate);
   const selectType = (next: ChangeKind) => {
     if (editingChange) return;
+    setChoosingType(false);
+    if (next === type) return;
+    setChoosingTarget(false);
+    setQuery("");
     setFields({ ...simulationEditorFields(null, startDate), type: next });
     setDateCustomized(false);
     setError("");
@@ -254,46 +276,215 @@ function ChangeComposer({
     if (!editingChange) setFields(previous => ({ ...previous, amount: "", name: "" }));
   };
 
-  return (
-    <View style={styles.composerBody}>
-      <View style={styles.composerHeading}>
-        <View style={[styles.editorIcon, { backgroundColor: c.primary + "18" }]}><Feather name={editingChange ? "edit-3" : "sliders"} size={20} color={c.primary} /></View>
-        <View style={styles.changeOptionCopy}><AppText style={[styles.cardDescription, { color: c.mutedForeground }]}>{editingChange ? `${option.label} · your original change stays in place until you update it.` : "Choose an area, then set the change you want to compare."}</AppText></View>
+  const muted = [composerStyles.detail, { color: c.mutedForeground }];
+  const label = [composerStyles.label, { color: c.foreground }];
+  const tile = { backgroundColor: c.card, borderColor: c.border };
+  const icon = (item: typeof option) => (
+    <View style={[composerStyles.icon, { backgroundColor: accent + "19" }]}>
+      <Feather name={item.icon} size={19} color={accent} />
+    </View>
+  );
+  const choice = (id: string, text: string, active: boolean, onPress: () => void, compact = false) => (
+    <Pressable key={id} accessibilityRole="radio" accessibilityLabel={text}
+      accessibilityState={{ checked: active }} aria-checked={active} onPress={onPress}
+      style={({ pressed }) => [
+        composerStyles.tab, compact && composerStyles.compactTab,
+        active ? { backgroundColor: accent, borderColor: accent } : tile, pressed && composerStyles.pressed,
+      ]}>
+      <AppText style={[composerStyles.tabText, { color: active ? contrast : c.foreground }]}>{text}</AppText>
+    </Pressable>
+  );
+  if (choosingType) {
+    return (
+      <View style={composerStyles.body}>
+        <View accessibilityRole="radiogroup" accessibilityLabel="Change category" style={composerStyles.tabs}>
+          {CHANGE_GROUPS.map(item => choice(item.id, item.label, group === item.id, () => setGroup(item.id)))}
+        </View>
+        <View style={composerStyles.list}>
+          {CHANGE_OPTIONS.filter(item => changeGroup(item.type) === group).map(item => (
+            <Pressable key={item.type} accessibilityRole="button" accessibilityLabel={item.label}
+              accessibilityHint={item.detail} onPress={() => selectType(item.type)}
+              style={({ pressed }) => [composerStyles.row, tile, pressed && composerStyles.pressed]}>
+              {icon(item)}
+              <View style={composerStyles.copy}>
+                <AppText style={label}>{item.label}</AppText>
+                <AppText style={muted}>{item.detail}</AppText>
+              </View>
+              <Feather name="chevron-right" size={18} color={c.mutedForeground} />
+            </Pressable>
+          ))}
+        </View>
+        <Button label="Cancel" onPress={onCancel} />
       </View>
-      {!editingChange ? <>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Change category" style={styles.categoryTabs}>
-          {CHANGE_GROUPS.map(item => <Pressable key={item.id} accessibilityRole="radio" accessibilityLabel={item.label} accessibilityState={{ checked: item.id === group }} aria-checked={item.id === group} onPress={() => selectType(CHANGE_OPTIONS.find(change => changeGroup(change.type) === item.id)!.type)} style={[styles.categoryTab, { borderColor: item.id === group ? c.primary : c.border, backgroundColor: item.id === group ? c.primary : c.background }]}><AppText style={[styles.categoryTabText, { color: item.id === group ? c.primaryForeground : c.foreground }]}>{item.label}</AppText></Pressable>)}
+    );
+  }
+
+  const dateLabel = type === "bill_move" ? "Original due date"
+    : type.endsWith("_pause") ? "Pause starts"
+    : type.endsWith("_edit") ? "New amount starts"
+    : type === "debt_add" || type === "bill_add" ? "First payment date"
+    : type === "income_add" ? "First deposit date"
+    : type === "income_once" ? "Deposit date"
+    : type === "savings_once" ? "Transfer date"
+    : type === "spending_once" ? "Purchase date" : "Payment date";
+  const nameHint = type === "debt_add" ? "Car loan" : type === "savings_once" ? "Emergency fund"
+    : type === "bill_add" ? "Internet" : type === "spending_once" ? "New tires"
+    : type === "income_once" ? "Bonus" : "Paycheck";
+  const frequencies = type === "bill_add" ? ["weekly", "biweekly", "monthly", "quarterly", "yearly"]
+    : type === "debt_add" ? ["weekly", "biweekly", "monthly", "quarterly"] : ["weekly", "biweekly", "monthly"];
+  const amountLabel = type === "debt_edit" || type === "debt_add" ? "Payment amount"
+    : type === "income_edit" || type === "bill_edit" ? "New amount" : type === "debt_extra" ? "Extra amount" : "Amount";
+  const warning = (text: string) => (
+    <View accessibilityRole="alert" style={[composerStyles.notice, { backgroundColor: c.warning + "12", borderColor: c.warning + "60" }]}>
+      <Feather name="alert-triangle" size={17} color={c.warning} />
+      <AppText style={[composerStyles.detail, composerStyles.flex, { color: c.foreground }]}>{text}</AppText>
+    </View>
+  );
+
+  return (
+    <View style={composerStyles.body}>
+      <View style={[composerStyles.row, tile]}>
+        {icon(option)}
+        <View style={composerStyles.copy}>
+          <AppText accessibilityRole="header" style={label}>{option.label}</AppText>
+          <AppText style={muted}>{editingChange ? "Your original change stays until you update it." : option.detail}</AppText>
         </View>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Change type" style={styles.changeGrid}>
-          {CHANGE_OPTIONS.filter(item => changeGroup(item.type) === group).map(item => {
-            const active = item.type === type;
-            return <Pressable key={item.type} accessibilityRole="radio" accessibilityLabel={item.label} accessibilityState={{ checked: active }} aria-checked={active} onPress={() => selectType(item.type)} style={({ pressed }) => [styles.changeOption, { backgroundColor: active ? c.primary + "12" : c.background, borderColor: active ? c.primary : c.border, opacity: pressed ? 0.72 : 1 }]}><Feather name={item.icon} size={18} color={active ? c.primary : c.mutedForeground} /><View style={styles.changeOptionCopy}><AppText style={[styles.changeOptionTitle, { color: c.foreground }]}>{item.label}</AppText><AppText style={[styles.changeOptionDetail, { color: c.mutedForeground }]}>{item.detail}</AppText></View></Pressable>;
-          })}
+        {!editingChange ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Change type" onPress={() => setChoosingType(true)}
+            style={({ pressed }) => [composerStyles.typeButton, pressed && composerStyles.pressed]}>
+            <AppText style={[composerStyles.tabText, { color: accent }]}>Change type</AppText>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {needsIncome || needsBill || needsDebt ? (
+        <View style={composerStyles.field}>
+          <AppText style={label}>{needsIncome ? "Income source" : needsDebt ? "Debt" : "Bill"}</AppText>
+          {target ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={"Change " + targetName + ", " + target.label}
+              accessibilityState={{ expanded: choosingTarget }} onPress={() => { setChoosingTarget(!choosingTarget); setQuery(""); }}
+              style={({ pressed }) => [composerStyles.row, tile, pressed && composerStyles.pressed]}>
+              <Feather name="check-circle" size={18} color={accent} />
+              <View style={composerStyles.copy}>
+                <AppText style={label}>{target.label}</AppText>
+                {baseAmount !== undefined ? <AppText sensitive style={muted}>Usual amount {money(baseAmount)}</AppText> : null}
+              </View>
+              <Feather name={choosingTarget ? "chevron-up" : "chevron-down"} size={18} color={c.mutedForeground} />
+            </Pressable>
+          ) : null}
+          {targetId && !target ? warning("The original " + targetName + " is unavailable. Choose a replacement.") : null}
+          {showTargets && targetChoices.length ? (
+            <View style={composerStyles.list}>
+              {canSearch ? <Input label="Search by name" value={query} placeholder="Search by name" onChangeText={setQuery} /> : null}
+              {visibleTargets.length ? (
+                <View accessibilityRole="radiogroup" accessibilityLabel={needsIncome ? "Choose an income source" : "Choose a " + targetName}>
+                  <ChoiceChips values={visibleTargets} selected={targetId} onSelect={id => { const debt = needsDebt ? references.debts.find(item => item.id === id) : undefined;
+                    if (debt && id !== targetId) {
+                      setFields(previous => selectSimulationEditorDebt(previous, debt, { startDate, endDate, dateCustomized, editingExisting: Boolean(editingChange) }));
+                      setError("");
+                    } else setField("targetId", id);
+                    setChoosingTarget(false);
+                    setQuery("");
+                  }} desktopDebtNavigation={needsDebt} />
+                </View>
+              ) : <AppText style={muted}>No matches. Try another name.</AppText>}
+            </View>
+          ) : null}
+          {!targetChoices.length ? (
+            <AppText style={muted}>{needsDebt ? "No open debts. Choose Add a debt to try a new one in this scenario." : needsIncome ? "No income sources available. Add one to your plan first." : "No bills available. Add one to your plan first. Debt payments have their own category."}</AppText>
+          ) : null}
         </View>
-      </> : <View style={[styles.editingBadge, { backgroundColor: c.primary + "12" }]}><Feather name={option.icon} size={16} color={c.primary} /><AppText style={[styles.editingBadgeText, { color: c.primary }]}>{option.label}</AppText></View>}
-      {needsIncome || needsBill || needsDebt ? <View style={styles.field}><FieldLabel>{needsIncome ? "Income" : needsDebt ? "Debt" : "Bill"}</FieldLabel>
-        {missingTarget ? <AppText accessibilityRole="alert" style={[styles.errorText, { color: c.warning }]}>The original {needsIncome ? "income" : needsDebt ? "debt" : "bill"} is unavailable. Choose a replacement below.</AppText> : null}
-        {targetChoices.length ? <ChoiceChips values={targetChoices} selected={targetId} onSelect={id => { const debt = needsDebt ? references.debts.find(item => item.id === id) : undefined;if (debt) { setFields(previous => selectSimulationEditorDebt(previous, debt, { startDate, endDate, dateCustomized, editingExisting: Boolean(editingChange) }));setError(""); } else setField("targetId", id); }} desktopDebtNavigation={needsDebt} /> : <AppText style={[styles.editSemantics, { color: c.mutedForeground }]}>{needsDebt ? "No open debts are available. Choose Add a debt to test a hypothetical debt in this scenario." : `No eligible ${needsIncome ? "incomes" : "non-debt bills"} are available. Add one to your live plan first.`}</AppText>}
-      </View> : null}
-      {needsName ? <View style={styles.field}><FieldLabel>{type === "debt_add" ? "Debt name" : "Name"}</FieldLabel><Input label={type === "debt_add" ? "Debt name" : "Change name"} value={name} onChangeText={value => setField("name", value)} placeholder={type === "savings_once" ? "Emergency fund" : type === "debt_add" ? "New car loan" : "Name this change"} /></View> : null}
-      {type === "debt_add" ? <><View style={styles.field}><FieldLabel>Balance owed</FieldLabel><Input label="Debt balance" value={balance} onChangeText={value => setField("balance", value)} placeholder="0.00" keyboardType="decimal-pad" /></View><View style={styles.field}><FieldLabel>APR (%)</FieldLabel><Input label="Debt APR" value={apr} onChangeText={value => setField("apr", value)} placeholder="0 for no interest" keyboardType="decimal-pad" /></View></> : null}
-      {needsAmount ? <View style={styles.field}><FieldLabel>{type === "debt_edit" ? "Regular payment amount" : type === "debt_add" ? "Payment amount" : "Amount"}</FieldLabel><Input label={type === "debt_add" || type === "debt_edit" ? "Debt payment amount" : "Change amount"} value={amount} onChangeText={value => setField("amount", value)} placeholder="0.00" keyboardType="decimal-pad" /></View> : null}
-      {selectedDebt && type === "debt_edit" ? <AppText style={[styles.editSemantics, { color: c.mutedForeground }]}>Current regular payment: {money(currentRegularPayment)} · {selectedDebt.frequency ?? "monthly"}. Enter the full amount for each scheduled payment.</AppText> : null}
-      {belowCurrentPayment ? <View accessibilityRole="alert" style={[styles.editorWarning, { backgroundColor: c.warning + "12", borderColor: c.warning + "45" }]}><AppText style={[styles.attentionText, { color: c.warning }]}>This is less than your current planned payment. It may add interest and move your payoff date later; lender obligations are unchanged.</AppText></View> : null}
-      {isRecurringAdd ? <View style={styles.field}><FieldLabel>{type === "debt_add" ? "Payment frequency" : "Frequency"}</FieldLabel><ChoiceChips values={(type === "bill_add" ? ["monthly", "quarterly", "yearly", "biweekly", "weekly"] : type === "debt_add" ? ["monthly", "quarterly", "biweekly", "weekly"] : ["monthly", "biweekly", "weekly"]).map(id => ({ id, label: id[0].toUpperCase() + id.slice(1) }))} selected={frequency} onSelect={value => setField("frequency", value)} /></View> : null}
-      <View style={styles.field}><FieldLabel>{type === "bill_move" ? "Occurrence date" : type === "debt_add" || type === "bill_add" ? "First payment date" : type === "debt_pause" ? "Pause starts" : type.endsWith("_pause") || type.endsWith("_edit") ? "Effective date" : "Date"}</FieldLabel><DatePickerField value={date} onChange={value => setField("date", value)} minDate={startDate} maxDate={endDate} placeholder="Choose a date" /></View>
-      {type === "debt_pause" ? <><View style={styles.field}><FieldLabel>Payments resume</FieldLabel><DatePickerField value={resumeDate} onChange={value => setField("resumeDate", value)} minDate={date} placeholder="Choose a resume date" /></View><View accessibilityRole="alert" style={[styles.editorWarning, { backgroundColor: c.warning + "12", borderColor: c.warning + "45" }]}><AppText style={[styles.attentionTitle, { color: c.warning }]}>Pausing can delay your payoff date</AppText><AppText style={[styles.attentionText, { color: c.foreground }]}>Scheduled payments resume {shortDate(resumeDate)}. Interest continues and may increase what you owe. Already pending or recorded payments stay unchanged. This scenario does not pause real payments or change lender obligations.</AppText></View></> : null}
-      {type === "bill_move" ? <View style={styles.field}><FieldLabel>New date</FieldLabel><DatePickerField value={newDate} onChange={value => setField("newDate", value)} minDate={startDate} maxDate={endDate} placeholder="Choose a new date" /></View> : null}
-      {outsideRange ? <AppText accessibilityRole="alert" style={[styles.errorText, { color: c.warning }]}>This change has a date outside the selected horizon. Choose dates from {shortDate(startDate)} to {shortDate(endDate)}.</AppText> : null}
-      {targetStartsOutsideRange ? <AppText accessibilityRole="alert" style={[styles.errorText, { color: c.warning }]}>This debt starts on {shortDate(selectedDebt!.startDate!)} outside this forecast range. Choose a different debt or a longer horizon.</AppText> : null}
-      {error ? <AppText accessibilityRole="alert" style={[styles.errorText, { color: c.destructive }]}>{error}</AppText> : null}
-      {type === "income_edit" || type === "bill_edit" || type === "debt_edit" ? <AppText style={[styles.editSemantics, { color: c.mutedForeground }]}>{type === "debt_edit" ? "The new amount is the full regular scheduled payment. Recorded and pending amounts stay unchanged; only the remaining regular payment is replaced. Existing extra-payment plans are included separately." : "The new amount is the full scheduled amount. Recorded and pending amounts stay unchanged; only what remains planned is replaced."}</AppText> : null}
-      {type === "debt_add" ? <AppText style={[styles.editSemantics, { color: c.mutedForeground }]}>Starts with a payment on the selected date, without adding cash to checking. Payments stop at payoff; a payment below interest may not clear the debt.</AppText> : null}
-      {type === "debt_payoff" ? <AppText style={[styles.editSemantics, { color: c.mutedForeground }]}>Flo tests paying that debt’s remaining balance on the selected date. It does not change the real debt or schedule a payment.</AppText> : null}
-      <View style={styles.composerActions}><Button label={editingChange ? "Update change" : "Add to scenario"} icon={editingChange ? "check" : "plus"} onPress={save} primary /><Button label={editingChange ? "Cancel editing" : "Cancel"} onPress={onCancel} /></View>
+      ) : null}
+
+      {!showTargets ? <>
+        {needsName ? (
+          <View style={composerStyles.field}>
+            <AppText style={label}>{type === "debt_add" ? "Debt name" : type === "bill_add" ? "Bill name" : "Name"}</AppText>
+            <Input label={type === "debt_add" ? "Debt name" : "Change name"} value={name} onChangeText={value => setField("name", value)} placeholder={nameHint} />
+          </View>
+        ) : null}
+        {type === "debt_add" ? (
+          <View style={composerStyles.pair}>
+            <View style={[composerStyles.field, composerStyles.pairItem]}>
+              <AppText style={label}>Balance owed ($)</AppText>
+              <Input label="Debt balance" value={balance} onChangeText={value => setField("balance", value)} placeholder="0.00" keyboardType="decimal-pad" />
+            </View>
+            <View style={[composerStyles.field, composerStyles.pairItem]}>
+              <AppText style={label}>APR (%)</AppText>
+              <Input label="Debt APR" value={apr} onChangeText={value => setField("apr", value)} placeholder="0 for no interest" keyboardType="decimal-pad" />
+            </View>
+          </View>
+        ) : null}
+        {needsAmount ? (
+          <View style={composerStyles.field}>
+            <AppText style={label}>{amountLabel} ($)</AppText>
+            <Input label={type === "debt_add" || type === "debt_edit" ? "Debt payment amount" : "Change amount"} value={amount} onChangeText={value => setField("amount", value)} placeholder="0.00" keyboardType="decimal-pad" />
+            {type === "debt_edit" && selectedDebt ? (
+              <AppText style={muted}>Currently {money(currentRegularPayment)} · {selectedDebt.frequency ?? "monthly"}</AppText>
+            ) : null}
+            {belowCurrentPayment ? warning("A lower payment may add interest and delay payoff. Your lender’s requirements stay the same.") : null}
+          </View>
+        ) : null}
+        {isRecurringAdd ? (
+          <View style={composerStyles.field}>
+            <AppText style={label}>How often?</AppText>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Frequency" style={composerStyles.tabs}>
+              {frequencies.map(id => choice(id, id === "biweekly" ? "Every 2 weeks" : id[0].toUpperCase() + id.slice(1),
+                frequency === id, () => setField("frequency", id), frequencies.length !== 4))}
+            </View>
+          </View>
+        ) : null}
+        <View>
+          <DatePickerField value={date} label={dateLabel} onChange={value => setField("date", value)} minDate={startDate} maxDate={endDate} placeholder="Choose a date" />
+          {type === "bill_move" ? <DatePickerField value={newDate} label="New due date" onChange={value => setField("newDate", value)} minDate={startDate} maxDate={endDate} placeholder="Choose a new date" /> : null}
+          {type === "debt_pause" ? <DatePickerField value={resumeDate} label="Payments resume" onChange={value => setField("resumeDate", value)} minDate={date} placeholder="Choose a resume date" /> : null}
+        </View>
+        {type === "debt_pause" ? warning("Payments resume " + shortDate(resumeDate) + ". Interest continues, so you may owe more and pay off the debt later. Pending and recorded payments stay as they are. This scenario does not pause real payments or change lender requirements.") : null}
+        {outsideRange ? warning("Choose dates from " + shortDate(startDate) + " to " + shortDate(endDate) + ".") : null}
+        {targetStartsOutsideRange ? warning("This debt starts on " + shortDate(selectedDebt!.startDate!) + ", after this forecast ends. Choose a different debt or a longer forecast.") : null}
+        {type.endsWith("_edit") ? (
+          <AppText style={muted}>Enter the full amount for each {needsIncome ? "deposit" : "payment"}. Only the remaining planned amount changes. Recorded and pending amounts stay the same.{needsDebt ? " Extra payments are counted separately." : ""}</AppText>
+        ) : null}
+        {type === "debt_add" ? <AppText style={muted}>Payments start on the date you choose and stop at payoff. No cash goes into checking. If payments don’t cover interest, the balance may grow.</AppText> : null}
+        {type === "debt_payoff" ? <AppText style={muted}>Flo uses the remaining balance on this date. This won’t change your real debt or schedule a payment.</AppText> : null}
+        {error ? <AppText accessibilityRole="alert" style={[composerStyles.detail, { color: c.destructive }]}>{error}</AppText> : null}
+      </> : null}
+
+      <View style={composerStyles.list}>
+        {!showTargets ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={editingChange ? "Update change" : "Add to scenario"} onPress={save}
+            style={({ pressed }) => [composerStyles.save, { backgroundColor: accent }, pressed && composerStyles.pressed]}>
+            <Feather name={editingChange ? "check" : "plus"} size={17} color={contrast} />
+            <AppText style={[composerStyles.label, { color: contrast }]}>{editingChange ? "Update change" : "Add to scenario"}</AppText>
+          </Pressable>
+        ) : null}
+        <Button label={editingChange ? "Cancel editing" : "Cancel"} onPress={onCancel} />
+      </View>
     </View>
   );
 }
+
+const composerStyles = StyleSheet.create({
+  body: { paddingHorizontal: 18, paddingVertical: 16, gap: 16 },
+  tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  tab: { flexGrow: 1, flexBasis: "46%", minHeight: 46, alignItems: "center", justifyContent: "center", padding: 8, borderWidth: 1, borderRadius: 14 },
+  compactTab: { flexBasis: "auto", paddingHorizontal: 11 },
+  tabText: { fontFamily: "Inter_700Bold", fontSize: 13, lineHeight: 18, textAlign: "center", flexShrink: 1 },
+  list: { gap: 9 },
+  row: { flexDirection: "row", alignItems: "center", minHeight: 48, borderRadius: 16, borderWidth: 1, padding: 12, gap: 11 },
+  icon: { width: 38, height: 38, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
+  label: { fontSize: 15, lineHeight: 21, fontFamily: "Inter_700Bold", flexShrink: 1 },
+  detail: { fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  field: { gap: 8 },
+  typeButton: { minHeight: 44, maxWidth: "33%", justifyContent: "center" },
+  pressed: { opacity: 0.7 },
+  notice: { flexDirection: "row", gap: 10, borderRadius: 14, borderWidth: 1, padding: 12 },
+  pair: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end", gap: 14 },
+  pairItem: { flexGrow: 1, flexBasis: 156, minWidth: 0 },
+  flex: { flex: 1, minWidth: 0 },
+  save: { minHeight: 50, padding: 10, borderRadius: 15, gap: 8, flexDirection: "row", alignItems: "center", justifyContent: "center" },
+});
 
 function changeLabel(change: PlanSimulationChange, references: PlanSimulationReferences) {
   const option = CHANGE_OPTIONS.find(item => item.type === change.type)?.label ?? "Scenario change";
@@ -466,6 +657,13 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editorVersion, setEditorVersion] = useState(0);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorInitialType, setEditorInitialType] = useState<ChangeKind>();
+  const [pauseDate, setPauseDate] = useState(startDate);
+  useEffect(() => { setPauseDate(startDate); }, [householdId, selectedId, user?.id, demoMode, startDate]);
+  const [pastOutlook, setPastOutlook] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [comparingSaved, setComparingSaved] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
   const [mobileView, setMobileView] = useState<"build" | "compare" | "calendar">("build");
   const editorHeadingRef = useRef<View>(null);
   const returnFocusRef = useRef<{ focus: (options?: { preventScroll: boolean }) => void } | null>(null);
@@ -481,9 +679,10 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
       requestAnimationFrame(() => target?.focus({ preventScroll: true }));
     }
   }, []);
-  const openEditor = useCallback((id: string | null = null) => {
+  const openEditor = useCallback((id: string | null = null, initialType?: ChangeKind) => {
     if (saving || mutationRef.current || draft.invalidDefinition || (id && !draft.changes.some(change => change.id === id))) return;
     if (Platform.OS === "web" && typeof document !== "undefined") returnFocusRef.current = document.activeElement as HTMLElement | null;
+    setEditorInitialType(initialType);
     setEditingId(id);
     setEditorVersion(previous => previous + 1);
     setEditorOpen(true);
@@ -542,7 +741,7 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     let cancelled = false;
     const isCurrent = () => !cancelled && mountedRef.current && draftLoadScopeRef.current === draftLoadScope;
     setLoading(true);setLoadedDraftScope(null);setDeviceReady(false);setDeviceLibrary(emptyScenarioLibrary());setPendingSwitch(null);setComparisonKeys(["", ""]);setComparisonHorizon(null);setSaving(false);mutationRef.current = null;
-    setMobileView("build");returnFocusRef.current = null;setEditorOpen(false);setEditingId(null);setEditorVersion(previous => previous + 1);setMessage("");setScenarios([]);setSelectedId(null);
+    setLibraryOpen(false);setComparingSaved(false);setMobileView("build");returnFocusRef.current = null;setEditorOpen(false);setEditingId(null);setEditorVersion(previous => previous + 1);setMessage("");setScenarios([]);setSelectedId(null);
     setDraft({ name: "Untitled scenario", horizonMonths: defaultHorizon, changes: [] });
     void (async () => {
       try {
@@ -774,13 +973,18 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     ? compareSavedPlanScenarios({ baseline: commonBaseline, options: [comparisonOptions[0], comparisonOptions[1]], references: commonReferences, metrics, safetyFloor: settings.safety_floor }) : null,
   [canCompareSaved, commonBaseline, commonReferences, comparisonOptions[0], comparisonOptions[1], comparisonKeys[0], comparisonKeys[1], metrics, settings.safety_floor]);
 
-  const scenarioRiskDay = firstNegativeBalanceDay(scenarioResult.days);
+  const showDraftComparison = () => {
+    setComparingSaved(false);
+    setMobileView("compare");
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
 
   const applySelection = useCallback((key: string) => {
     if (saving || mutationRef.current) return;
     const option = savedOptions.find(item => item.key === key);
     if (key !== "new-draft" && !option) { setPendingSwitch(null);setMessage("That saved scenario is no longer available. Your working changes were kept.");return; }
     setEditorOpen(false);setEditingId(null);setEditorVersion(previous => previous + 1);setPendingSwitch(null);
+    setLibraryOpen(false);
     setSelectedId(option?.key ?? null);
     setDraft(option ? { ...option.draft } : { name: "Untitled scenario", horizonMonths: defaultHorizon, changes: [] });
     setMessage(option?.draft.invalidDefinition ? "This saved option has an unsupported definition. Reset it before continuing." : "");
@@ -927,45 +1131,80 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     finally { if (mutationRef.current === operation) mutationRef.current = null;if (isCurrent()) setSaving(false); }
   }, [draft, draftLoadScope, editorOpen, saving]);
 
+  const pause = (kind: "income" | "bill", target: string, effectiveDate: string) => {
+    if (editorOpen || pendingSwitch || saving || mutationRef.current) return;
+    returnFocusRef.current = null;
+    const id = nextLocalId();
+    setMessage("");
+    const error = saveChange(kind === "income"
+      ? { type: "income_pause", id, incomeId: target, effectiveDate }
+      : { type: "bill_pause", id, billId: target, effectiveDate });
+    if (error) setMessage(error);
+  };
+  const locked = saving || Boolean(draft.invalidDefinition) || Boolean(pendingSwitch);
+  const outlook = <ScenarioOutlook current={baselineResult} result={scenarioResult} startDate={baseline.startDate}
+    endDate={baseline.endDate} horizon={draft.horizonMonths} onHorizon={updateDraftHorizon}
+    saving={saving || Boolean(pendingSwitch)} onCompare={showDraftComparison} />;
+
   if (loading) return <AppLoadingIntro phase="simulator" accessibilityLabel="FlowLedger is opening Plan Simulator" />;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.background }]} edges={["top", "bottom"]}>
       <View style={[styles.header, { borderColor: c.border, backgroundColor: c.background }]}>
         <View style={styles.headerCopy}>
-          <AppText accessibilityRole="header" tone="title" style={[styles.title, { color: c.foreground }]}>Plan Simulator</AppText>
-          <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>
-            {foundingFreeLocalOnly ? "Nothing changes your real plan." : "Compare changes with your current forecast."}
-          </AppText>
+          <AppText accessibilityRole="header" tone="title" style={[styles.title, { color: c.foreground, fontSize: width / fontScale < 370 ? 21 : 25 }]}>Plan Simulator</AppText>
+          <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>Nothing changes your real plan.</AppText>
           <DataFreshnessLabel compact />
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close Plan Simulator" onPress={() => safeClose(router)} style={({ pressed }) => [styles.closeButton, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.66 : 1 }]}><Feather name="x" size={21} color={c.foreground} /></Pressable>
+        <View style={styles.headerActions}>
+          <FloLauncher desktop={desktop} inline />
+          <Pressable accessibilityRole="button" accessibilityLabel="Close Plan Simulator" onPress={() => safeClose(router)} style={({ pressed }) => [styles.closeButton, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.66 : 1 }]}><Feather name="x" size={21} color={c.foreground} /></Pressable>
+        </View>
       </View>
-      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, desktop && styles.contentDesktop]} keyboardShouldPersistTaps="handled">
-        <View style={[styles.readOnlyBanner, { backgroundColor: c.primary + "12", borderColor: c.primary + "40" }]}><Feather name="shield" size={18} color={c.primary} /><View style={styles.readOnlyCopy}><AppText style={[styles.readOnlyTitle, { color: c.foreground }]}>{foundingFreeLocalOnly ? "Private on-device draft" : "Simulation only"}</AppText><AppText style={[styles.readOnlyText, { color: c.mutedForeground }]}>{!canSaveDevice ? "Free includes one current working draft, kept on this device. Pro saves named options and compares them. Your existing saved options remain available to open, export or delete." : foundingFreeLocalOnly ? "Named options are saved privately on this device. Household options are labelled separately. Your financial plan stays unchanged." : "There is no Apply action. Balances, APR, safety floor, goals, bills, debt, and past activity stay unchanged."}</AppText></View></View>
+      <ScrollView ref={scrollRef} scrollEventThrottle={80}
+        onScroll={desktop ? undefined : event => setPastOutlook(event.nativeEvent.contentOffset.y > 220)}
+        style={styles.scroll} contentContainerStyle={[styles.content, desktop && styles.contentDesktop]} keyboardShouldPersistTaps="handled">
         {!canEditHousehold && canPersistScenarios ? <View style={[styles.viewerNote, { backgroundColor: c.warning + "12", borderColor: c.warning + "40" }]}><Feather name="eye" size={16} color={c.warning} /><AppText style={[styles.viewerText, { color: c.foreground }]}>View-only access: saved household scenarios are readable. Your private working draft remains available. Named copies require Pro; household scenarios cannot be updated with view-only access.</AppText></View> : null}
         {message ? <View accessibilityRole="alert" style={[styles.message, { backgroundColor: c.card, borderColor: c.border }]}><AppText style={[styles.messageText, { color: c.foreground }]}>{message}</AppText><Pressable accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={() => setMessage("")} hitSlop={8}><Feather name="x" size={16} color={c.mutedForeground} /></Pressable></View> : null}
         {pendingSwitch ? <View accessibilityRole="alert" style={[styles.card, { backgroundColor: c.background, borderColor: c.warning }]}><AppText accessibilityRole="header" style={[styles.cardTitle, { color: c.foreground }]}>Save your working changes?</AppText><AppText style={[styles.scopeNote, { color: c.mutedForeground }]}>Save before opening another scenario, discard these working changes, or keep editing. Saved options stay unchanged until you update them.</AppText><View style={styles.actionWrap}>{canSaveDevice ? <Button label="Save & switch" primary disabled={saving || (!deviceReady && !householdWriteEligible)} onPress={() => void (async () => { const next = pendingSwitch;if (await saveDraft()) applySelection(next); })()} /> : null}<Button label="Discard & switch" danger disabled={saving} onPress={() => applySelection(pendingSwitch)} /><Button label="Keep editing" disabled={saving} onPress={() => setPendingSwitch(null)} /></View></View> : null}
         <View accessibilityRole="tablist" accessibilityLabel="Simulator workspace" style={[styles.workspaceTabs, { backgroundColor: c.card, borderColor: c.border }]}>
-          {((desktop ? ["build", "calendar"] : ["build", "compare", "calendar"]) as Array<"build" | "compare" | "calendar">).map(view => {
-            const label = view === "build" ? desktop ? "Workspace" : "Build" : view === "compare" ? "Compare" : "Calendar";
-            const selected = desktop && view === "build" ? mobileView !== "calendar" : mobileView === view;
-            return <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} aria-selected={selected} onPress={() => setMobileView(view)} style={[styles.workspaceTab, { backgroundColor: selected ? c.secondary : "transparent" }]}>{width / fontScale >= 360 ? <Feather name={view === "build" ? "sliders" : view === "compare" ? "bar-chart-2" : "calendar"} size={16} color={selected ? c.secondaryForeground : c.mutedForeground} /> : null}<AppText style={[styles.workspaceTabText, { color: selected ? c.secondaryForeground : c.foreground }]}>{label}{view === "compare" && (!scenarioResult.complete || scenarioRiskDay) ? " · !" : ""}</AppText></Pressable>;
+          {(["build", "compare", "calendar"] as const).map(view => {
+            const label = view === "build" ? "Build" : view === "compare" ? "Compare" : "Calendar";
+            const selected = mobileView === view;
+            return <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} aria-selected={selected}
+              onPress={() => setMobileView(view)} style={[styles.workspaceTab, { backgroundColor: selected ? c.secondary : "transparent" }]}>
+              {width / fontScale >= 375 ? <Feather name={view === "build" ? "sliders" : view === "compare" ? "bar-chart-2" : "calendar"} size={16} color={selected ? c.secondaryForeground : c.mutedForeground} /> : null}
+              <AppText style={[styles.workspaceTabText, { color: selected ? c.secondaryForeground : c.foreground }]}>{label}</AppText>
+            </Pressable>;
           })}
         </View>
         <View style={mobileView !== "calendar" ? styles.calendarHidden : undefined} accessibilityElementsHidden={mobileView !== "calendar"} importantForAccessibility={mobileView !== "calendar" ? "no-hide-descendants" : "auto"} aria-hidden={mobileView !== "calendar"}>
           <SimulatorCalendar key={draftLoadScope} baseline={baselineResult} scenario={scenarioResult} startDate={baseline.startDate} endDate={baseline.endDate} scenarioName={draft.name} safetyFloor={settings.safety_floor} resolveEventLabel={resolveCalendarEventLabel} />
         </View>
-        {mobileView !== "calendar" ? <View style={[styles.workspace, desktop && styles.workspaceDesktop]}>
-          {desktop || mobileView === "build" ? <View style={styles.editorColumn}>
-            <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
-              <AppText accessibilityRole="header" tone="title" style={[styles.cardTitle, { color: c.foreground }]}>Your scenario</AppText>
+        {mobileView === "build" ? <View style={[styles.workspace, desktop && styles.workspaceDesktop]}>
+          <View style={[styles.editorColumn, desktop && { flex: 1 }]}>
+            <View style={[styles.library, { backgroundColor: c.card, borderColor: c.border }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Save or open scenarios" accessibilityState={{ expanded: libraryOpen }}
+                onPress={() => setLibraryOpen(open => !open)} style={styles.libraryButton}>
+                <Feather name="folder" size={18} color={c.primary} />
+                <View style={styles.changeRowCopy}>
+                  <AppText style={[styles.changeRowTitle, { color: c.foreground }]}>{draft.name.trim() || "New scenario"}</AppText>
+                  <AppText style={[styles.libraryStatus, { color: c.mutedForeground }]}>
+                    {saving ? "Saving…" : draftDirty ? "Unsaved changes" : selectedSaved ? selectedSaved.source : "Draft on this device"}
+                  </AppText>
+                </View>
+                <AppText style={[styles.libraryAction, { color: c.primary }]}>Save & open</AppText>
+                <Feather name={libraryOpen ? "chevron-up" : "chevron-down"} size={16} color={c.primary} />
+              </Pressable>
+              {libraryOpen || draft.invalidDefinition ? <View style={styles.libraryBody}>
+              <AppText style={[styles.readOnlyText, { color: c.mutedForeground }]}>
+                {foundingFreeLocalOnly ? "Your named scenarios stay on this device. Shared scenarios are marked Household." : !canSaveDevice ? "Free keeps one draft on this device. Pro saves named scenarios." : "Save a private copy on this device or open a saved scenario."}
+              </AppText>
               <View style={styles.libraryPicker}><ScenarioOptionPicker key={draftLoadScope} label="Open saved scenario" options={[{ key: "new-draft", name: "New working draft", source: "On this device" }, ...savedOptions.map(option => ({ key: option.key, name: option.draft.name, source: option.source }))]} selectedKey={selectedId ?? "new-draft"} onSelect={requestSelection} disabled={saving} /></View>
-              <View style={styles.actionWrap}><Button label="New working draft" icon="plus" onPress={() => requestSelection("new-draft")} disabled={saving} /></View>
-              <AppText style={[styles.scopeNote, { color: draftDirty ? c.warning : c.mutedForeground }]}>{draftDirty ? "Unsaved changes in this working draft" : selectedSaved ? `Saved option · ${selectedSaved.source}` : "Working draft · not a saved option yet"}</AppText>
-              <View style={styles.field}><FieldLabel>Name</FieldLabel><Input inputRef={scenarioNameRef} disabled={saving} label="Scenario name" value={draft.name} onChangeText={updateDraftName} placeholder="Name this scenario" /></View>
-              <View style={styles.field}><FieldLabel>Compare over</FieldLabel>{saving ? <AppText accessibilityLabel="Scenario horizon while saving" style={[styles.scopeNote, { color: c.mutedForeground }]}>{draft.horizonMonths} months · Saving…</AppText> : <ChoiceChips values={PLAN_SIMULATION_HORIZONS.map(value => ({ id: String(value), label: `${value} months` }))} selected={String(draft.horizonMonths)} onSelect={updateDraftHorizon} />}</View>
-              <AppText style={[styles.scopeNote, { color: c.mutedForeground }]}>Your current working draft stays separate from saved options. Existing device and household scenarios remain readable after a plan change. Clearing app data or deleting your account removes device-only copies.</AppText>
+              <View style={styles.actionWrap}><Button label="Start a new scenario" icon="plus" onPress={() => requestSelection("new-draft")} disabled={saving} /></View>
+              <AppText style={[styles.scopeNote, { color: draftDirty ? c.warning : c.mutedForeground }]}>{draftDirty ? "You have unsaved changes" : selectedSaved ? `Saved option · ${selectedSaved.source}` : "New draft on this device"}</AppText>
+              <View style={styles.field}><FieldLabel>Scenario name</FieldLabel><Input inputRef={scenarioNameRef} disabled={saving} label="Scenario name" value={draft.name} onChangeText={updateDraftName} placeholder="Name this scenario" /></View>
+              <AppText style={[styles.scopeNote, { color: c.mutedForeground }]}>A draft stays on this device. Clearing app data removes device-only copies.</AppText>
               {editorOpen ? <AppText accessibilityRole="alert" style={[styles.editSemantics, { color: c.primary }]}>Update or cancel this change first.</AppText> : null}
               <PlanFeatureGate feature="saved_scenarios" compact><View style={styles.actionWrap}>
                 <Button label="Save as new" icon="save" onPress={() => void saveDevice(true)} disabled={!deviceReady || saving || editorOpen || Boolean(draft.invalidDefinition)} primary />
@@ -982,15 +1221,35 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
               </View>
               {saving ? <View style={styles.savingRow}><ActivityIndicator size="small" color={c.primary} /><AppText style={[styles.savingText, { color: c.mutedForeground }]}>Saving scenario…</AppText></View> : null}
             </View>
-            {!desktop ? <View style={[styles.buildStatus, { backgroundColor: scenarioResult.complete && !scenarioRiskDay ? c.primary + "0B" : c.warning + "10", borderColor: scenarioResult.complete && !scenarioRiskDay ? c.primary + "35" : c.warning + "55" }]}>
-              <View style={styles.changeRowCopy}><AppText style={[styles.buildStatusTitle, { color: c.foreground }]}>{scenarioRiskDay ? scenarioResult.complete ? "This scenario goes below $0" : "This partial projection goes below $0" : !scenarioResult.complete ? "Some changes need attention" : "Your comparison is ready"}</AppText><AppText style={[styles.buildStatusText, { color: c.mutedForeground }]}>{scenarioRiskDay ? `First below zero on ${shortDate(scenarioRiskDay.date)}. Open Compare for the full warning.` : !scenarioResult.complete ? "Review the highlighted changes. Compare shows the limits of this result." : `${draft.changes.length} ${draft.changes.length === 1 ? "change" : "changes"} · ${draft.horizonMonths}-month outlook`}</AppText></View><Button label="View comparison" icon="arrow-right" onPress={() => setMobileView("compare")} />
-            </View> : null}
-            <View><View style={styles.changesToolbar}><View style={styles.sectionHeading}><AppText accessibilityRole="header" tone="title" style={[styles.sectionTitle, { color: c.foreground }]}>Your changes</AppText><View style={[styles.countBadge, { backgroundColor: c.primary + "12" }]}><AppText style={{ color: c.primary, fontFamily: "Inter_700Bold", fontSize: 12 }}>{draft.changes.length}</AppText></View></View><View style={!desktop ? styles.mobileAddChange : undefined}><Button label="Add change" icon="plus" onPress={() => openEditor()} disabled={saving || Boolean(draft.invalidDefinition)} primary /></View></View><ChangeList changes={draft.changes} references={editorReferences} issues={scenarioResult.issues} disabled={saving} editingId={editingId} onEdit={id => openEditor(id)} onRemove={removeChange} /></View>
+              : null}
+            </View>
+            {!desktop ? outlook : null}
+            {saving ? <AppText accessibilityLabel="Scenario horizon while saving" style={[styles.scopeNote, { color: c.mutedForeground }]}>{draft.horizonMonths} months · Saving…</AppText> : null}
+            <PauseControls key={draftLoadScope + ":" + (selectedId ?? "local")} references={references} changes={draft.changes}
+              result={scenarioResult} startDate={startDate} endDate={baseline.endDate} disabled={locked}
+              requestedDate={pauseDate} setRequestedDate={setPauseDate}
+              onPause={pause} onResume={id => { setMessage(""); removeChange(id); }} />
+            <ScenarioShortcuts disabled={locked} onChoose={kind => openEditor(null, kind)} />
+            <View><View style={styles.changesToolbar}><View style={styles.sectionHeading}><AppText accessibilityRole="header" tone="title" style={[styles.sectionTitle, { color: c.foreground }]}>Your changes</AppText><View style={[styles.countBadge, { backgroundColor: c.primary + "12" }]}><AppText style={{ color: c.primary, fontFamily: "Inter_700Bold", fontSize: 12 }}>{draft.changes.length}</AppText></View></View><View style={!desktop ? styles.mobileAddChange : undefined}><Button label="Add change" icon="plus" onPress={() => openEditor()} disabled={locked} primary /></View></View><ChangeList changes={draft.changes} references={editorReferences} issues={scenarioResult.issues} disabled={saving} editingId={editingId} onEdit={id => openEditor(id)} onRemove={removeChange} /></View>
             {draft.invalidDefinition ? <AppText accessibilityRole="alert" style={[styles.editSemantics, { color: c.warning }]}>Reset unsupported changes before adding or editing this scenario.</AppText> : null}
+          </View>
+          {desktop ? <View style={[styles.resultsColumn, styles.resultsColumnDesktop]}>
+            {outlook}
+            <Button label="View comparison" icon="arrow-right" onPress={showDraftComparison} />
           </View> : null}
-          {desktop || mobileView === "compare" ? <View style={[styles.resultsColumn, desktop && styles.resultsColumnDesktop]}>{!canCompareSaved ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} /> : null}<PlanFeatureGate feature="scenario_comparison" compact><SavedScenarioComparison key={draftLoadScope} options={savedOptions} selected={comparisonKeys} onSelect={(index, key) => { if (!canCompareSaved || draftLoadScopeRef.current !== draftLoadScope || scenarioAccessRef.current !== scenarioAccessOwner) return;setComparisonKeys(previous => { const next: [string, string] = [...previous];next[index] = key;return next; });setComparisonHorizon(null); }} horizon={commonHorizon} onHorizon={value => { if (canCompareSaved && draftLoadScopeRef.current === draftLoadScope && scenarioAccessRef.current === scenarioAccessOwner) setComparisonHorizon(value); }} comparison={savedComparison} /></PlanFeatureGate>{canCompareSaved && !savedComparison ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} /> : null}</View> : null}
+        </View> : null}
+        {mobileView === "compare" ? <View style={styles.resultsColumn}>
+          {canCompareSaved ? <View style={styles.compareModes}>
+            <Button label="Current plan vs draft" icon="activity" primary={!comparingSaved} onPress={showDraftComparison} />
+            <Button label="Compare saved scenarios" icon="folder" primary={comparingSaved} onPress={() => setComparingSaved(true)} />
+          </View> : null}
+          {!canCompareSaved ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} />
+            : !comparingSaved ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} /> : null}
+          {comparingSaved || !canCompareSaved ? <PlanFeatureGate feature="scenario_comparison" compact><SavedScenarioComparison key={draftLoadScope} options={savedOptions} selected={comparisonKeys} onSelect={(index, key) => { if (!canCompareSaved || draftLoadScopeRef.current !== draftLoadScope || scenarioAccessRef.current !== scenarioAccessOwner) return;setComparisonKeys(previous => { const next: [string, string] = [...previous];next[index] = key;return next; });setComparisonHorizon(null); }} horizon={commonHorizon} onHorizon={value => { if (canCompareSaved && draftLoadScopeRef.current === draftLoadScope && scenarioAccessRef.current === scenarioAccessOwner) setComparisonHorizon(value); }} comparison={savedComparison} /></PlanFeatureGate> : null}
         </View> : null}
       </ScrollView>
+      {!desktop && mobileView === "build" && pastOutlook && !libraryOpen && !draft.invalidDefinition && !editorOpen
+        ? <ScenarioSummary result={scenarioResult} endDate={baseline.endDate} onCompare={showDraftComparison} /> : null}
       {editorOpen ? <Modal visible transparent animationType={desktop ? "fade" : "slide"} onRequestClose={closeEditor} onShow={focusEditor}>
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.editorOverlay, desktop && DESKTOP_MODAL_OVERLAY]}>
           <Pressable accessibilityLabel="Dismiss change editor" onPress={closeEditor} style={StyleSheet.absoluteFillObject} />
@@ -1001,7 +1260,7 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
               <Pressable accessibilityRole="button" accessibilityLabel="Close change editor" onPress={closeEditor} style={styles.closeButton}><Feather name="x" size={22} color={c.mutedForeground} /></Pressable>
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator contentContainerStyle={styles.editorScrollContent}>
-              <ChangeComposer key={`${draftStorageKey ?? householdId}:${selectedId ?? "local"}:${editorVersion}:${editingId ?? "new"}`} references={editorReferences} startDate={startDate} endDate={baseline.endDate} editingChange={editingChange} onSave={saveChange} onCancel={closeEditor} />
+              <ChangeComposer key={`${draftStorageKey ?? householdId}:${selectedId ?? "local"}:${editorVersion}:${editingId ?? "new"}`} references={editorReferences} startDate={startDate} endDate={baseline.endDate} initialType={editorInitialType} editingChange={editingChange} onSave={saveChange} onCancel={closeEditor} />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1018,13 +1277,20 @@ export default function PlanSimulatorScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 }, scroll: { flex: 1 }, content: { padding: 16, paddingBottom: 40, gap: 14 }, contentDesktop: { width: "100%", maxWidth: 1480, alignSelf: "center", paddingHorizontal: 28, paddingBottom: 64 },
-  header: { minHeight: 84, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }, headerCopy: { flex: 1, maxWidth: 820 }, eyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.9 }, title: { fontSize: 25, fontFamily: "Inter_700Bold", letterSpacing: -0.8 }, subtitle: { fontSize: 13, marginTop: 4, lineHeight: 19 }, closeButton: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" }, lockedHeader: { height: 60, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: 16 },
+  screen: { flex: 1 }, scroll: { flex: 1 }, content: { padding: 14, paddingBottom: 40, gap: 10 }, contentDesktop: { width: "100%", maxWidth: 1180, alignSelf: "center", paddingHorizontal: 28, paddingBottom: 64 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  header: { minHeight: 76, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }, headerCopy: { flex: 1, maxWidth: 820 }, eyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.9 }, title: { fontSize: 25, fontFamily: "Inter_700Bold", letterSpacing: -0.8 }, subtitle: { fontSize: 12, marginTop: 3, lineHeight: 16 }, closeButton: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" }, lockedHeader: { height: 60, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: 16 },
   readOnlyBanner: { borderWidth: 1, borderRadius: 18, padding: 14, flexDirection: "row", gap: 12, alignItems: "center" }, readOnlyCopy: { flex: 1 }, readOnlyTitle: { fontSize: 14, fontFamily: "Inter_800ExtraBold" }, readOnlyText: { fontSize: 12, marginTop: 2, lineHeight: 17 },
+  library: { borderWidth: 1, borderRadius: 16 },
+  libraryButton: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 50, paddingHorizontal: 13, paddingVertical: 7 },
+  libraryAction: { fontFamily: "Inter_700Bold", fontSize: 12, maxWidth: "40%" },
+  libraryStatus: { fontSize: 11, marginTop: 2 },
+  libraryBody: { paddingHorizontal: 14, paddingBottom: 14 },
+  compareModes: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   libraryPicker: { marginTop: 14 }, scenarioBar: { marginTop: 14, flexWrap: "wrap", flexDirection: "row", alignItems: "flex-end", gap: 10 }, scenarioSelect: { flex: 1, minWidth: 0 }, viewerNote: { borderWidth: 1, borderRadius: 16, padding: 12, flexDirection: "row", gap: 10, alignItems: "center" }, viewerText: { flex: 1, fontSize: 12, lineHeight: 17 }, message: { borderWidth: 1, borderRadius: 14, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }, messageText: { flex: 1, fontSize: 12 },
-  workspace: { gap: 16 }, workspaceDesktop: { flexDirection: "row", alignItems: "flex-start", gap: 20 }, editorColumn: { flex: 1, minWidth: 0, gap: 16 }, resultsColumn: { minWidth: 0, gap: 16 }, resultsColumnDesktop: { width: "42%", maxWidth: 600, position: Platform.OS === "web" ? "sticky" as any : "relative", top: 16 },
+  workspace: { gap: 16 }, workspaceDesktop: { flexDirection: "row", alignItems: "flex-start", gap: 20 }, editorColumn: { flexGrow: 1, flexBasis: "auto", minWidth: 0, gap: 10 }, resultsColumn: { minWidth: 0, gap: 16 }, resultsColumnDesktop: { width: "42%", maxWidth: 600, position: Platform.OS === "web" ? "sticky" as any : "relative", top: 16 },
   card: { borderWidth: 1, borderRadius: 19, padding: 16 }, cardTitle: { fontSize: 18, fontFamily: "Inter_700Bold" }, cardDescription: { fontSize: 12, marginTop: 4, lineHeight: 18 }, field: { marginTop: 13 }, fieldLabel: { fontSize: 12, fontFamily: "Inter_800ExtraBold", marginBottom: 6 }, input: { width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, fontFamily: "Inter_500Medium" }, scopeNote: { fontSize: 12, lineHeight: 16, marginTop: 12 },
-  button: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, buttonText: { fontSize: 12, fontFamily: "Inter_800ExtraBold" }, actionWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }, savingRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 }, savingText: { fontSize: 11 },
+  button: { minHeight: 44, maxWidth: "100%", paddingVertical: 9, borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, buttonText: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_800ExtraBold" }, actionWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }, savingRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 }, savingText: { fontSize: 11 },
   workspaceTabs: { flexDirection: "row", borderWidth: 1, borderRadius: 15, padding: 4, gap: 4 }, workspaceTab: { flex: 1, minHeight: 44, borderRadius: 11, flexDirection: "row", gap: 5, alignItems: "center", justifyContent: "center" }, workspaceTabText: { fontSize: 13, flexShrink: 1, fontFamily: "Inter_600SemiBold" }, calendarHidden: { display: "none" },
   mobileAddChange: { width: "100%" }, changesToolbar: { flexDirection: "row", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", marginBottom: 12 }, buildStatus: { borderWidth: 1, borderRadius: 17, padding: 13, gap: 12 }, buildStatusTitle: { fontSize: 14, fontFamily: "Inter_700Bold" }, buildStatusText: { fontSize: 12, lineHeight: 18, marginTop: 4 },
   editorOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(2,6,23,0.7)" }, editorSheet: { maxHeight: "92%", width: "100%", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, overflow: "hidden" }, sheetHandle: { height: 4, width: 42, borderRadius: 2, alignSelf: "center", marginTop: 10 }, editorSheetHeader: { paddingHorizontal: 18, paddingVertical: 12, flexDirection: "row", alignItems: "center", gap: 12, borderBottomWidth: 1 }, editorScrollContent: { paddingBottom: 24 }, composerBody: { padding: 18 },

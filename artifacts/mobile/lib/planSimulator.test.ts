@@ -14,6 +14,7 @@ import {
   planSimulationStoragePrefix,
   projectPlanSimulation,
   recurringSimulationDates,
+  simulationPauseChoices,
   type CanonicalPlanSimulationDay,
   type PlanSimulationChange,
   type PlanSimulationReferences,
@@ -574,4 +575,34 @@ test("payoff choices remain conditional with desktop navigation and explicit sel
   assert.match(source, /selected=\{targetId\} onSelect=\{id => \{ const debt = needsDebt \? references\.debts\.find\(item => item\.id === id\)/);
   assert.match(source, /selectSimulationEditorDebt\(previous, debt,/);
   assert.match(source, /debt.balance > 0.005 && \(!debt.endDate \|\| debt.endDate.slice\(0, 10\) >= startDate\)/);
+});
+
+test("quick pauses use open dates, never include debt, and can reverse a pause in a shorter range", () => {
+  const days = baselineDays();
+  days[0].events[0].status = "actual";
+  days[0].events.push(event({ id: "debt", sourceId: "loan", date: days[0].date, amount: -45 }));
+  const refs = { ...references, bills: [...references.bills, { ...references.bills[0], id: "loan", isDebt: true }] };
+  assert.equal(simulationPauseChoices(refs, [], days, "income", days[0].date)[0].event?.date, days[3].date);
+  const bills = simulationPauseChoices(refs, [], days, "bill", days[1].date);
+  assert.deepEqual(bills.map(b => [b.id, b.event?.amount]), [["bill-1", -80]]);
+  assert.deepEqual(simulationPauseChoices(refs, [], days, "bill", days[4].date), []);
+  const pause = { id: "skip", type: "bill_pause" as const, effectiveDate: days[3].date, billId: "bill-1" };
+  assert.deepEqual(simulationPauseChoices(refs, [pause], [], "bill", days[1].date)[0].pauses, [pause]);
+});
+
+test("switching off one income and one bill uses the same projection and reverses to the original penny", () => {
+  const days = baselineDays();
+  const input = { baseline: { days, startDate: days[0].date, endDate: days.at(-1)!.date, openingBalance: 1000 }, references, metrics, safetyFloor: 0 };
+  const changes: PlanSimulationChange[] = [
+    { id: "pay", type: "income_pause", incomeId: "income-1", effectiveDate: days[1].date },
+    { id: "childcare", type: "bill_pause", billId: "bill-1", effectiveDate: days[1].date },
+  ];
+  const project = (changes: PlanSimulationChange[]) => projectPlanSimulation({ ...input, changes });
+  const result = project(changes);
+  assert.equal(result.complete, true);
+  assert.equal(result.endingBalance, 1900);
+  assert.equal(result.days[0].balance, 1900);
+  assert.equal(simulationPauseChoices(references, changes, result.days, "income", days[1].date)[0].pauses[0].id, "pay");
+  assert.equal(project(changes.slice(0, 1)).endingBalance, 1820);
+  assert.equal(project([]).endingBalance, 2320);
 });

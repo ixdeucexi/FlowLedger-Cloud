@@ -1,3 +1,4 @@
+import { CalendarEventLabel } from "@/components/CalendarEventLabel";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import React from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
@@ -283,7 +284,7 @@ export function CalendarView({
                     const palette = calendarColors[calendarCategory(chip.kind)];
                     return (
                       <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[styles.eventChip, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-                        <Text style={[styles.eventChipText, isDesktop && styles.desktopEventChipText, { color: palette.text }]} numberOfLines={1}>{chip.label}</Text>
+                        <CalendarEventLabel label={chip.label} category={calendarCategory(chip.kind)} color={palette.text} />
                       </View>
                     );
                   })}
@@ -356,15 +357,12 @@ const styles = StyleSheet.create({
   eventChip: {
     minHeight: 16,
     justifyContent: "center",
-    paddingHorizontal: 2,
     paddingVertical: 1,
     borderRadius: 4,
     borderWidth: 1,
-    borderLeftWidth: 3,
+    borderLeftWidth: 2,
     overflow: "hidden",
   },
-  eventChipText: { flex: 1, fontSize: 9, fontFamily: "Inter_600SemiBold", lineHeight: 12 },
-  desktopEventChipText: { fontSize: 9, lineHeight: 12 },
   moreText: { fontSize: 8, fontFamily: "Inter_600SemiBold", textAlign: "center" },
   legendRow: {
     flexDirection: "row",

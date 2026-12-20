@@ -306,6 +306,32 @@ test("per-account pending reserves reconcile gross debits and residuals without 
   assert.equal(own(f, billsRef).endingBalance, 475);
   assert.equal(own(f, savings).endingBalance, 2000);
 });
+test("a household bucket for a pending charge reserves once without duplicating the account hold", () => {
+  const f = fixture();
+  f.transactionAccountIdentities[0].available_balance = 900;
+  f.pendingBankTransactions = [{
+    plaid_transaction_id: "pending-charge",
+    plaid_account_id: checking.slice(5),
+    transaction_date: "2027-01-01",
+    amount: -100,
+    name: "Market",
+    category: "Other",
+  }];
+  assert.equal(own(f, checking).endingBalance, 900);
+  assert.equal(projection(f).getDailyBalances(0, 2027).at(-1)?.balance, 1500);
+  f.goals = [{
+    id: "market-reserve",
+    name: "Market",
+    goal_type: "planned_expense",
+    target_amount: 100,
+    current_amount: 0,
+    target_date: "2027-01-01",
+    created_at: "2027-01-01",
+    funding_account_ref: null,
+  }];
+  assert.equal(own(f, checking).endingBalance, 900);
+  assert.equal(projection(f).getDailyBalances(0, 2027).at(-1)?.balance, 1400);
+});
 test("pending matched plan counts once including deliberate different-account payer", () => {
   const f = fixture();
   f.bills = [bill("bill", 100, billsRef)];

@@ -12,6 +12,7 @@ import { pendingMatchesForKind, strongestPendingMatch, pendingMatchKindLabels, t
 import { parseMoneyInput } from "@/lib/moneyFormInput";
 
 import Feather from "@expo/vector-icons/Feather";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
@@ -19,6 +20,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Modal, Platform, ScrollView, SectionList, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -139,7 +141,10 @@ import {
 import { exportActivityCsv } from "@/lib/activityCsv";
 import { BudgetMatchingPanel } from "@/components/BudgetMatchingPanel";
 import { ReviewCenter } from "@/components/ReviewCenter";
-import { pendingBudgetMatchingRows, postedBudgetMatchingRows, type BudgetMatchingPeriod, type BudgetMatchingTab } from "@/lib/budgetMatching";
+import { pendingBucketCandidate, pendingBudgetMatchingRows, postedBudgetMatchingRows, type BudgetMatchingPeriod, type BudgetMatchingTab } from "@/lib/budgetMatching";
+import { activePendingBucketIds, createPendingBucketReminders, pendingBucketReminderKey } from "@/lib/pendingBucketReminders";
+
+const pendingBucketReminders = createPendingBucketReminders(AsyncStorage);
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -180,6 +185,7 @@ interface ActivityItem {
   accountRef?: ForecastAccountRef | null;
   accountUnavailable?: boolean;
   pendingMatchLabel?: string;
+  logoRef?: string | null;
   debtName?: string;
 }
 
@@ -630,10 +636,22 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const [savingExtraPayment, setSavingExtraPayment] = useState(false);
   const [pendingBucketDraft, setPendingBucketDraft] = useState<{
     transactionId?: string;
+    pendingId?: string;
     name: string;
     amount: number;
     date: string;
   } | null>(null);
+  const reminderKey = startupCoreReady ? pendingBucketReminderKey(user?.id, activeHousehold, demoMode) : null;
+  const reminderStore = pendingBucketReminders(reminderKey);
+  const reservedCharges = useSyncExternalStore(reminderStore.subscribe, reminderStore.getSnapshot, reminderStore.getSnapshot);
+  const reminderScope = useMemo(() => ({ store: reminderStore, canEditHousehold }), [reminderStore, canEditHousehold]);
+  const liveReminderScope = useRef<typeof reminderScope | null>(null);
+  useEffect(() => {
+    liveReminderScope.current = reminderScope;
+    void reminderScope.store.load();
+    return () => { liveReminderScope.current = null; };
+  }, [reminderScope]);
+  const bucketHandoff = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledExtraPaymentRouteRef = useRef("");
   const handledPendingRouteRef = useRef("");
   const handledActivityRouteRef = useRef("");
@@ -643,12 +661,17 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     setMatchTx(null);
     setPendingMatchTx(null);
     setPendingTransactionSource(null);
+    setPendingBucketDraft(null);
     setDetailItem(null);
     setEditTx(null);
     setEditModalVisible(false);
     setPlannedTransferOpen(false);
     setTransferPlansOpen(false);
-  }, [user?.id, activeHousehold?.householdId, activeHousehold?.budgetId, setMatchTx, setPendingMatchTx]);
+    return () => {
+      if (bucketHandoff.current !== null) clearTimeout(bucketHandoff.current);
+      bucketHandoff.current = null;
+    };
+  }, [user?.id, activeHousehold?.householdId, activeHousehold?.budgetId, demoMode, setMatchTx, setPendingMatchTx]);
   useEffect(() => {
     if (!matchingOnly) return;
     setPendingMatchTx(null);
@@ -715,6 +738,71 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     ? postedBudgetMatchingRows(transactions, { month: matchingMonth, year: matchingYear }, accountFilter, resolveTransactionAccountRef) : [],
   [accountFilter, matchingMonth, matchingOnly, matchingReady, matchingYear, resolveTransactionAccountRef, transactions]);
   const inlineLiveMatches = useMemo(() => activePendingPlanMatches(pendingPlanMatches, pendingBankTransactions), [pendingPlanMatches, pendingBankTransactions]);
+  const pendingBucketIds = useMemo(() => activePendingBucketIds(reservedCharges, pendingBankTransactions, goals),
+    [goals, pendingBankTransactions, reservedCharges]);
+  const reservedPendingIds = useMemo(() => {
+    const ids = new Set(pendingBucketIds);
+    for (const match of inlineLiveMatches) ids.add(match.pending_plaid_transaction_id);
+    return ids;
+  }, [inlineLiveMatches, pendingBucketIds]);
+  function pendingBucketFor(id: string) {
+    if (!reminderKey || !reservedCharges) return null;
+    const pending = pendingBankTransactions.find(row => row.plaid_transaction_id === id);
+    return pendingBucketCandidate(pending, localDay, canEditHousehold, reservedPendingIds.has(id));
+  }
+  function openPendingBucket(id: string) {
+    if (savingMatch || bucketHandoff.current !== null) return;
+    if (!reminderKey || !reservedCharges) {
+      privacyAlert("Budget unavailable", "Refresh your household plan before adding a bucket.");
+      return;
+    }
+    const draft = pendingBucketFor(id);
+    if (!draft) {
+      privacyAlert("Charge unavailable", "Check the latest pending payment in Activity before adding a bucket.");
+      return;
+    }
+    if (!detailItem && !pendingMatchTx) {
+      setPendingBucketDraft(draft);
+      return;
+    }
+    setDetailItem(null);
+    setPendingMatchTx(null);
+    bucketHandoff.current = setTimeout(() => {
+      bucketHandoff.current = null;
+      setPendingBucketDraft(draft);
+    }, MODAL_HANDOFF_DELAY_MS);
+  }
+  function renderPendingBucketAction(pending?: PendingBankTransaction | null) {
+    if (!pending || !pendingBucketFor(pending.plaid_transaction_id)) return null;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Add bucket for ${pending.merchant_name || pending.name}`}
+        accessibilityHint="Opens a spending bucket with the pending amount filled in"
+        disabled={savingMatch}
+        onPress={() => openPendingBucket(pending.plaid_transaction_id)}
+        style={({ pressed }) => [
+          styles.pendingCreateTransactionButton,
+          {
+            borderColor: c.primary + "66",
+            backgroundColor: c.primary + "12",
+            opacity: savingMatch ? 0.55 : pressed ? 0.8 : 1,
+          },
+        ]}
+      >
+        <View style={[styles.matchIcon, { backgroundColor: c.primary + "22" }]}>
+          <Feather name="archive" size={18} color={c.primary} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.matchRowTitle, { color: c.foreground }]}>Add bucket</Text>
+          <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>
+            Set money aside now. Match this charge when it posts.
+          </Text>
+        </View>
+        <Feather name="chevron-right" size={17} color={c.mutedForeground} />
+      </Pressable>
+    );
+  }
   const currentActivityMonth = localDay.slice(0, 7);
   const monthFilter =
     activeDateRange.startDate?.slice(0, 7) ?? currentActivityMonth;
@@ -744,6 +832,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       "extra_principal",
       "snowball",
     );
+    const activityBills = new Map(bills.map(bill => [bill.id, bill]));
     const confirmedBillMatchKeys = new Set(
       activityTransactions
         .filter(isConfirmedBillMatch)
@@ -782,6 +871,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         editable: false,
         pending: true,
         rawPending: pending,
+        logoRef: pendingMatch?.target_type === "bill"
+          ? activityBills.get(pendingMatch.target_id)?.merchant_logo_ref : null,
         pendingMatchLabel: pendingMatch
           ? pendingMatchStatusLabel(pendingMatch)
           : undefined,
@@ -798,7 +889,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     for (const tx of activityTransactions) {
       const matchedBillId = confirmedBillMatchId(tx);
       const matchedBill = matchedBillId
-        ? bills.find((bill) => bill.id === matchedBillId)
+        ? activityBills.get(matchedBillId)
         : undefined;
       const confirmedMatch = Boolean(matchedBill && isConfirmedBillMatch(tx));
       const matchedIncome = tx.linked_income_id
@@ -847,6 +938,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         source,
         editable: true,
         rawTx: tx,
+        logoRef: matchedBill?.merchant_logo_ref ?? (selectedDebt
+          ? activityBills.get(selectedDebt.id)?.merchant_logo_ref : null),
         debtName: selectedDebt?.name,
         detail:
           allocationDetail ||
@@ -856,7 +949,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
 
     // 2. Bill payments — overrides where paid_amount > 0
     for (const override of overrides) {
-      const bill = bills.find((b) => b.id === override.bill_id);
+      const bill = activityBills.get(override.bill_id);
       if (!bill) continue;
       if (
         confirmedBillMatchKeys.has(
@@ -890,6 +983,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         date,
         amount: -regularPaid,
         label: bill.name,
+        logoRef: bill.merchant_logo_ref,
         category: bill.category,
         source: "bill_payment",
         editable: false,
@@ -2757,7 +2851,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             />
 
             <ScrollView
-              showsVerticalScrollIndicator={isDesktop}
+              showsVerticalScrollIndicator
               contentContainerStyle={styles.sheetScrollContent}
             >
               {/* Icon + title */}
@@ -2765,6 +2859,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 <MerchantBadge
                   name={detailItem.label}
                   category={detailItem.category}
+                  logoRef={detailItem.logoRef}
                   kind={activityBadgeKind(detailItem)}
                   size={52}
                   fallbackIcon={meta.icon}
@@ -2774,7 +2869,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 <View style={{ flex: 1 }}>
                   <Text
                     style={[styles.sheetName, { color: c.foreground }]}
-                    numberOfLines={2}
                   >
                     {detailItem.label}
                   </Text>
@@ -2803,6 +2897,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 <Text
                   style={[
                     styles.sheetAmt,
+                    Math.abs(detailItem.amount) >= 1_000_000 && { fontSize: 26 },
                     { color: isExpense ? c.destructive : c.success },
                   ]}
                 >
@@ -2815,6 +2910,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   {isExpense ? "Expense" : "Income"}
                 </Text>
               </View>
+
+              {detailItem.rawPending && pendingBucketIds.has(detailItem.rawPending.plaid_transaction_id) ? (
+                <Text style={[styles.matchIntro, { color: c.mutedForeground }]}>
+                  Bucket created. Match this charge to your bucket when it posts.
+                </Text>
+              ) : renderPendingBucketAction(detailItem.rawPending)}
 
               {/* Detail rows */}
               {[
@@ -2966,62 +3067,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     name="chevron-right"
                     size={18}
                     color={colors.brand.blue}
-                  />
-                </Pressable>
-              ) : null}
-
-              {detailItem.pending && isExpense && !isBalanceHold ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Set aside ${Math.abs(detailItem.amount).toFixed(2)} dollars for ${detailItem.label}`}
-                  onPress={() => {
-                    const draft = {
-                      name: detailItem.label,
-                      amount: Math.abs(detailItem.amount),
-                      date:
-                        detailItem.date < todayIsoDate()
-                          ? todayIsoDate()
-                          : detailItem.date,
-                    };
-                    setDetailItem(null);
-                    setTimeout(
-                      () => setPendingBucketDraft(draft),
-                      MODAL_HANDOFF_DELAY_MS,
-                    );
-                  }}
-                  style={({ pressed }) => [
-                    styles.pendingBucketButton,
-                    { backgroundColor: c.primary, opacity: pressed ? 0.82 : 1 },
-                  ]}
-                >
-                  <Feather
-                    name="calendar"
-                    size={17}
-                    color={c.primaryForeground}
-                  />
-                  <View style={styles.pendingBucketButtonCopy}>
-                    <Text
-                      style={[
-                        styles.pendingBucketButtonTitle,
-                        { color: c.primaryForeground },
-                      ]}
-                    >
-                      Set aside for this charge
-                    </Text>
-                    <Text
-                      style={[
-                        styles.pendingBucketButtonBody,
-                        { color: c.primaryForeground },
-                      ]}
-                    >
-                      Create a ${Math.abs(detailItem.amount).toFixed(2)}{" "}
-                      spending bucket
-                    </Text>
-                  </View>
-                  <Feather
-                    name="chevron-right"
-                    size={18}
-                    color={c.primaryForeground}
                   />
                 </Pressable>
               ) : null}
@@ -3441,15 +3486,19 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         <BudgetMatchingPanel
           tab={matchingTab}
           onTabChange={setMatchingTab}
-          ready={matchingReady}
+          ready={matchingReady && (matchingTab !== "pending" || reservedCharges !== null)}
           canEdit={canEditHousehold}
           accountPicker={renderAccountFilter()}
           pending={inlinePendingRows.map(row => {
             const ref = transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts);
             const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === row.plaid_transaction_id);
-            return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, status: match ? pendingMatchStatusLabel(match) : undefined };
+            return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, reserved: reservedPendingIds.has(row.plaid_transaction_id), status: match ? pendingMatchStatusLabel(match) : undefined };
           })}
           postedCount={inlinePostedRows.length}
+          onAddBucket={id => {
+            if (!matchingReady || !inlinePendingRows.some(row => row.plaid_transaction_id === id)) return;
+            openPendingBucket(id);
+          }}
           onOpenPending={id => {
             if (!canEditHousehold || !matchingReady) return;
             const pending = inlinePendingRows.find(row => row.plaid_transaction_id === id);
@@ -3476,6 +3525,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             label: item.label,
             category: item.category,
             badgeKind: activityBadgeKind(item),
+            logoRef: item.logoRef,
             source: item.source,
             editable: item.editable,
             pending: item.pending,
@@ -3624,6 +3674,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 <MerchantBadge
                   name={item.label}
                   category={item.category}
+                  logoRef={item.logoRef}
                   kind={activityBadgeKind(item)}
                   size={38}
                   fallbackIcon={sourceMeta.icon}
@@ -3633,20 +3684,21 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
 
                 {/* Middle */}
                 <View style={styles.txMid}>
-                  <Text
-                    style={[styles.txNote, { color: c.foreground }]}
-                    numberOfLines={2}
-                  >
+                  <Text style={[styles.txNote, { color: c.foreground }]}>
                     {item.label}
                   </Text>
-                  <Text
-                    style={[styles.txMetaLine, { color: c.mutedForeground }]}
-                    numberOfLines={1}
-                  >
-                    {sourceMeta.label} · {item.category} ·{" "}
+                  <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
+                    {sourceMeta.label} · {item.category}
+                  </Text>
+                  <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
                     {formatDate(item.date)}
                   </Text>
-                  <View style={[styles.txStatus, { backgroundColor: c.muted, flexDirection: "row", alignItems: "center", gap: 4 }]}><Feather name="credit-card" size={10} color={c.mutedForeground} /><Text style={[styles.txStatusText, { color: c.mutedForeground, flexShrink: 1 }]} numberOfLines={1}>{activityAccountLabel(item)}</Text></View>
+                  <View style={[styles.txStatus, { backgroundColor: c.muted, flexDirection: "row", alignItems: "center", gap: 4 }]}>
+                    <Feather name="credit-card" size={10} color={c.mutedForeground} />
+                    <Text style={[styles.txStatusText, { color: c.mutedForeground }]}>
+                      {activityAccountLabel(item)}
+                    </Text>
+                  </View>
                   {statusLabel ? (
                     <View
                       style={[
@@ -3654,10 +3706,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                         { backgroundColor: statusColor + "18" },
                       ]}
                     >
-                      <Text
-                        style={[styles.txStatusText, { color: statusColor }]}
-                        numberOfLines={1}
-                      >
+                      <Text style={[styles.txStatusText, { color: statusColor }]}>
                         {statusLabel}
                       </Text>
                     </View>
@@ -3714,37 +3763,36 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 isDesktop && DESKTOP_MODAL_HANDLE,
               ]}
             />
-            <View style={styles.matchHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.matchEyebrow, { color: c.warning }]}>
-                  PENDING BANK PAYMENT
-                </Text>
-                <Text
-                  style={[styles.matchTitle, { color: c.foreground }]}
-                  numberOfLines={2}
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              contentContainerStyle={{ paddingBottom: 8 }}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator
+            >
+              <View style={styles.matchHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.matchEyebrow, { color: c.warning }]}>
+                    PENDING BANK PAYMENT
+                  </Text>
+                  <Text style={[styles.matchTitle, { color: c.foreground }]}>
+                    {pendingMatchTx?.merchant_name || pendingMatchTx?.name || "Pending payment"}
+                  </Text>
+                  <Text style={[styles.matchAmount, { color: c.destructive }]}>
+                    −${Math.abs(pendingMatchTx?.amount ?? 0).toFixed(2)} ·{" "}
+                    {pendingMatchTx ? formatDate(pendingMatchTx.transaction_date) : ""}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close pending matching"
+                  onPress={() => setPendingMatchTx(null)}
+                  style={styles.modalCloseButton}
                 >
-                  {pendingMatchTx?.merchant_name ||
-                    pendingMatchTx?.name ||
-                    "Pending payment"}
-                </Text>
-                <Text style={[styles.matchAmount, { color: c.destructive }]}>
-                  −${Math.abs(pendingMatchTx?.amount ?? 0).toFixed(2)} ·{" "}
-                  {pendingMatchTx
-                    ? formatDate(pendingMatchTx.transaction_date)
-                    : ""}
-                </Text>
+                  <Feather name="x" size={22} color={c.mutedForeground} />
+                </Pressable>
               </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close pending matching"
-                onPress={() => setPendingMatchTx(null)}
-                style={styles.modalCloseButton}
-              >
-                <Feather name="x" size={22} color={c.mutedForeground} />
-              </Pressable>
-            </View>
 
-            {selectedPendingPlanMatch ? (
+              {selectedPendingPlanMatch ? (
               <View style={styles.matchBody}>
                 <View
                   style={[
@@ -3794,16 +3842,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   </Text>
                 </Pressable>
               </View>
-            ) : (
-              <ScrollView
-                style={{ flexShrink: 1 }}
-                contentContainerStyle={{ paddingBottom: 8 }}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator
-              >
+              ) : (
+              <>
                 <Text style={[styles.matchIntro, { color: c.mutedForeground }]}>
-                  Create a new Activity transaction for this charge, or link it
-                  to a bill, debt, or manual transaction you already planned.
+                  {pendingMatchTx && reservedPendingIds.has(pendingMatchTx.plaid_transaction_id)
+                    ? "You’ve set money aside for this charge. Match it to your bucket once it posts."
+                    : "Set money aside in a bucket, create a transaction, or match this payment to an existing plan."}
                 </Text>
                 {renderMatchingAccountContext(pendingSourceAccountRef, showOtherPendingAccounts, setShowOtherPendingAccounts)}
                 <Pressable
@@ -3835,6 +3879,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   </View>
                   <Feather name="chevron-right" size={17} color={c.mutedForeground} />
                 </Pressable>
+                {renderPendingBucketAction(pendingMatchTx)}
                 {/* Pending suggestion stays outside the type-filtered list. */}
                 {pendingMatchSuggestion ? (
                   <Pressable
@@ -3942,7 +3987,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                                 styles.matchRowTitle,
                                 { color: c.foreground },
                               ]}
-                              numberOfLines={1}
                             >
                               {option.name}
                             </Text>
@@ -4019,8 +4063,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     </View>
                   )}
                 </View>
-              </ScrollView>
-            )}
+              </>
+              )}
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -5014,7 +5059,15 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 : `${goal.name} now includes this posted transaction.`,
             );
           } else {
-            await addGoal(goal);
+            const id = pendingBucketDraft?.pendingId;
+            const current = id ? pendingBucketFor(id) : null;
+            const stillCurrent = () => liveReminderScope.current === reminderScope && reminderScope.canEditHousehold;
+            if (!id || !current || !stillCurrent() || current.amount !== pendingBucketDraft?.amount) {
+              throw new Error("This pending charge changed. Close the editor and check Activity before trying again.");
+            }
+            const goalId = await addGoal(goal);
+            await reminderStore.remember(id, goalId, stillCurrent);
+            if (!stillCurrent()) return;
             privacyAlert(
               "Money set aside",
               `Your ${goal.name} bucket is ready. Match the charge to it after the bank posts it.`,
@@ -5025,16 +5078,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         initialName={pendingBucketDraft?.name ?? ""}
         initialTargetAmount={pendingBucketDraft?.amount}
         initialTargetDate={pendingBucketDraft?.date}
-        title={
-          pendingBucketDraft?.transactionId
-            ? "Create bucket and add transaction"
-            : undefined
-        }
-        saveLabel={
-          pendingBucketDraft?.transactionId
-            ? "Create bucket and add transaction"
-            : undefined
-        }
+        pendingChargeReserve={Boolean(pendingBucketDraft?.pendingId)}
+        title={pendingBucketDraft?.transactionId ? "Create bucket and add transaction" : "Add bucket"}
+        saveLabel={pendingBucketDraft?.transactionId ? "Create bucket and add transaction" : "Create bucket"}
         lockedMode="budget"
         minimumTargetAmount={
           pendingBucketDraft?.transactionId
@@ -5049,7 +5095,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         hint={
           pendingBucketDraft?.transactionId
             ? "This purchase has already posted. It will be added to the new bucket now; any amount left stays available for future purchases."
-            : undefined
+            : "This reserves money in your household plan. Match the posted charge to this bucket once your bank confirms the amount."
         }
         skipAffordabilityCheck={Boolean(pendingBucketDraft?.transactionId)}
       />
@@ -5601,7 +5647,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  matchRowHeading: { flexDirection: "row", alignItems: "center", gap: 7 },
+  matchRowHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 7 },
   matchRowTitle: { flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
   matchRowMeta: {
     fontSize: 11,
@@ -5739,6 +5785,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.55)",
   },
   sheet: {
+    maxHeight: "92%",
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     paddingHorizontal: 20,
@@ -5773,7 +5820,7 @@ const styles = StyleSheet.create({
   },
   sourcePillText: { fontSize: 11, fontFamily: "Inter_700Bold" },
   sheetAmtBox: { alignItems: "center", paddingVertical: 20, marginBottom: 16 },
-  sheetAmt: { fontSize: 40, fontFamily: "Inter_700Bold" },
+  sheetAmt: { maxWidth: "100%", textAlign: "center", fontSize: 40, fontFamily: "Inter_700Bold" },
   sheetAmtLabel: { fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 4 },
   sheetRow: {
     flexDirection: "row",
@@ -5811,16 +5858,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_400Regular",
     lineHeight: 17,
-  },
-  pendingBucketButton: {
-    minHeight: 62,
-    borderRadius: colors.radius,
-    paddingHorizontal: 15,
-    paddingVertical: 11,
-    marginTop: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
   },
   pendingMatchButton: {
     minHeight: 62,

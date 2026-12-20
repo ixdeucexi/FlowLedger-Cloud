@@ -214,11 +214,13 @@ function CalendarHeader({
 }
 
 function CalendarEventPill({
+  compact,
   event,
   transferTransactionIds,
   overdueBillOccurrenceKeys,
   resolveEventLabel,
 }: {
+  compact: boolean;
   event: FinancialEvent;
   resolveEventLabel: (event: FinancialEvent) => string;
   transferTransactionIds: ReadonlySet<string>;
@@ -234,11 +236,10 @@ function CalendarEventPill({
   return (
     <View
       accessibilityLabel={`${resolveEventLabel(event)}, ${kind}, ${money(event.amount, true)}`}
-      style={[styles.eventPill, { backgroundColor: tone.background }]}
+      style={[styles.eventPill, { backgroundColor: tone.background, borderLeftColor: tone.dot }]}
     >
-      <View style={[styles.eventDot, { backgroundColor: tone.dot }]} />
-      <Text numberOfLines={1} style={styles.eventName}>{resolveEventLabel(event)}</Text>
-      <CalendarAmountLabel inline label={money(event.amount, true)} textStyle={[styles.eventAmount, { color: tone.color }]} />
+      <Text style={[styles.eventName, compact && styles.eventNameCompact]}>{resolveEventLabel(event)}</Text>
+      <CalendarAmountLabel label={money(event.amount, true)} textStyle={[styles.eventAmount, { color: tone.color }]} />
     </View>
   );
 }
@@ -340,6 +341,7 @@ function DesktopMonthGrid({
               {visibleEvents.map((event) => (
                 <CalendarEventPill
                   key={event.id}
+                  compact={compact && !!selectedDate}
                   event={event}
                   resolveEventLabel={resolveEventLabel}
                   transferTransactionIds={transferTransactionIds}
@@ -473,7 +475,7 @@ function SelectedDayPanel({
                 style={({ pressed }) => [styles.scheduledRow, pressed && styles.pressed]}
               >
                 <View style={[styles.scheduledIcon, { backgroundColor: tone.background }]}><View style={[styles.scheduledDot, { backgroundColor: tone.dot }]} /></View>
-                <View style={styles.scheduledCopy}><Text numberOfLines={1} style={styles.scheduledName}>{resolveEventLabel(event)}</Text><Text style={styles.scheduledCategory}>{event.status === "pending" ? formatEventStatus(event.status) : kind.charAt(0).toUpperCase() + kind.slice(1)}</Text></View>
+                <View style={styles.scheduledCopy}><Text style={styles.scheduledName}>{resolveEventLabel(event)}</Text><Text style={styles.scheduledCategory}>{event.status === "pending" ? formatEventStatus(event.status) : kind.charAt(0).toUpperCase() + kind.slice(1)}</Text></View>
                 <Text style={[styles.scheduledAmount, { color: tone.color }]}>{money(event.amount, true)}</Text>
                 {canOpen ? <Feather name="chevron-right" size={16} color={palette.muted} /> : null}
               </Pressable>
@@ -491,7 +493,7 @@ function SelectedDayPanel({
                 <View key={`reserve-${item.id}-${item.reservedDate}`} style={styles.scheduledRow}>
                   <View style={[styles.scheduledIcon, { backgroundColor: palette.amberSoft }]}><View style={[styles.scheduledDot, { backgroundColor: palette.amber }]} /></View>
                   <View style={styles.scheduledCopy}>
-                    <Text numberOfLines={1} style={styles.scheduledName}>{item.name}</Text>
+                    <Text style={styles.scheduledName}>{item.name}</Text>
                     <Text style={styles.scheduledCategory}>{item.sourceType === "bill" ? "Bill" : "Debt payment"} · originally due {displayDate(item.originalDate)}</Text>
                   </View>
                   <Text style={[styles.scheduledAmount, { color: palette.amber }]}>−{money(item.amount)}</Text>
@@ -677,8 +679,8 @@ const styles = StyleSheet.create({
   weekdayRow: { minHeight: 48, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: palette.border },
   weekday: { width: "14.2857%" as never, textAlign: "center", color: palette.textSecondary, fontSize: 12, fontFamily: "Inter_700Bold" },
   calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
-  dayCell: { width: "14.2857%" as never, minHeight: 152, paddingHorizontal: 9, paddingVertical: 10, borderBottomWidth: 1, backgroundColor: "transparent" },
-  dayCellCompact: { minHeight: 136, paddingHorizontal: 7 },
+  dayCell: { width: "14.2857%" as never, minHeight: 152, paddingHorizontal: 5, paddingVertical: 10, borderBottomWidth: 1, backgroundColor: "transparent" },
+  dayCellCompact: { minHeight: 136, paddingHorizontal: 3 },
   dayCellOutside: { opacity: 0.45 },
   dayCellOutline: { borderWidth: 2, borderRadius: 14 },
   dayCellPressed: { opacity: 0.72 },
@@ -689,9 +691,9 @@ const styles = StyleSheet.create({
   dayNumberMuted: { color: palette.faint },
   dayNumberActiveText: { color: "#ffffff" },
   todayLabel: { color: palette.purple, fontSize: 9, fontFamily: "Inter_700Bold", textTransform: "uppercase", letterSpacing: 0.5 },
-  eventPill: { minHeight: 24, borderRadius: 6, paddingHorizontal: 7, marginBottom: 4, flexDirection: "row", alignItems: "center", gap: 5, overflow: "hidden" },
-  eventDot: { width: 7, height: 7, borderRadius: 4 },
-  eventName: { flex: 1, minWidth: 0, color: palette.text, fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  eventPill: { borderLeftWidth: 2, borderRadius: 6, paddingHorizontal: 2, paddingVertical: 4, marginBottom: 4, gap: 2 },
+  eventName: { textAlign: "center", color: palette.text, fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  eventNameCompact: { fontSize: 10 },
   eventAmount: { fontSize: 11, fontFamily: "Inter_700Bold" },
   moreText: { color: palette.purple, fontSize: 11, fontFamily: "Inter_700Bold", marginTop: 1 },
   dayBalanceSource: { fontSize: 13, fontFamily: "Inter_700Bold", textAlign: "center" },

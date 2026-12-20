@@ -436,6 +436,36 @@ function mutableEvent(event: FinancialEvent): boolean {
   return event.status === "planned" || event.status === "scheduled";
 }
 
+export type SimulationPause = Extract<PlanSimulationChange, { type: "income_pause" | "bill_pause" }>;
+
+/** Offer only dates the projection can still change. Existing pauses stay reversible as the horizon moves. */
+export function simulationPauseChoices(
+  references: PlanSimulationReferences,
+  changes: readonly PlanSimulationChange[],
+  days: readonly CanonicalPlanSimulationDay[],
+  kind: "income" | "bill",
+  fromDate: string,
+) {
+  const next = new Map<string, FinancialEvent>();
+  for (const day of days) {
+    for (const event of day.events) {
+      if (event.sourceType !== kind || !event.sourceId || event.date < fromDate || !mutableEvent(event)) continue;
+      const current = next.get(event.sourceId);
+      if (!current || current.date > event.date) next.set(event.sourceId, event);
+    }
+  }
+  const records = kind === "income" ? references.incomes : references.bills.filter(bill => !bill.isDebt);
+  return records.flatMap(record => {
+    const pauses = changes.filter((change): change is SimulationPause =>
+      kind === "income"
+        ? change.type === "income_pause" && change.incomeId === record.id
+        : change.type === "bill_pause" && change.billId === record.id);
+    const event = next.get(record.id);
+    if (!event && !pauses.length) return [];
+    return [{ id: record.id, name: record.name, event, pauses }];
+  });
+}
+
 function changeEffectiveDate(change: PlanSimulationChange): string {
   if ("effectiveDate" in change) return change.effectiveDate;
   if ("occurrenceDate" in change) return change.occurrenceDate;

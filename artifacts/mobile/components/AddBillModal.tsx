@@ -10,6 +10,7 @@ import colors from "@/constants/colors";
 import { ConfirmActionOverlay } from "@/components/ConfirmActionModal";
 import { AccountForecastPicker } from "@/components/AccountForecastPicker";
 import type { ForecastAccountRef } from "@/lib/accountForecasts";
+import { BillLogoButton, BillLogoPicker } from "@/components/BillLogoPicker";
 import { BillFrequencyPicker } from "@/components/BillFrequencyPicker";
 import { BillPaymentHistoryPanel } from "@/components/BillPaymentHistoryPanel";
 import { DebtPaymentPauseModal, type DebtPaymentPauseDateField, type DebtPaymentPauseInput, type DebtPaymentPauseStep } from "@/components/DebtPaymentPauseModal";
@@ -98,6 +99,8 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   const [name,          setName]          = useState("");
   const [amount,        setAmount]        = useState("");
   const [category,      setCategory]      = useState("Other");
+  const [logoRef, setLogoRef] = useState<string | null>(null);
+  const [logoOpen, setLogoOpen] = useState(false);
   const [draftIsDebt, setIsDebt] = useState(Boolean(editBill?.is_debt ?? forceDebt));
   const isDebt = lockNewType && !editBill ? Boolean(forceDebt) : draftIsDebt;
   const [balance,       setBalance]       = useState("");
@@ -153,6 +156,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   pauseDraftRef.current = { visible: pauseVisible, revision: pauseDraftRevision };
   pauseAccessRef.current = { scopeKey: pauseScopeKey, canEdit: canEditHousehold, visible, billId: editBill?.id };
   const dismissLayer = () => {
+    if (logoOpen) { setLogoOpen(false); return; }
     if (frequencyOpen) { setFrequencyOpen(false); return; }
     if (confirmation) { setConfirmation(null); return; }
     if (pauseVisible) {
@@ -168,7 +172,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   };
   // A refused browser Back has consumed its nested entry; a new revision
   // asks the existing controller to restore that owned entry while saving.
-  useBackDismiss(visible && !transferFlow, dismissLayer, true, pauseVisible ? (pauseDateField || pauseStep === "transfer" ? 2 : 1) + pauseBackRevision * 3 : (historyVisible || moreSettingsVisible ? 1 : 0) + (frequencyOpen ? 1 : 0));
+  useBackDismiss(visible && !transferFlow, dismissLayer, true, pauseVisible ? (pauseDateField || pauseStep === "transfer" ? 2 : 1) + pauseBackRevision * 3 : (historyVisible || moreSettingsVisible || logoOpen ? 1 : 0) + (frequencyOpen ? 1 : 0));
 
   useEffect(() => {
     setPauseVisible(false);
@@ -265,6 +269,8 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
     setActionMenuVisible(false);
     setHistoryVisible(false);
     setMoreSettingsVisible(false);
+    setLogoOpen(false);
+    setLogoRef(editBill?.merchant_logo_ref ?? null);
     if (editBill) {
       setIsSubscription(typeof editBill.is_subscription === "boolean" ? editBill.is_subscription : null);
       setName(editBill.name);
@@ -309,6 +315,10 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   }, [editBill, visible, forceDebt, initialValues]);
 
   const noun = forceDebt || isDebt ? "Debt" : "Bill";
+  const logoProps = {
+    name, category, isDebt, value: logoRef,
+    disabled: saving || pauseActionSaving || !canEditHousehold || historyOnly,
+  };
   const conversionUnavailable = !editBill ? ""
     : editBill.is_debt || isDebt ? "Debt payments stay in your debt plan. Add a separate transfer between your cash accounts."
     : editBill.end_date ? "Bills with an end date can’t be converted. You can add a separate transfer."
@@ -379,15 +389,20 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
       interest_rate: isDebt ? (parsedRate ?? 0) : 0,
       due_day: parseInt(dueDay) || 1,
       day_of_week: dayOfWeek,
-      next_payment_date: nextPaymentDate.trim() || undefined,
+      // Some older annual bills use the start date as the schedule anchor.
+      // Preserve that fallback when editing an unrelated field such as artwork.
+      next_payment_date: editBill?.frequency === "yearly" && frequency === "yearly"
+        && !editBill.next_payment_date && nextPaymentDate === editBill.start_date && startDate === editBill.start_date
+        ? undefined : nextPaymentDate.trim() || undefined,
       start_date: startDate || undefined,
       end_date: endDate || undefined,
       is_recurring: isDebt ? true : isRecurring,
       frequency,
       smart_priority: normalizeBillImportance(smartPriority, isDebt),
-      include_in_snowball: isDebt ? includeInSnowball : false,
+      include_in_snowball: isDebt ? includeInSnowball : editBill && !editBill.is_debt ? editBill.include_in_snowball : false,
       funding_account_ref: fundingAccountRef,
       is_subscription: isSubscription,
+      merchant_logo_ref: logoRef,
       ...(editBill ? { debt_payment_pauses: currentDebt?.debt_payment_pauses ?? editBill.debt_payment_pauses } : {}),
     };
     setSaving(true);
@@ -497,18 +512,18 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
       onRequestClose={dismissLayer}
     >
       <KeyboardAvoidingView pointerEvents={pauseVisible ? "none" : "auto"} accessibilityElementsHidden={pauseVisible} importantForAccessibility={pauseVisible ? "no-hide-descendants" : "auto"} behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.overlay, isDesktop && DESKTOP_MODAL_OVERLAY, pauseVisible && { display: "none" }]}>
-        <Pressable accessibilityLabel="Close bill editor" onPress={onClose} style={StyleSheet.absoluteFillObject} />
-        <View style={[styles.container, { backgroundColor: c.background }, isDesktop && DESKTOP_MODAL_WIDE]}>
+        <Pressable accessibilityLabel="Close bill editor" onPress={logoOpen ? dismissLayer : onClose} style={StyleSheet.absoluteFillObject} />
+        <View style={[styles.container, { backgroundColor: c.background }, isDesktop && DESKTOP_MODAL_WIDE, logoOpen && { height: "100%" }]}>
           <View style={[styles.handle, isDesktop && DESKTOP_MODAL_HANDLE]} />
           <View style={styles.header}>
-            {historyVisible || moreSettingsVisible ? <Pressable accessibilityRole="button" accessibilityLabel="Back to bill editor" onPress={() => { setHistoryVisible(false); setMoreSettingsVisible(false); }} style={styles.historyBack}>
+            {historyVisible || moreSettingsVisible || logoOpen ? <Pressable accessibilityRole="button" accessibilityLabel="Back to bill editor" onPress={dismissLayer} style={styles.historyBack}>
               <Feather name="arrow-left" size={22} color={c.foreground} />
-              <Text style={[styles.title, { color: c.foreground }]}>{historyVisible ? "Payment history" : "Bill settings"}</Text>
+              <Text style={[styles.title, { color: c.foreground }]}>{logoOpen ? "Change logo" : historyVisible ? "Payment history" : "Bill settings"}</Text>
             </Pressable> : <Text style={[styles.title, { color: c.foreground }]}>
               {historyOnly ? "Bill history" : title ?? (editBill ? `Edit ${noun}` : `Add ${noun}`)}
             </Text>}
             <View style={styles.headerActions}>
-              {editBill && !historyVisible && !moreSettingsVisible && !historyOnly ? (
+              {editBill && !historyVisible && !moreSettingsVisible && !logoOpen && !historyOnly ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="More bill actions"
@@ -521,13 +536,13 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
                   <Feather name="more-vertical" size={21} color={c.foreground} />
                 </Pressable>
               ) : null}
-              <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close bill editor">
+              <Pressable onPress={logoOpen ? dismissLayer : onClose} hitSlop={8} accessibilityLabel={logoOpen ? "Close logo picker" : "Close bill editor"}>
                 <Feather name="x" size={22} color={c.mutedForeground} />
               </Pressable>
             </View>
           </View>
 
-          {editBill && actionMenuVisible && !historyVisible && !moreSettingsVisible && !historyOnly ? (
+          {editBill && actionMenuVisible && !historyVisible && !moreSettingsVisible && !logoOpen && !historyOnly ? (
             <View style={[styles.actionMenu, { backgroundColor: c.card, borderColor: c.border }]}>
               {stopped && onResume ? (
                 <Pressable
@@ -606,7 +621,12 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
             </View>
           ) : null}
 
-          {historyOnly && editBill ? <ScrollView showsVerticalScrollIndicator={isDesktop}>
+          {logoOpen && !historyOnly ? (
+            <BillLogoPicker {...logoProps} onChange={(value) => {
+              setLogoRef(value);
+              setLogoOpen(false);
+            }} />
+          ) : historyOnly && editBill ? <ScrollView showsVerticalScrollIndicator={isDesktop}>
             <View style={[styles.transferCard, { backgroundColor: c.primary + "08", borderColor: c.primary + "25", marginTop: 0, marginBottom: 14 }]}>
               <Text style={[styles.actionMenuLabel, { color: c.primary }]}>{convertedPlan ? "Changed to transfer" : plannedTransfersError ? "Couldn’t load bill details" : "Loading bill details…"}</Text>
               <Text style={[styles.actionMenuHelp, { color: c.foreground }]}>{editBill.name}</Text>
@@ -761,6 +781,13 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
             <TextInput accessibilityLabel={`${noun} name`} style={inp} value={name} onChangeText={setName}
               placeholder={`e.g. ${isDebt ? "Car Loan" : "Electric Bill"}`}
               placeholderTextColor={c.mutedForeground} returnKeyType="next" />
+
+            <BillLogoButton {...logoProps} onPress={() => {
+              Keyboard.dismiss();
+              setActionMenuVisible(false);
+              setFrequencyOpen(false);
+              setLogoOpen(true);
+            }} />
 
             {/* Amount */}
             <Text style={lbl}>{isDebt ? "Required Minimum Payment ($)" : "Payment Amount ($)"}</Text>
@@ -1098,7 +1125,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
 
             </>}
           </ScrollView>}
-          {!historyVisible && !historyOnly ? <View style={[styles.saveFooter, { borderColor: c.border }]}>
+          {!historyVisible && !historyOnly && !logoOpen ? <View style={[styles.saveFooter, { borderColor: c.border }]}>
             {/* Save */}
             <Pressable accessibilityRole="button" accessibilityLabel={saveLabel ?? (editBill ? `Update ${noun}` : `Add ${noun}`)} disabled={saving || pauseActionSaving || !canEditHousehold} onPress={handleSave}
               style={({ pressed }) => [styles.saveBtn, { backgroundColor: c.primary, borderRadius: colors.radius, opacity: saving || pauseActionSaving ? 0.55 : pressed ? 0.85 : 1 }]}

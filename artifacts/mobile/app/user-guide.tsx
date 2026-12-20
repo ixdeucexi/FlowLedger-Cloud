@@ -5,10 +5,7 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, type ListRenderItemInfo, type NativeScrollEvent, type NativeSyntheticEvent, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useColors } from "@/hooks/useColors";
 import { flowLedgerUserGuidePageFromOffset } from "@/lib/userGuide";
@@ -208,10 +205,10 @@ const GuideSlidePage = memo(function GuideSlidePage({
 export default function UserGuideScreen() {
   const colors = useColors();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const pageWidth = Math.max(width, 1);
-  const pageHeight = Math.max(240, height - insets.top - insets.bottom - 184);
+  // The header can wrap, and landscape phones may leave less than 240px for a slide.
+  const [pageHeight, setPageHeight] = useState(height);
   const listRef = useRef<FlatList<number>>(null);
   const currentPageRef = useRef(0);
   const [currentPage, setCurrentPage] = useState(0);
@@ -337,6 +334,7 @@ export default function UserGuideScreen() {
         keyExtractor={(index) => String(index)}
         maxToRenderPerBatch={2}
         nestedScrollEnabled
+        onLayout={({ nativeEvent }) => setPageHeight(nativeEvent.layout.height)}
         onScroll={handleHorizontalScroll}
         pagingEnabled
         renderItem={renderSlide}

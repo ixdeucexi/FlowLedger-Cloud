@@ -47,11 +47,13 @@ interface Props {
   hint?: string;
   skipAffordabilityCheck?: boolean;
   hideBucketLifecycle?: boolean;
+  /** Reserve once in the household plan. The account forecast already includes the bank hold. */
+  pendingChargeReserve?: boolean;
 }
 
 export function GoalModal({
   visible, onClose, onSave, onDelete, editGoal, initialMode = "savings", initialName = "", initialTargetAmount,
-  initialTargetDate, title, saveLabel, lockedMode, minimumTargetAmount, minimumTargetDate, hint, skipAffordabilityCheck = false, hideBucketLifecycle = false,
+  initialTargetDate, title, saveLabel, lockedMode, minimumTargetAmount, minimumTargetDate, hint, skipAffordabilityCheck = false, hideBucketLifecycle = false, pendingChargeReserve = false,
 }: Props) {
   const privacyAlerts = usePrivacyAlerts();
   const c = useColors();
@@ -124,7 +126,7 @@ export function GoalModal({
       setGoalMode(editGoal.goal_type === "planned_expense" ? "budget" : "savings");
       setTargetDate(editGoal.target_date.split("T")[0]);
     } else {
-      setFundingAccountRef(selectedForecastAccountRef ?? null);
+      setFundingAccountRef(pendingChargeReserve ? null : selectedForecastAccountRef ?? null);
       setDepositAccountRef(selectedForecastAccountRef ?? null);
       setName(initialName);
       setTarget(initialTargetAmount !== undefined ? initialTargetAmount.toFixed(2) : "");
@@ -134,7 +136,7 @@ export function GoalModal({
       d.setFullYear(d.getFullYear() + 1);
       setTargetDate(initialTargetDate || dateToYMD(d));
     }
-  }, [editGoal, initialMode, initialName, initialTargetAmount, initialTargetDate, lockedMode, visible]);
+  }, [editGoal, initialMode, initialName, initialTargetAmount, initialTargetDate, lockedMode, pendingChargeReserve, visible]);
 
   const saveGoal = async (payload: Omit<Goal, "id" | "created_at"> | Goal) => {
     if (savingRef.current) return;
@@ -315,10 +317,10 @@ export function GoalModal({
               </>
             )}
 
-            <AccountForecastPicker label={goalMode === "budget" ? "Paid from" : "Held in"}
+            {!pendingChargeReserve && <AccountForecastPicker label={goalMode === "budget" ? "Paid from" : "Held in"}
               value={goalMode === "budget" ? fundingAccountRef : depositAccountRef}
               onChange={goalMode === "budget" ? setFundingAccountRef : setDepositAccountRef}
-              includeHousehold={false} allowUnassigned disabled={saving || !canEditHousehold} />
+              includeHousehold={false} allowUnassigned disabled={saving || !canEditHousehold} />}
             {goalMode === "savings" ? <Text style={[styles.modeHint, { color: c.mutedForeground }]}>Links this goal to an account without scheduling a deposit.</Text> : null}
 
             {/* ── Target date ── */}
@@ -343,6 +345,7 @@ export function GoalModal({
             {/* ── Save ── */}
             {saveError ? <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={{ color: c.destructive, fontFamily: "Inter_600SemiBold", fontSize: 13, lineHeight: 19, marginTop: 14 }}>{saveError}</Text> : null}
             <Pressable
+              accessibilityRole="button"
               disabled={saving || !canEditHousehold}
               onPress={handleSave}
               style={({ pressed }) => [
@@ -393,17 +396,17 @@ const styles = StyleSheet.create({
   container: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingTop: 12, maxHeight: "92%" },
   handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: "#444", alignSelf: "center", marginBottom: 16 },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
-  title: { fontSize: 20, fontFamily: "Inter_700Bold" },
+  title: { flexShrink: 1, fontSize: 20, fontFamily: "Inter_700Bold" },
   label: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginBottom: 6, marginTop: 14, textTransform: "uppercase", letterSpacing: 0.7 },
   input: { height: 48, borderRadius: 10, paddingHorizontal: 14, fontSize: 16, fontFamily: "Inter_400Regular" },
   modeRow: { flexDirection: "row", gap: 8 },
   modeBtn: { flex: 1, minHeight: 48, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7 },
-  modeText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  modeText: { flexShrink: 1, textAlign: "center", fontSize: 13, fontFamily: "Inter_600SemiBold" },
   modeHint: { fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 17, marginTop: 7 },
   hint: { flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 10, marginTop: 14 },
   hintText: { flex: 1, fontSize: 12, fontFamily: "Inter_400Regular", lineHeight: 17 },
-  saveBtn: { height: 52, alignItems: "center", justifyContent: "center", marginTop: 20 },
-  saveBtnText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  saveBtn: { minHeight: 52, paddingVertical: 10, paddingHorizontal: 12, alignItems: "center", justifyContent: "center", marginTop: 20 },
+  saveBtnText: { textAlign: "center", fontSize: 16, fontFamily: "Inter_600SemiBold" },
   deleteBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 48, borderWidth: 1.5, borderRadius: 12, marginTop: 12, marginBottom: 32 },
   deleteBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
 });

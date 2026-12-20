@@ -48,6 +48,7 @@ import {
   type DashboardFinancialSnapshot,
 } from "@/lib/dashboardFinancialSnapshot";
 import { desktopActivityDestination, isDesktopAddAction, type DesktopAddAction } from "@/lib/desktopActions";
+import { confirmedBillMatchId } from "@/lib/billMatching";
 import { transactionDebt } from "@/lib/transactionDebt";
 import { spendingBucketSummary } from "@/lib/spendingBuckets";
 import { buildFlowGuideRouteParams } from "@/lib/flowledgerGuide";
@@ -595,16 +596,17 @@ function DesktopDashboardContent({
                   ]}
                 >
                   <MerchantBadge
+                    logoRef={sourceBill?.merchant_logo_ref}
                     name={bill.name}
                     category={bill.category}
                     kind={bill.isDebt ? "debt" : "bill"}
                     size={36}
                   />
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.timelineName} numberOfLines={1}>
+                    <Text style={styles.timelineName}>
                       {bill.name}
                     </Text>
-                    <Text style={styles.timelineMeta} numberOfLines={bill.pending ? 2 : 1}>
+                    <Text style={styles.timelineMeta}>
                       {formatMonthDay(bill.year, bill.month, bill.day)} · {bill.pending ? "Pending at bank" : bill.category}
                     </Text>
                   </View>
@@ -635,6 +637,7 @@ function DesktopDashboardContent({
             recentActivity.map((transaction, index) => {
               const positive = transaction.amount >= 0;
               const selectedDebt = transactionDebt(transaction, bills);
+              const billId = confirmedBillMatchId(transaction) ?? selectedDebt?.id;
               const name = transactionName(transaction);
               return (
                 <Pressable
@@ -645,15 +648,16 @@ function DesktopDashboardContent({
                   style={[styles.activityRow, index > 0 && styles.rowDivider]}
                 >
                   <MerchantBadge
+                    logoRef={billId ? bills.find(bill => bill.id === billId)?.merchant_logo_ref : null}
                     name={name}
                     category={transaction.category}
                     kind={transaction.review_status === "transfer" ? "transfer" : selectedDebt ? "debt" : positive ? "income" : "expense"}
                   />
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.activityName} numberOfLines={1}>
+                    <Text style={styles.activityName}>
                       {name}
                     </Text>
-                    <Text style={styles.activityMeta} numberOfLines={1}>
+                    <Text style={styles.activityMeta}>
                       {transaction.review_status === "needs_review"
                         ? "Needs review"
                         : transaction.category || (positive ? "Income" : "Spending")}
@@ -661,7 +665,7 @@ function DesktopDashboardContent({
                     {selectedDebt ? (
                       <View style={styles.activityDebtMeta}>
                         <Feather name="credit-card" size={8} color={palette.purple} />
-                        <Text style={styles.activityDebtText} numberOfLines={1}>
+                        <Text style={styles.activityDebtText}>
                           Applied to {selectedDebt.name}
                         </Text>
                       </View>
@@ -736,7 +740,7 @@ function DesktopDashboardContent({
                     <BucketThumbnail goalId={goal.id} name={goal.name} size={29} />
                   </Pressable>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.goalName} numberOfLines={1}>
+                    <Text style={styles.goalName}>
                       {goal.name}
                     </Text>
                     <Text style={styles.goalMeta}>
@@ -1180,7 +1184,7 @@ function DesktopDashboardContent({
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.nextActionLabel}>NEXT</Text>
-                    <Text style={styles.nextActionText} numberOfLines={2}>
+                    <Text style={styles.nextActionText}>
                       {progress.nextAction}
                     </Text>
                   </View>
@@ -1230,7 +1234,7 @@ function DesktopDashboardContent({
                 </View>
                 <View style={styles.debtPlannerStatus}>
                   <Text style={styles.debtPlannerStatusLabel}>{payoffTarget ? "CURRENT TARGET" : "GET STARTED"}</Text>
-                  <Text style={styles.debtPlannerStatusValue} numberOfLines={1}>
+                  <Text style={styles.debtPlannerStatusValue}>
                     {payoffTarget ? payoffTarget.name : "Build your plan"}
                   </Text>
                   <Text style={styles.debtPlannerStatusMeta}>
@@ -1288,7 +1292,7 @@ function DesktopDashboardContent({
                         >
                           <View style={styles.categoryLabelRow}>
                             <View style={[styles.categoryDot, { backgroundColor: color }]} />
-                            <Text style={styles.categoryName} numberOfLines={1}>
+                            <Text style={styles.categoryName}>
                               {row.category}
                             </Text>
                             <Text style={styles.categoryAmount}>
@@ -1493,7 +1497,7 @@ const styles = StyleSheet.create({
   sectionAction: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 35 },
   sectionActionText: { color: palette.purpleDark, fontSize: 14, fontFamily: "Inter_600SemiBold" },
   activityList: { flexGrow: 1 },
-  activityRow: { minHeight: 65, flexDirection: "row", alignItems: "center", gap: 12 },
+  activityRow: { minHeight: 65, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 12 },
   rowDivider: { borderTopWidth: 1, borderTopColor: palette.borderSoft },
   activityName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
   activityMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
@@ -1604,7 +1608,7 @@ const styles = StyleSheet.create({
   timelineLabel: { color: palette.textSecondary, fontSize: 14, fontFamily: "Inter_500Medium" },
   timelineLabelActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
   timelineList: { flexGrow: 1, marginTop: 6 },
-  timelineRow: { minHeight: 53, flexDirection: "row", alignItems: "center", gap: 12 },
+  timelineRow: { minHeight: 53, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 12 },
   timelineName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
   timelineMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
   timelineAmount: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
@@ -1622,7 +1626,7 @@ const styles = StyleSheet.create({
   goalFunded: { color: palette.green, fontSize: 15, fontFamily: "Inter_700Bold" },
   goalTarget: { color: palette.muted, fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 2 },
   goalList: { marginTop: 9 },
-  goalRow: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 9 },
+  goalRow: { minHeight: 58, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 9 },
   goalName: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
   goalMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 2 },
   goalAmount: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },

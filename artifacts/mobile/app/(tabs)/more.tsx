@@ -336,8 +336,10 @@ export default function MoreScreen({
 
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const { width: viewportWidth } = useWindowDimensions();
-  const stackCompactAccountControls = shouldStackAccountControls(viewportWidth);
+  const { width: viewportWidth, fontScale } = useWindowDimensions();
+  // The invite field and button sit inside both the account card and a nested panel.
+  const inviteWidth = (viewportWidth - 2 * (16 + 12 + 2)) / Math.max(1, fontScale);
+  const stackCompactAccountControls = shouldStackAccountControls(inviteWidth);
   const forecastSafetyLayout = useMemo(
     () => getForecastSafetyLayout(viewportWidth),
     [viewportWidth],
@@ -3008,8 +3010,6 @@ export default function MoreScreen({
                         ]}
                       >
                         <Text
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
                           style={[
                             styles.householdChipText,
                             {
@@ -3119,7 +3119,6 @@ export default function MoreScreen({
                         <View style={styles.memberInfo}>
                           <Text
                             style={[styles.memberName, { color: c.foreground }]}
-                            numberOfLines={1}
                           >
                             {label}
                             {member.isCurrentUser ? " (you)" : ""}
@@ -5309,11 +5308,7 @@ export default function MoreScreen({
                       <Feather name="refresh-cw" size={15} color={c.primary} />
                     </Pressable>
                   </View>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.feedbackFilterRow}
-                  >
+                  <View style={styles.feedbackFilterRow}>
                     {(
                       [
                         "active",
@@ -5360,7 +5355,7 @@ export default function MoreScreen({
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                   {feedbackNotice ? (
                     <Text
                       style={[
@@ -6838,7 +6833,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  feedbackFilterRow: { gap: 8, paddingTop: 12, paddingBottom: 4 },
+  feedbackFilterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 12, paddingBottom: 4 },
   feedbackStatusFilter: {
     borderWidth: 1,
     borderRadius: 999,

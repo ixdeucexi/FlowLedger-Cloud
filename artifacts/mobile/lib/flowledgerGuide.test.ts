@@ -130,8 +130,10 @@ test("desktop section navigation stays at its intended width", () => {
 
 test("mobile section navigation stays a compact tab strip", () => {
   const source = readFileSync("app/(tabs)/how-flowledger-works.tsx", "utf8");
-  assert.match(source, /horizontal[\s\S]*style=\{styles\.mobileSectionNav\}/);
-  assert.match(source, /mobileSectionNav: \{ height: 60, minHeight: 60, maxHeight: 60, flexBasis: 60, flexGrow: 0, flexShrink: 0 \}/);
+  assert.match(source, /horizontal[\s\S]*style=\{\[styles\.mobileSectionNav, \{ height: Math\.max\(60, 32 \+ 28 \* fontScale\)/);
+  assert.match(source, /mobileSectionNav: \{ minHeight: 60, flexGrow: 0, flexShrink: 0 \}/);
+  assert.match(source, /snapToInterval=\{stepWidth \+ 8\}/);
+  assert.match(source, /styles\.mobileStep, \{ width: stepWidth,/);
   assert.match(source, /mobileStepStrip: \{[^}]*paddingVertical: 8 \}/);
   assert.match(source, /mobileStep: \{ minHeight: 44,/);
 });

@@ -53,3 +53,23 @@ test("viewers and unavailable source accounts cannot activate pending matches", 
   const loading = Panel({ ...props, ready: false });
   assert.equal(nodes(loading).some(node => node.props?.accessibilityLabel === "Match pending payment Grocer"), false);
 });
+
+test("Add bucket opens only the selected eligible pending outflow without triggering matching", () => {
+  const opened: string[] = [];
+  const charge = { id: "charge", name: "Market", amount: "−$12.40", date: "Nov 16", account: "Checking", unavailable: false, reserved: false };
+  const props = {
+    tab: "pending", ready: true, canEdit: true, pending: [charge], postedCount: 0,
+    onAddBucket: (id: string) => opened.push(id),
+    onOpenPending: () => { throw new Error("Creating a reserve must not also match a payment"); },
+  };
+  const label = "Add bucket for Market";
+  const button = labelled(Panel(props), label);
+  assert.deepEqual(opened, []);
+  button.onPress();
+  assert.deepEqual(opened, ["charge"]);
+  for (const change of [{ canEdit: false }, { ready: false }, { tab: "posted" },
+    { pending: [{ ...charge, status: "PAYMENT PENDING" }] },
+    { pending: [{ ...charge, reserved: true }] }, { pending: [{ ...charge, unavailable: true }] }]) {
+    assert.equal(nodes(Panel({ ...props, ...change })).some(node => node.props?.accessibilityLabel === label), false);
+  }
+});

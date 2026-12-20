@@ -1458,7 +1458,7 @@ export default function FloScreen() {
         <FloLogo size={38} />
         <View style={styles.headerText}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>Flo</Text>
-          <Text numberOfLines={1} style={[styles.subtitle, { color: colors.mutedForeground }]}>{floV4Preview ? "Chat not saved" : householdDisplayName(activeHousehold)}</Text>
+          <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{floV4Preview ? "Chat not saved" : householdDisplayName(activeHousehold)}</Text>
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={creationSaving} onPress={() => { startNewConversation(); inputRef.current?.focus(); }} style={[styles.headerButton, { borderColor: colors.border, backgroundColor: colors.card }]}>
           <Feather name="edit" size={18} color={colors.foreground} />
@@ -1468,10 +1468,12 @@ export default function FloScreen() {
       </View>
 
       {!floV4Preview ? <View style={[styles.allowanceBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={{ flex: 1, minWidth: 0 }}><Text style={[styles.allowanceTitle, { color: colors.foreground }]}>{previewTier ? `Admin ${previewTier === "free" ? "Free" : "Pro"} preview` : hasFoundingAccess ? "Your existing Flo access" : actualPlan.tier === "pro" ? "Flo Pro" : "Flo chat preview"}</Text><Text style={[styles.allowanceCopy, { color: colors.mutedForeground }]}>{accessError ? "Your allowance could not be checked. Essentials stays available." : floAllowanceLabel(floAllowance)}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open Flo Essentials" onPress={() => setEssentialsOwner(creationOwnerKey)} style={[styles.allowanceButton, { backgroundColor: colors.primary + "15" }]}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Essentials</Text></Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={accessError ? "Retry Flo access check" : "Refresh Flo allowance"} onPress={() => void refreshAccess()} style={styles.allowanceButton}><Feather name="refresh-cw" size={16} color={colors.primary} /></Pressable>
-        {(previewTier ? previewTier !== "pro" : !hasFoundingAccess && actualPlan.tier !== "pro") ? <Pressable accessibilityRole="button" accessibilityLabel="View Flo Pro membership" onPress={() => router.push("/(tabs)/more?section=membership" as never)} style={styles.allowanceButton}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Pro</Text></Pressable> : null}
+        <View style={styles.allowanceInfo}><Text style={[styles.allowanceTitle, { color: colors.foreground }]}>{previewTier ? `Admin ${previewTier === "free" ? "Free" : "Pro"} preview` : hasFoundingAccess ? "Your existing Flo access" : actualPlan.tier === "pro" ? "Flo Pro" : "Flo chat preview"}</Text><Text style={[styles.allowanceCopy, { color: colors.mutedForeground }]}>{accessError ? "Your allowance could not be checked. Essentials stays available." : floAllowanceLabel(floAllowance)}</Text></View>
+        <View style={styles.allowanceActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Flo Essentials" onPress={() => setEssentialsOwner(creationOwnerKey)} style={[styles.allowanceButton, { backgroundColor: colors.primary + "15" }]}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Essentials</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={accessError ? "Retry Flo access check" : "Refresh Flo allowance"} onPress={() => void refreshAccess()} style={styles.allowanceButton}><Feather name="refresh-cw" size={16} color={colors.primary} /></Pressable>
+          {(previewTier ? previewTier !== "pro" : !hasFoundingAccess && actualPlan.tier !== "pro") ? <Pressable accessibilityRole="button" accessibilityLabel="View Flo Pro membership" onPress={() => router.push("/(tabs)/more?section=membership" as never)} style={styles.allowanceButton}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Pro</Text></Pressable> : null}
+        </View>
       </View> : null}
       <ScrollView
         ref={scrollRef}
@@ -1719,7 +1721,9 @@ const styles = StyleSheet.create({
   saveDecisionButton: { minHeight: 42, borderRadius: 14, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, paddingHorizontal: 12 },
   saveDecisionText: { color: "#fff", fontSize: 13, fontFamily: "Inter_700Bold" },
   saveDecisionHint: { fontSize: 11, lineHeight: 15, textAlign: "center" },
-  allowanceBar: { marginHorizontal: 16, marginTop: 10, borderWidth: 1, borderRadius: 16, padding: 12, flexDirection: "row", gap: 8, alignItems: "center" },
+  allowanceBar: { marginHorizontal: 16, marginTop: 10, borderWidth: 1, borderRadius: 16, padding: 12, flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
+  allowanceInfo: { flexGrow: 1, flexShrink: 1, flexBasis: 190 },
+  allowanceActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   allowanceTitle: { fontSize: 12, fontFamily: "Inter_700Bold", lineHeight: 17 },
   allowanceCopy: { fontSize: 11, fontFamily: "Inter_400Regular", lineHeight: 16, marginTop: 2 },
   allowanceButton: { minHeight: 42, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, justifyContent: "center" },

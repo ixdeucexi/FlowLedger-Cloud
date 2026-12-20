@@ -236,27 +236,17 @@ function AccountPlanningCard({
           <Text style={[styles.smallLabel, { color: c.mutedForeground }]}>
             Current
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text
-              sensitive
-              style={[styles.balanceValue, { color: c.foreground }]}
-            >
-              {money(account.currentBalance)}
-            </Text>
-          </ScrollView>
+          <Text sensitive style={[styles.balanceValue, { color: c.foreground }]}>
+            {money(account.currentBalance)}
+          </Text>
         </View>
         <View style={styles.balance}>
           <Text style={[styles.smallLabel, { color: c.mutedForeground }]}>
             Available
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text
-              sensitive
-              style={[styles.balanceValue, { color: c.foreground }]}
-            >
-              {money(account.availableBalance)}
-            </Text>
-          </ScrollView>
+          <Text sensitive style={[styles.balanceValue, { color: c.foreground }]}>
+            {money(account.availableBalance)}
+          </Text>
         </View>
       </View>
       <Text style={[styles.detail, { color: c.mutedForeground }]}>
@@ -1049,11 +1039,7 @@ export function AccountForecastSettings({
               </Pressable>
             ))}
           </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.typeFilters}
-          >
+          <View style={styles.typeFilters}>
             {(
               [
                 { value: "all", label: "All types" },
@@ -1097,7 +1083,7 @@ export function AccountForecastSettings({
                 </Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </View>
           <TextInput
             accessibilityLabel="Search planned account assignments"
             value={search}
@@ -1559,7 +1545,7 @@ export function AccountForecastSettings({
 
 const styles = StyleSheet.create({
   container: { gap: 14 },
-  typeFilters: { gap: 8, paddingVertical: 3 },
+  typeFilters: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 3 },
   batchSetup: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 10 },
   batchReview: { borderWidth: 1, borderRadius: 14, padding: 14, gap: 10 },
   selection: {
@@ -1584,8 +1570,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   accountName: { fontSize: 16, lineHeight: 22, fontFamily: "Inter_700Bold" },
-  balanceRow: { flexDirection: "row", gap: 18 },
-  balance: { flex: 1, minWidth: 0, gap: 5 },
+  balanceRow: { flexDirection: "row", flexWrap: "wrap", columnGap: 18, rowGap: 10 },
+  balance: { flexGrow: 1, flexBasis: "auto", maxWidth: "100%", gap: 5 },
   smallLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
   balanceValue: {
     flexShrink: 0,
