@@ -64,7 +64,7 @@ const dateLabel = (iso) =>
 const money = (num) =>
   `<span class="money${num > 0 ? " positive" : ""}">${amount(num, true)}</span>`;
 const mark =
-  '<span class="brand"><img src="/preview/mark.svg" width="36" height="36" alt="">FlowLedger</span>';
+  '<span class="brand"><img src="/startup-logo.png" width="36" height="36" alt="">FlowLedger</span>';
 const flo = '<span class="flo" aria-hidden="true"></span>';
 const button = (action, label, html, cls = "icon-button") =>
   `<button type="button" class="${cls}" data-do="${esc(action)}" aria-label="${esc(label)}" title="${esc(label)}">${html}</button>`;

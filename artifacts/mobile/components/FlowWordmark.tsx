@@ -1,18 +1,22 @@
 import React from "react";
-import Svg, { Path } from "react-native-svg";
+import { Image } from "react-native";
 import { AppText } from "@/components/AppText";
 import { PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { useColors } from "@/hooks/useColors";
 
-/** Keep the same scalable mark on the phone header, sign-in and desktop sidebar. */
+/** Use the original v1.0 mobile dashboard mark and transparent sign-in / desktop artwork. */
 export function FlowWordmark({
   iconOnly = false,
   compact = false,
+  dashboard = false,
 }: {
   iconOnly?: boolean;
   compact?: boolean;
+  dashboard?: boolean;
 }) {
   const c = useColors();
+  const size = compact ? 26 : dashboard ? 36 : 32;
+  const imageSize = dashboard ? size : size - 4;
   return (
     <View
       style={{
@@ -22,25 +26,27 @@ export function FlowWordmark({
         flexShrink: 0,
       }}
     >
-      <Svg
-        width={compact ? 26 : 32}
-        height={compact ? 26 : 32}
-        viewBox="0 0 40 40"
-        accessible={false}
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size * 0.3,
+          backgroundColor: "#050816",
+          overflow: "hidden",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
       >
-        <Path
-          d="M3 16C3 7 9 3 17 3h21l-3 6c-1 2-3 3-6 3H17c-7 0-10 1-14 5Z"
-          fill={c.isDark ? "#78e5d4" : "#06766c"}
+        <Image
+          source={dashboard
+            ? require("../assets/brand/flowledger-dashboard-logo.jpg")
+            : require("../assets/images/startup_f_transparent.png")}
+          resizeMode="contain"
+          accessibilityIgnoresInvertColors
+          accessible={false}
+          style={{ width: imageSize, height: imageSize }}
         />
-        <Path
-          d="M3 25c0-6 6-10 14-10h13l-3 6c-1 2-3 3-6 3h-4c-7 0-10 1-14 5Z"
-          fill="#25af98"
-        />
-        <Path
-          d="M3 34c0-4 5-7 11-7h3l-3 6c-2 4-5 5-11 5Z"
-          fill={c.isDark ? "#cff9ed" : "#064f51"}
-        />
-      </Svg>
+      </View>
       {!iconOnly && (
         <AppText
           numberOfLines={1}

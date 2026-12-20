@@ -55,7 +55,7 @@ export function MobileBrandHeader() {
         onPress={() => router.navigate("/(tabs)")}
         style={styles.brand}
       >
-        <FlowWordmark compact={width < 360 || fontScale > 1.1} iconOnly={width < 310 || fontScale > 1.35} />
+        <FlowWordmark dashboard compact={width < 360 || fontScale > 1.1} iconOnly={width < 310 || fontScale > 1.35} />
       </Pressable>
       <View style={[styles.controls, compact && styles.tight]}>
         <Pressable

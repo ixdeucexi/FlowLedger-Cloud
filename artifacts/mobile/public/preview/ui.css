@@ -155,6 +155,9 @@ aside {
   letter-spacing: -0.055em;
 }
 .brand img {
+  background: #050816;
+  border-radius: 30%;
+  padding: 2px;
   width: 34px;
   height: 34px;
 }
