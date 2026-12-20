@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { JsxEmit, ModuleKind, ScriptTarget, transpileModule } from "typescript";
+
+const first = "11111111-1111-4111-8111-111111111111";
+const second = "22222222-2222-4222-8222-222222222222";
+const row = {
+  id: first, name: "Northside Water", status: "approved", createdAt: "2026-12-20T00:00:00Z",
+  image: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+};
+
+function evaluate(path: string, imports: Record<string, unknown>) {
+  const { outputText } = transpileModule(readFileSync(path, "utf8"), {
+    compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022, jsx: JsxEmit.React, esModuleInterop: true },
+  });
+  const exported: any = {};
+  new Function("exports", "require", outputText)(exported, (name: string) => {
+    if (name.endsWith(".png")) return name;
+    assert.ok(Object.hasOwn(imports, name), "Unexpected dependency " + name);
+    return imports[name];
+  });
+  return exported;
+}
+
+function harness() {
+  const state = {
+    userId: "owner", anonymous: false,
+    reply: () => ({ ok: true } as Record<string, unknown>),
+    requests: [] as unknown[],
+  };
+  const api = evaluate("lib/merchantLogoApi.ts", {
+    "@/lib/demoMode": { DEV_DEMO_USER_ID: "demo" },
+    "@/lib/supabase": { supabase: { auth: { getSession: async () => ({
+      data: { session: { access_token: "test", user: { id: state.userId, is_anonymous: state.anonymous } } },
+    }) } } },
+    "@/lib/api": { apiFetch: async (path: string, init: RequestInit) => {
+      assert.equal(path, "/api/feedback");
+      assert.equal(init.method, "POST");
+      assert.equal(init.cache, "no-store");
+      assert.equal(new Headers(init.headers).get("authorization"), "Bearer test");
+      state.requests.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => state.reply() };
+    } },
+  });
+  return { api, state };
+}
+
+test("catalog reads send no bill data, follow all cursors and drop private response fields", async () => {
+  const { api, state } = harness();
+  const last = { ...row, id: second, name: "Southside Water" };
+  state.reply = () => state.requests.length === 1
+    ? { ok: true, logos: [{ ...row, submitted_by: "private" }], next: first }
+    : { ok: true, logos: [last], next: null };
+  assert.deepEqual(await api.loadApprovedLogos("owner", new AbortController().signal), [row, last]);
+  assert.deepEqual(state.requests, [{ action: "logo_catalog" }, { action: "logo_catalog", after: first }]);
+});
+
+test("catalog rejects unapproved artwork, unsafe images, oversized pages and cursor loops", async () => {
+  const { api, state } = harness();
+  for (const bad of [
+    { ...row, status: "pending" }, { ...row, image: null }, { ...row, image: "https://example.invalid/icon.png" },
+    { ...row, image: "data:image/svg+xml;base64,PHN2Zz4=" }, { ...row, image: row.image + "A".repeat(65536) },
+  ]) {
+    state.reply = () => ({ ok: true, logos: [bad], next: null });
+    await assert.rejects(api.listMerchantLogos("owner", "catalog"), /unexpected response/);
+  }
+  state.reply = () => ({ ok: true, logos: Array(31).fill(row), next: null });
+  await assert.rejects(api.listMerchantLogos("owner", "catalog"), /unexpected response/);
+  state.reply = () => ({ ok: true, logos: [row], next: first });
+  await assert.rejects(api.listMerchantLogos("owner", "catalog", first), /unexpected response/);
+});
+
+test("private queue and submission requests stay bound to the current signed-in user", async () => {
+  const { api, state } = harness();
+  await assert.rejects(api.listMerchantLogos("demo", "mine"), /Sign in/);
+  await assert.rejects(api.changeMerchantLogo("previous", "approve", first), /account changed/);
+  state.anonymous = true;
+  await assert.rejects(api.submitMerchantLogo("owner", row.name, row.image), /account changed/);
+  state.anonymous = false;
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(api.loadApprovedLogos("owner", controller.signal), /cancelled/);
+  assert.deepEqual(state.requests, []);
+  state.reply = () => {
+    state.userId = "new-owner";
+    return { ok: true, logos: [{ ...row, status: "pending" }], next: null };
+  };
+  await assert.rejects(api.listMerchantLogos("owner", "queue"), /account changed/);
+});
+
+test("submission and moderation send only their explicit fields", async () => {
+  const { api, state } = harness();
+  await api.submitMerchantLogo("owner", "  " + row.name + "  ", row.image);
+  await api.changeMerchantLogo("owner", "approve", row.id);
+  assert.deepEqual(state.requests, [
+    { action: "logo_submit", name: row.name, image: row.image },
+    { action: "logo_approve", id: row.id },
+  ]);
+  state.reply = () => ({ ok: false, message: "Logo already approved." });
+  await assert.rejects(api.changeMerchantLogo("owner", "approve", row.id), /already approved/);
+});
+
+test("approved badges take priority and a failed shared image falls back to bundled art, then category", () => {
+  const hooks: unknown[] = [];
+  let cursor = 0;
+  const React = {
+    memo: (component: unknown) => component,
+    useState() {
+      const index = cursor++;
+      return [hooks[index], (value: unknown) => { hooks[index] = value; }];
+    },
+    createElement: (type: string, props: unknown, child: unknown) => ({ type, props, child }),
+  };
+  const { MerchantBadge } = evaluate("components/MerchantBadge.tsx", {
+    react: React,
+    "react-native": { Image: "Image", View: "View", Text: "Text", StyleSheet: { create: (s: unknown) => s } },
+    "@expo/vector-icons/Feather": "Feather",
+    "@/context/MerchantLogoContext": {
+      useApprovedMerchantArtwork: (label: string) => label === "Netflix" ? { id: first, source: { uri: row.image }, scale: 0.82 } : undefined,
+    },
+    "@/lib/merchantArtwork": { merchantForLabel: (label: string) => label && "netflix", categoryArtwork: () => ["zap", "gold"] },
+  });
+  function render(kind: string) { cursor = 0; return MerchantBadge({ name: "Netflix", kind }).child; }
+  assert.equal(render("transfer").type, "Feather");
+  assert.equal(render("goal").type, "Feather");
+  const shared = render("bill");
+  assert.equal(shared.props.source.uri, row.image);
+  shared.props.onError();
+  const bundled = render("bill");
+  assert.equal(bundled.props.source, "../assets/merchants/netflix.png");
+  bundled.props.onError();
+  assert.equal(render("bill").props.name, "zap");
+});
+
+test("provider scopes its in-memory catalog by user, skips demo mode and throttles app resume", async () => {
+  let auth = { user: { id: "owner" }, demoMode: false };
+  let online = true, refetches = 0, updatedAt = Date.now();
+  let resume: ((state: string) => void) | undefined;
+  let query: { enabled: boolean; queryKey: unknown[]; gcTime: number };
+  const React = {
+    createContext(value: unknown) { return { Provider: { value } }; },
+    useContext: (ctx: { Provider: { value: unknown } }) => ctx.Provider.value,
+    createElement(provider: { value: unknown }, props: { value: unknown }) { provider.value = props.value; },
+    useMemo: (get: () => unknown) => get(),
+    useCallback: (fn: unknown) => fn,
+    useEffect: (fn: () => void) => fn(),
+  };
+  const provider = evaluate("context/MerchantLogoContext.tsx", {
+    react: React,
+    "react-native": { Platform: { OS: "ios" }, AppState: { addEventListener: (_event: string, handler: typeof resume) => { resume = handler; } } },
+    "@/hooks/useNetworkStatus": { useNetworkStatus: () => ({ online }) },
+    "@/context/AuthContext": { useAuth: () => auth },
+    "@/lib/demoMode": { DEV_DEMO_USER_ID: "demo" },
+    "@/lib/merchantLogoApi": {},
+    "@/lib/merchantLogoKey": { merchantLogoKey: (name: string) => name.trim().toLowerCase() },
+    "@tanstack/react-query": { useQuery: (options: typeof query) => {
+      query = options;
+      return {
+        data: options.queryKey.includes("owner") ? [row] : undefined,
+        dataUpdatedAt: updatedAt, errorUpdatedAt: 0, refetch: async () => { refetches++; },
+      };
+    } },
+  });
+  const render = () => provider.MerchantLogoProvider({ children: null });
+  render();
+  assert.equal(query!.enabled, true);
+  assert.equal(query!.gcTime, 0);
+  assert.equal(provider.useApprovedMerchantArtwork("northside water").source.uri, row.image);
+  assert.equal(provider.useApprovedMerchantArtwork("Northside Water Co"), undefined);
+  resume!("active");
+  assert.equal(refetches, 0);
+  await provider.useMerchantLogos().refresh();
+  assert.equal(refetches, 1);
+  updatedAt -= 65_000;
+  render();
+  resume!("active");
+  assert.equal(refetches, 2);
+  auth = { user: { id: "other-owner" }, demoMode: false };
+  render();
+  assert.equal(provider.useApprovedMerchantArtwork(row.name), undefined);
+  for (const [userId, demoMode, connected] of [["owner", false, false], ["demo", false, true], ["owner", true, true]] as const) {
+    auth = { user: { id: userId }, demoMode };
+    online = connected;
+    render();
+    assert.equal(query!.enabled, false);
+    await provider.useMerchantLogos().refresh();
+  }
+  assert.equal(refetches, 2);
+});

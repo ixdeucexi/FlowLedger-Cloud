@@ -12,6 +12,7 @@ import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { DesktopBillsDebtsPage } from "@/components/desktop/DesktopBillsDebtsPage";
+import { LogoLibraryButton } from "@/components/LogoLibraryButton";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
@@ -1525,25 +1526,14 @@ export default function BillsScreen() {
                   </View>
                   <View style={styles.sectionHeading}>
                     <View>
-                      <Text
-                        style={[styles.sectionEyebrow, { color: c.primary }]}
-                      >
-                        Upcoming
+                      <Text style={[styles.sectionEyebrow, { color: c.primary }]}>
+                        Upcoming · {filteredBills.length} shown
                       </Text>
-                      <Text
-                        style={[styles.sectionTitle, { color: c.foreground }]}
-                      >
+                      <Text style={[styles.sectionTitle, { color: c.foreground }]}>
                         Your bills
                       </Text>
                     </View>
-                    <Text
-                      style={[
-                        styles.sectionCount,
-                        { color: c.mutedForeground },
-                      ]}
-                    >
-                      {filteredBills.length} shown
-                    </Text>
+                    <LogoLibraryButton location="bills" />
                   </View>
                   <View
                     style={[
@@ -2419,6 +2409,7 @@ const styles = StyleSheet.create({
   },
   sectionHeading: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-end",
     justifyContent: "space-between",
     gap: 12,
@@ -2437,11 +2428,6 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_800ExtraBold",
     letterSpacing: -0.3,
     marginTop: 2,
-  },
-  sectionCount: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-    paddingBottom: 2,
   },
 
   // Segment toggle

@@ -6,6 +6,7 @@ import React, { useMemo, useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
 
 import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
+import { LogoLibraryButton } from "@/components/LogoLibraryButton";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import {
@@ -228,10 +229,13 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
               title="Bills"
               description="Manage your bills and never miss a payment."
               actions={
-                <PrimaryButton
-                  label="Add bill or transfer"
-                  onPress={() => openBill(null)}
-                />
+                <>
+                  <LogoLibraryButton location="bills" />
+                  <PrimaryButton
+                    label="Add bill or transfer"
+                    onPress={() => openBill(null)}
+                  />
+                </>
               }
             />
             <DataFreshnessLabel compact />

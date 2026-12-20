@@ -149,16 +149,23 @@ module.exports = async function feedback(req, res) {
   if (req.query?.accountAction === "delete") return accountDeletion(req, res);
   if (req.query?.accountAction === "apple-authorization") return storeAppleAuthorization(req, res);
   if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
-  const auth = await authenticatedUser(req);
-  if (!auth.user) return res.status(401).json({ error: auth.error, message: "Please sign in again." });
-
+  const logoAction = typeof req.body?.action === "string" && req.body.action.startsWith("logo_");
+  if (logoAction) res.setHeader("Cache-Control", "private, no-store");
   try {
+    const auth = await authenticatedUser(req);
+    if (!auth.user) return res.status(401).json({ error: auth.error, message: "Please sign in again." });
+
     const db = serviceSupabase();
+    if (logoAction) {
+      const { manageMerchantLogos } = require("./_utils/merchantLogos");
+      return await manageMerchantLogos(db, auth.user, req.body, res);
+    }
     if (UPDATE_REQUEST_ACTIONS.has(req.body?.action)) return await manageUpdateRequest(db, auth, req.body, res);
     return req.body?.action
       ? await manageFeedback(db, auth, req.body, res)
       : await submitFeedback(db, auth, req.body, res);
   } catch (error) {
+    if (logoAction) return res.status(500).json({ error: "LOGO_UNAVAILABLE", message: "Could not reach the logo library. Try again." });
     const managing = Boolean(req.body?.action);
     return res.status(500).json({
       error: managing ? "FEEDBACK_MANAGE_FAILED" : "FEEDBACK_SUBMIT_FAILED",

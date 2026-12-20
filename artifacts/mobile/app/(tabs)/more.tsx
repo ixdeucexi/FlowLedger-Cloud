@@ -2,6 +2,7 @@ import { usePrivacyAlerts } from "@/hooks/usePrivacyAlerts";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 "use client";
 
+import { LogoLibraryButton } from "@/components/LogoLibraryButton";
 import { AppearanceSettings } from "@/components/AppearanceSettings";
 
 import { parseMoneyInput } from "@/lib/moneyFormInput";
@@ -531,6 +532,10 @@ export default function MoreScreen({
     owned.layers.add(layer);
     if (layer.endsWith("-history")) owned.layers.add(layer.slice(0, -"-history".length));
   }, []);
+  const logoLibraryActiveRef = useRef(false);
+  const onLogoLibraryChange = useCallback((active: boolean) => {
+    logoLibraryActiveRef.current = active;
+  }, []);
   const customColorOverlayActiveRef = useRef(false);
   const onCustomColorOverlayChange = useCallback((active: boolean) => {
     customColorOverlayActiveRef.current = active;
@@ -540,6 +545,7 @@ export default function MoreScreen({
     // browser destination synchronously before writing any section params.
     if (Platform.OS === "web" && typeof window !== "undefined"
       && !settingsSectionOwnsPathname(window.location.pathname, initialSection)) return;
+    if (logoLibraryActiveRef.current) return;
     // A color draft owns the top Back entry while Appearance stays open.
     if (activeSettingsSection === "appearance" && customColorOverlayActiveRef.current) return;
     if (activeSettingsSection === "buckets" || activeSettingsSection === "review") {
@@ -2894,6 +2900,7 @@ export default function MoreScreen({
 
         {activeSettingsSection === "appearance" && (
           <>
+            <LogoLibraryButton location="appearance" onOpenChange={onLogoLibraryChange} />
             <FloLauncherSetting />
             <AppearanceSettings onCustomColorOverlayChange={onCustomColorOverlayChange} />
             <SLabel c={c} text="Touch feedback" />
@@ -4744,6 +4751,8 @@ export default function MoreScreen({
 
         {activeSettingsSection === "admin" && feedbackAdmin ? (
           <>
+            <SLabel c={c} text="Logo library" />
+            <LogoLibraryButton location="admin" onOpenChange={onLogoLibraryChange} />
             <SLabel c={c} text="Access & testers" />
             <AdminMembershipTools />
 

@@ -44,6 +44,7 @@ import {
 import { FloVolatileSessionProvider } from "@/context/FloVolatileSessionContext";
 import { BucketPersonalizationProvider } from "@/context/BucketPersonalizationContext";
 import { BudgetProvider, useBudget } from "@/context/BudgetContext";
+import { MerchantLogoProvider } from "@/context/MerchantLogoContext";
 import { MembershipProvider } from "@/context/MembershipContext";
 import { ThemeProvider, useThemeMode } from "@/context/ThemeContext";
 import { MoneyPrivacyProvider } from "@/context/MoneyPrivacyContext";
@@ -832,7 +833,7 @@ function RootNavigator({
         style={styles.transitionContent}
       >
         {appReady ? (
-          <>
+          <MerchantLogoProvider>
             <AuthObserver restorableRouteApplyReady={restorableRouteApplyReady} />
             <GestureHandlerRootView key={navigatorPrivacyKey} style={{ flex: 1 }}>
               {session ? <MoneyPrivacyBar /> : null}
@@ -890,7 +891,7 @@ function RootNavigator({
                 <FloLauncher desktop={isDesktop} />
               ) : null}
             </GestureHandlerRootView>
-          </>
+          </MerchantLogoProvider>
         ) : null}
       </View>
       {!readyToReveal ? (

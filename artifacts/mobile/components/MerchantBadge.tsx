@@ -2,6 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { memo, useState } from "react";
 import { Image, StyleSheet, Text, View, type ImageSourcePropType } from "react-native";
 
+import { useApprovedMerchantArtwork } from "@/context/MerchantLogoContext";
 import { categoryArtwork, merchantForLabel, type BadgeKind, type MerchantId } from "@/lib/merchantArtwork";
 
 // Metro resolves these at build time. Customer data never enters a URL.
@@ -68,8 +69,12 @@ export const MerchantBadge = memo(function MerchantBadge({
   fallbackColor, fallbackBackground,
 }: Props) {
   const [failed, setFailed] = useState<MerchantId>();
-  const id = kind === "transfer" || kind === "goal" ? undefined : merchantForLabel(name);
-  const brand = id && id !== "uber" && id !== failed ? artwork[id] : undefined;
+  const [failedShared, setFailedShared] = useState<string>();
+  const label = kind === "transfer" || kind === "goal" ? undefined : name;
+  const approved = useApprovedMerchantArtwork(label);
+  const shared = approved?.id !== failedShared ? approved : undefined;
+  const id = merchantForLabel(label);
+  const brand: Brand | undefined = shared ?? (id && id !== "uber" && id !== failed ? artwork[id] : undefined);
   const badge = brand || id === "uber" ? undefined : categoryArtwork(name, category, kind);
   const [surface, ink] = palette[badge?.[1] ?? "blue"];
   const backgroundColor = brand ? brand.background ?? "#ffffff"
@@ -86,12 +91,12 @@ export const MerchantBadge = memo(function MerchantBadge({
     >
       {brand ? (
         <Image
-          key={id}
+          key={shared?.id ?? id}
           accessible={false}
           source={brand.source}
           style={{ width: size * brand.scale, height: size * brand.scale }}
           resizeMode="contain"
-          onError={() => setFailed(id)}
+          onError={() => shared ? setFailedShared(shared.id) : setFailed(id)}
         />
       ) : id === "uber" ? (
         <Text allowFontScaling={false} style={[styles.uber, { fontSize: size * 0.32 }]}>Uber</Text>

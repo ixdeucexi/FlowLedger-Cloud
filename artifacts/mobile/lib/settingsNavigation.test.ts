@@ -92,9 +92,9 @@ test("section Back listeners own only their More or dedicated wrapper route", ()
 });
 
 
-test("actual Appearance section Back callback leaves a custom color draft's parent section open", () => {
+test("Back inside the logo library or custom color draft keeps Appearance open", () => {
   const source = readFileSync("app/(tabs)/more.tsx", "utf8");
-  const start = source.indexOf("  const customColorOverlayActiveRef =");
+  const start = source.indexOf("  const logoLibraryActiveRef =");
   const end = source.indexOf("  useEffect(() => {", start);
   assert.ok(start >= 0 && end > start, "The actual custom color and section Back callbacks are present");
   const script = transpileModule(source.slice(start, end), {
@@ -119,10 +119,14 @@ test("actual Appearance section Back callback leaves a custom color draft's pare
     bucketOverlayHistoryRef: { current: { active: false, layers: new Set<string>() } },
     openSettingsSection: (section: string) => opened.push(section),
   };
-  const onCustomColorOverlayChange: (active: boolean) => void = new Function(
-    ...Object.keys(bindings), `${script}; return onCustomColorOverlayChange;`,
+  const { onCustomColorOverlayChange, onLogoLibraryChange } = new Function(
+    ...Object.keys(bindings), `${script}; return { onCustomColorOverlayChange, onLogoLibraryChange };`,
   )(...Object.values(bindings));
   for (let cycle = 0; cycle < 2; cycle++) {
+    onLogoLibraryChange(true);
+    dismiss();
+    assert.equal(opened.length, cycle, "Logo library owns the Back action while open");
+    onLogoLibraryChange(false);
     onCustomColorOverlayChange(true);
     dismiss();
     assert.equal(opened.length, cycle, "Back dismissing the draft does not also leave Appearance");
