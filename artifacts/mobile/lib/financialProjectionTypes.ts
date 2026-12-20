@@ -89,6 +89,7 @@ export interface Transaction {
   deleted_by?: string;
   match_confidence?: number;
   match_reason?: string;
+  auto_matched?: boolean;
   review_status?:
     | "needs_review"
     | "matched"

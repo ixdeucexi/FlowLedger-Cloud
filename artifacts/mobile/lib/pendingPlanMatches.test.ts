@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { livePendingMatches, submitPendingApprovals } from "./autoApprovalRunner";
+import { normalizePendingPlanMatchRow } from "./financialProjectionInput";
 import {
   activePendingPlanMatches,
   postedPendingApproval,
@@ -229,4 +231,54 @@ test("one verified posting offers approval of the chosen installment, even when 
     { posted_plaid_transaction_id: undefined }, { pending_plaid_transaction_id: "pending-hold:checking" }] as const) {
     assert.equal(postedPendingApproval(tx, [{ ...link, ...patch }], accounts), undefined);
   }
+});
+
+const approvalScope = { householdId: "house", budgetId: "budget" };
+const postedMatch = match({
+  status: "ready_review", posted_transaction_id: "posted", posted_plaid_transaction_id: "bank-posted",
+  pending_amount: 100, posted_amount: 100, auto_approval_user_id: "editor", auto_approval_ready: true,
+});
+
+test("only an authoritative read for the assigning editor and budget may request automatic matching", () => {
+  const row = { ...postedMatch, household_id: "house", budget_id: "budget" };
+  const [live] = livePendingMatches([row], "editor", approvalScope);
+  assert.equal(live.auto_approval_ready, true);
+  assert.equal(normalizePendingPlanMatchRow(live).auto_approval_ready, undefined);
+  assert.equal(livePendingMatches([row], "other", approvalScope)[0].auto_approval_ready, undefined);
+  for (const change of [
+    { status: "active" }, { posted_transaction_id: null }, { posted_plaid_transaction_id: "" },
+    { auto_approval_ready: "false" }, { household_id: "other" }, { budget_id: "other" }, { target_type: "other" },
+  ]) {
+    assert.equal(livePendingMatches([{ ...row, ...change }], "editor", approvalScope)[0].auto_approval_ready, undefined);
+  }
+});
+
+test("submit exactly once and retire a failed eligibility check without requesting any payment", async () => {
+  const first = { link: postedMatch, eligible: true, plannedAmount: 100, transaction: undefined };
+  const second = { ...first, link: { ...postedMatch, id: "changed" }, eligible: false };
+  const calls: Record<string, unknown>[] = [];
+  const submit = async (args: Record<string, unknown>) => { calls.push(args); return { error: null }; };
+  const seen = new Set<string>();
+  await Promise.all([1, 2].map(() => submitPendingApprovals([first, second], approvalScope, seen, () => true, submit)));
+  assert.deepEqual(calls, [true, false].map(eligible => ({
+    p_match_id: eligible ? "match-1" : "changed", p_household_id: "house", p_budget_id: "budget",
+    p_posted_transaction_id: "posted", p_target_type: "bill", p_target_id: "bill-1",
+    p_occurrence_date: "2026-07-29", p_amount: 100, p_planned_amount: eligible ? 100 : null, p_eligible: eligible,
+  })));
+});
+
+test("a household change interrupts the queue and an uncertain response is never retried locally", async () => {
+  const first = { link: postedMatch, eligible: true, plannedAmount: 100, transaction: undefined };
+  const second = { ...first, link: { ...postedMatch, id: "second" } };
+  const seen = new Set<string>();
+  let current = true;
+  await submitPendingApprovals([first, second], approvalScope, seen, () => current, async () => {
+    current = false;
+    return { error: null };
+  });
+  assert.deepEqual([...seen], ["match-1"]);
+  await assert.rejects(submitPendingApprovals([second], approvalScope, seen, () => true,
+    async () => ({ error: new Error("lost response") })), /lost response/);
+  await submitPendingApprovals([first, second], approvalScope, seen, () => true,
+    async () => assert.fail("must refresh instead of retrying an uncertain write"));
 });

@@ -265,7 +265,7 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
             ) : creationContext === "pending_charge" ? (
               <View style={[styles.pendingContext, { backgroundColor: c.primary + "12", borderColor: c.primary + "45" }]}>
                 <Feather name="clock" size={18} color={c.primary} />
-                <Text style={[styles.pendingContextText, { color: c.foreground }]}>This reserves the expected charge now. When it posts, FlowLedger will replace this entry so it is not counted twice.</Text>
+                <Text style={[styles.pendingContextText, { color: c.foreground }]}>This reserves the charge now. When it posts, an exact match replaces this entry automatically on sync. Changes need your review.</Text>
               </View>
             ) : <View style={[styles.typeToggle, { backgroundColor: c.muted, borderRadius: 10 }]}>
               <Pressable

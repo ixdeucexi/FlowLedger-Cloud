@@ -61,7 +61,7 @@ export function PendingBucketPicker({ amount, options, assignment, saving, onAss
         {assignment ? "Change bucket" : "Assign to bucket"}
       </Text>
       <Text style={[s.detail, { color: c.mutedForeground }]}>
-        {alternatives.length ? "This sets aside the pending amount. Confirm the final amount when it posts."
+        {alternatives.length ? "This sets the money aside. When the charge posts, exact matches are approved automatically on sync. Changes and overages need review."
           : assignment ? "No other open spending buckets are available for this account." : "No open spending buckets with money left for this account."}
       </Text>
       {alternatives.map(option => {

@@ -6,6 +6,8 @@ import { isInferredPendingBankHold } from "./plaidActivity";
 export type PendingPlanMatchStatus = "active" | "ready_review" | "completed" | "expired" | "cancelled";
 
 export interface PendingPlanMatch {
+  auto_approval_user_id?: string;
+  auto_approval_ready?: boolean;
   id: string;
   pending_plaid_transaction_id: string;
   pending_account_id?: string;

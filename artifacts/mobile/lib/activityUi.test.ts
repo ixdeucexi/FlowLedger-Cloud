@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { transpileModule, ScriptTarget } from "typescript";
+import { budgetMatchingMonth } from "./budgetMatching";
 
 const mobileActivity = readFileSync("components/ActivityScreen.tsx", "utf8");
 const desktopActivity = readFileSync(
@@ -102,10 +104,10 @@ test("pending charges can create one prefilled replacement-safe Activity transac
   assert.match(mobileActivity, /pendingChargeTransactionDraft/);
   assert.match(mobileActivity, /createTransactionForPendingCharge/);
   assert.match(mobileActivity, /creationContext=\{/);
-  assert.match(
-    mobileActivity,
-    /When it posts, approve the match to replace this entry and count the charge once\./,
-  );
+  assert.match(mobileActivity, /An exact match replaces it automatically on sync so it counts once/);
+  assert.match(transactionModal, /an exact match replaces this entry automatically on sync/);
+  assert.match(mobileActivity, /automatically approves exact matches when posted payments sync\. Changes need your review/);
+  assert.match(readFileSync("components/PendingBucketPicker.tsx", "utf8"), /Changes and overages need review/);
 });
 
 test("transaction creation blocks a second tap before React can rerender", () => {
@@ -134,4 +136,53 @@ test("compact desktop Activity keeps its hero and feed at intrinsic height", () 
     /flowSupportGridStack:\s*\{[\s\S]*?flexBasis: "auto"/,
   );
   assert.doesNotMatch(desktopActivity, /activityCardStack:\s*\{\s*flex: 0/);
+});
+
+test("Activity shows the Auto-matched receipt only for a confirmed automatic bank payment", () => {
+  const helper = mobileActivity.match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
+  assert.ok(helper);
+  const body = transpileModule(helper, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
+  const isAutoMatched = new Function(body + "\nreturn isAutoMatched;")();
+  const row = { auto_matched: true, source: "plaid", amount: -25, review_status: "matched", review_resolution: "bill" };
+  for (const review_resolution of ["bill", "manual", "goal"]) {
+    assert.equal(isAutoMatched({ ...row, review_resolution }), true);
+  }
+  for (const change of [
+    { auto_matched: false }, { auto_matched: undefined }, { source: "manual" }, { amount: 25 },
+    { pending: true }, { review_status: "needs_review" }, { review_resolution: "transfer" },
+    { deleted_at: "2026-12-01" }, { removed_at: "2026-12-01" },
+  ]) assert.equal(isAutoMatched({ ...row, ...change }), false);
+  assert.equal(isAutoMatched(null), false);
+  assert.match(mobileActivity, /autoMatched: isAutoMatched\(tx\)/);
+  assert.match(mobileActivity, /autoMatched: item\.autoMatched/);
+  assert.match(desktopActivity, /row\.autoMatched \? "Auto-matched"/);
+  assert.match(mobileActivity, /autoMatched \? "Auto-matched to"/);
+  assert.match(mobileActivity, /Undo match to [\s\S]+?handleUnmatchBill\(\)/);
+});
+
+test("Zero Budget separates completed matches from the review count and respects the selected account and month", () => {
+  const helper = mobileActivity.match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
+  const memo = mobileActivity.match(/const inlineAutoMatches = useMemo\(([\s\S]*?\n  }), \[/)?.[1];
+  assert.ok(helper && memo);
+  const code = transpileModule(helper + "\nconst select = " + memo, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
+  const posted = { date: "2027-01-03", amount: -20, auto_matched: true, source: "plaid", review_status: "matched", review_resolution: "goal" };
+  function select(overrides = {}) {
+    const context = {
+      budgetMatchingMonth, matchingMonth: 0, matchingYear: 2027, matchingOnly: true, matchingReady: true,
+      isFeatureLocked: () => false, accountFilter: null, resolveTransactionAccountRef: (row: { ref: string }) => row.ref,
+      transactions: [
+        { ...posted, id: "a", ref: "one" }, { ...posted, id: "b", ref: "two", date: "2027-01-08" },
+        { ...posted, id: "c", ref: null }, { ...posted, id: "d", date: "2026-12-30" },
+        { ...posted, id: "e", auto_matched: false }, { ...posted, id: "f", review_status: "needs_review" },
+      ], ...overrides,
+    };
+    return new Function(...Object.keys(context), code + "\nreturn select().map(row => row.id);")(...Object.values(context));
+  }
+  assert.deepEqual(select(), ["b", "a", "c"]);
+  assert.deepEqual(select({ accountFilter: "one" }), ["a"]);
+  assert.deepEqual(select({ accountFilter: "unassigned" }), ["c"]);
+  assert.deepEqual(select({ matchingOnly: false }), []);
+  assert.deepEqual(select({ matchingReady: false }), []);
+  assert.deepEqual(select({ isFeatureLocked: () => true }), []);
+  assert.match(mobileActivity, /postedCount=\{inlinePostedRows\.length}/);
 });

@@ -158,6 +158,8 @@ import { canonicalConnectedAccounts, isInferredPendingBankHold, pendingPlaidActi
 import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 
 import { type PendingPlanMatch } from "@/lib/pendingPlanMatches";
+import { autoPendingApprovals } from "@/lib/autoPendingApproval";
+import { livePendingMatches, submitPendingApprovals } from "@/lib/autoApprovalRunner";
 import { householdResolutionIsCurrent, loadResolvedHouseholdSelection, PWA_RESUME_STALE_MS, scopedRequestIsCurrent, shouldRefreshPlanOnResume, shouldReleaseBudgetLoading, shouldShowBudgetLoadError } from "@/lib/resumePolicy";
 import {
   householdResolutionChangesCommittedScope,
@@ -2299,6 +2301,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         // the removed daily-close slot during a web hot reload.
         const accountNameReadVersion = ++accountNameVersionRef.current;
         const coreQueryKey = ["budget-core", uid, scope?.householdId ?? "personal", scope?.budgetId ?? "default", "core-v6-planned-account-transfers"] as const;
+        let fetchedLivePlan = false;
         const coreLoad = await withLoadTimeout(
           queryClient.fetchQuery({
             queryKey: coreQueryKey,
@@ -2336,6 +2339,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
                 ]),
                 loadBillDateMoves(uid, scope),
               ]);
+              fetchedLivePlan = true;
               return { results, storedBillDateMoves };
             },
           }),
@@ -2414,7 +2418,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
             errorCode: "unknown_plaid_account",
           }).catch(() => undefined);
         }
-        setPendingPlanMatches((pendingPlanData ?? []).map(normalizePendingPlanMatchRow));
+        setPendingPlanMatches(fetchedLivePlan
+          ? livePendingMatches(pendingPlanData ?? [], uid, scope)
+          : (pendingPlanData ?? []).map(normalizePendingPlanMatchRow));
         setIncomes((iData ?? []).map((i: any) => ({
           ...i,
           amount:         Number(i.amount),
@@ -2676,6 +2682,14 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     })();
   }, [userId, demoMode, loadRetryNonce, resolveHouseholds, hydrateBudgetPlanCache, publishPlannedTransferData, applyHouseholdSelect, loadAllTransactions, refreshDailyCheckingCloses, refreshHouseholdDetails, loadScopedSettings, queryClient, replaceActiveHouseholdScope, settleScopeCoreLoad, updateStartupCoreReadyScopeKey]);
 
+  const refreshPlanAfterReconnect = useCallback(() => {
+    if (!userId || demoMode || loadError || !loaded.current || backgroundRefreshPendingRef.current) return;
+    backgroundRefreshPendingRef.current = true;
+    void queryClient.invalidateQueries({ queryKey: ["budget-core", userId] });
+    setLoadRetryNonce(value => value + 1);
+  }, [demoMode, loadError, queryClient, userId]);
+
+  const attemptedAutoMatches = useRef(new Set<string>());
   const loadBankData = useCallback(async () => {
     if (!user || demoMode) return;
     const requestId = ++bankRefreshRequestRef.current;
@@ -2821,8 +2835,16 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setSettings(mergedSettings);
     }
     const bankDataResults = [billResult, transactionResult, pendingResult, pendingPlanResult, accountResult, connectedAccountResult, settingsResult, plannedTransferResult];
-    if (bankDataResults.every(result => !result.error)) setDataUpdatedAt(new Date().toISOString());
-  }, [user, demoMode, applyHouseholdSelect, householdTimeZone, loadAllTransactions, loadScopedSettings, publishPlannedTransferData]);
+    if (bankDataResults.every(result => !result.error)) {
+      setDataUpdatedAt(new Date().toISOString());
+      // Bank refresh omits overrides, moved dates and bucket balances. Fetch the
+      // complete plan only when this editor has a newly posted assignment.
+      if (canEditHouseholdPlan(scope?.role) && livePendingMatches(pendingPlanResult.data ?? [], uid, scope)
+        .some(link => link.auto_approval_ready && !attemptedAutoMatches.current.has(link.id))) {
+        refreshPlanAfterReconnect();
+      }
+    }
+  }, [user, demoMode, applyHouseholdSelect, householdTimeZone, loadAllTransactions, loadScopedSettings, publishPlannedTransferData, refreshPlanAfterReconnect]);
 
   const refreshBankData = useCallback(async (options?: { savedOnly?: boolean }) => {
     if (!user || demoMode || Platform.OS !== "web" || !loaded.current) return;
@@ -2880,13 +2902,6 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       plaidSyncPromiseRef.current = null;
     }
   }, [user, demoMode, loadBankData, resolveHouseholds]);
-
-  const refreshPlanAfterReconnect = useCallback(() => {
-    if (!userId || demoMode || loadError || !loaded.current || backgroundRefreshPendingRef.current) return;
-    backgroundRefreshPendingRef.current = true;
-    void queryClient.invalidateQueries({ queryKey: ["budget-core", userId] });
-    setLoadRetryNonce(value => value + 1);
-  }, [demoMode, loadError, queryClient, userId]);
 
   useEffect(() => {
     if (!userId || demoMode || loading || !loaded.current) return;
@@ -4811,6 +4826,57 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     })));
   }, [user, demoMode, applyHouseholdSelect, loadAllTransactions]);
 
+  const autoApprovalInFlight = useRef(new Set<number>());
+  const autoApprovalMounted = useRef(false);
+  const [autoRefreshGeneration, setAutoRefreshGeneration] = useState<number | null>(null);
+  useEffect(() => {
+    autoApprovalMounted.current = true;
+    return () => { autoApprovalMounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const householdId = activeHousehold?.householdId, budgetId = activeHousehold?.budgetId;
+    if (!userId || !householdId || !budgetId || demoMode || !canEditHousehold
+      || !startupCoreReady || !accountForecastReady || accountForecastError || !loaded.current
+      || activeSaveOperationsRef.current.size || failedSaveOperationsRef.current.size
+      || knownNetworkStatus() === false) return;
+    const generation = financialScopeGenerationRef.current;
+    const sameScope = () => autoApprovalMounted.current && generation === financialScopeGenerationRef.current
+      && userId === userScopeIdRef.current && userId === financialDataUserIdRef.current
+      && householdId === householdScopeRef.current?.householdId && budgetId === householdScopeRef.current?.budgetId
+      && canEditHouseholdPlan(householdScopeRef.current.role);
+    if (!sameScope() || autoApprovalInFlight.current.has(generation)) return;
+    if (autoRefreshGeneration === generation) {
+      // Reload the authoritative ledger, bills, debt, goals and remaining links
+      // together before evaluating a second purchase in the same bucket.
+      setAutoRefreshGeneration(null);
+      refreshPlanAfterReconnect();
+      return;
+    }
+    if (!pendingPlanMatches.some(link => link.auto_approval_ready && !attemptedAutoMatches.current.has(link.id))) return;
+    const work = autoPendingApprovals({
+      userId, pendingPlanMatches, transactions, pendingBankTransactions, bills, goals, forecastAccounts,
+      getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride,
+    }).filter(({ link }) => !attemptedAutoMatches.current.has(link.id));
+    if (!work.length) return;
+    const saveSequence = saveOperationSequenceRef.current;
+    const loadRequest = loadRequestRef.current;
+    const current = () => sameScope() && saveSequence === saveOperationSequenceRef.current
+      && loadRequest === loadRequestRef.current && knownNetworkStatus() !== false;
+    autoApprovalInFlight.current.add(generation);
+    void submitPendingApprovals(work, { householdId, budgetId }, attemptedAutoMatches.current, current,
+      params => supabase.rpc("auto_approve_pending_match", params))
+      .catch(() => console.warn("Automatic matching could not finish. Check Activity for payments to review."))
+      .finally(() => {
+        autoApprovalInFlight.current.delete(generation);
+        void queryClient.invalidateQueries({ queryKey: ["budget-core", userId, householdId, budgetId] });
+        if (sameScope()) setAutoRefreshGeneration(generation);
+      });
+  }, [userId, activeHousehold, demoMode, canEditHousehold, startupCoreReady, accountForecastReady,
+    accountForecastError, saveStatus, autoRefreshGeneration, refreshPlanAfterReconnect, pendingPlanMatches,
+    transactions, pendingBankTransactions, bills, goals, forecastAccounts, getMonthlyBills,
+    getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride, queryClient]);
+
   const demoBucketPurchaseRestores = useRef(new Map<string, Transaction>());
   const demoBucketReplacements = useRef(new Map<string, { manual: Transaction; bank: Transaction }>());
   // A posted debit can use its own reservation, but never another charge’s.
@@ -5670,6 +5736,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         matched_occurrence_date: undefined,
         match_confidence: undefined,
         match_reason: undefined,
+        auto_matched: false,
         review_status: item.source === "plaid" ? "needs_review" : "legacy_reviewed",
         review_resolution: undefined,
         review_allocations: [],

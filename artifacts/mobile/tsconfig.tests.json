@@ -13,6 +13,7 @@
   },
   "include": [
     "lib/householdNicknames.test.ts",
+    "lib/autoPendingApproval.test.ts",
     "lib/budgetMatching.test.ts",
     "lib/budgetMatchingPanel.test.ts",
     "lib/budgetMatchingPerformance.test.ts",

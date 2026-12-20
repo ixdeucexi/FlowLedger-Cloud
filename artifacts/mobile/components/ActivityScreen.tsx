@@ -145,7 +145,7 @@ import {
 import { exportActivityCsv } from "@/lib/activityCsv";
 import { BudgetMatchingPanel } from "@/components/BudgetMatchingPanel";
 import { ReviewCenter } from "@/components/ReviewCenter";
-import { pendingBucketCandidate, pendingBudgetMatchingRows, postedBudgetMatchingRows, type BudgetMatchingPeriod, type BudgetMatchingTab } from "@/lib/budgetMatching";
+import { budgetMatchingMonth, pendingBucketCandidate, pendingBudgetMatchingRows, postedBudgetMatchingRows, type BudgetMatchingPeriod, type BudgetMatchingTab } from "@/lib/budgetMatching";
 
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -188,11 +188,15 @@ interface ActivityItem {
   accountUnavailable?: boolean;
   pendingMatchLabel?: string;
   awaitingApproval?: boolean;
+  autoMatched?: boolean;
   logoRef?: string | null;
   debtName?: string;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
+
+const PENDING_MATCH_HELP =
+  "FlowLedger automatically approves exact matches when posted payments sync. Changes need your review.";
 
 const MONTH_NAMES_LONG = [
   "January",
@@ -250,6 +254,15 @@ function ActivityRowMoney({
       {balanceLabel ? <Text style={[styles.txBalance, { color: mutedColor, fontSize: balanceSize }]}>{balanceLabel}</Text> : null}
     </View>
   );
+}
+
+function isAutoMatched(tx?: Transaction | null): boolean {
+  return tx?.auto_matched === true
+    && tx.source === "plaid"
+    && tx.review_status === "matched"
+    && !tx.pending && !tx.deleted_at && !tx.removed_at
+    && tx.amount < 0
+    && (tx.review_resolution === "bill" || tx.review_resolution === "manual" || tx.review_resolution === "goal");
 }
 
 function activityItemCountsInCashFlow(
@@ -472,6 +485,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     return account ? accountForecastLabel(account) : ref ? "Account unavailable" : "Unassigned";
   }, [forecastAccountByRef]);
   const activityAccountLabel = useCallback((item: ActivityItem) => item.accountUnavailable ? "Account unavailable" : accountLabel(item.accountRef), [accountLabel]);
+  const [showAutoMatches, setShowAutoMatches] = useState(false);
   const [matchingTab, setMatchingTab] = useState<BudgetMatchingTab>("pending");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
@@ -600,6 +614,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       && row.plaid_transaction_id === openedMatch.plaid_transaction_id
       && row.plaid_account_id === openedMatch.plaid_account_id
       && !row.pending && !row.deleted_at && !row.removed_at && row.amount < 0
+      && (!openedMatch.auto_matched || isAutoMatched(row))
       && (openedMatch.review_status !== "needs_review" || row.review_status === "needs_review")) ?? null;
   }, [openedMatch, transactions]);
   const [changingMatch, setChangingMatch] = useState(false);
@@ -693,11 +708,13 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   }, [user?.id, activeHousehold?.householdId, activeHousehold?.budgetId, demoMode, setMatchTx, setPendingMatchTx]);
   useEffect(() => {
     if (!matchingOnly) return;
+    setShowAutoMatches(false);
+    setMatchTx(null);
     setPendingMatchTx(null);
     setPendingTransactionSource(null);
     setEditModalVisible(false);
     setDetailItem(null);
-  }, [accountFilter, matchingOnly, matchingTab, setPendingMatchTx]);
+  }, [accountFilter, matchingOnly, matchingPeriod?.month, matchingPeriod?.year, matchingTab, setMatchTx, setPendingMatchTx]);
   useBackDismiss(!!detailItem, () => setDetailItem(null));
   useBackDismiss(filterModalVisible, () => setFilterModalVisible(false));
   useBackDismiss(weeklySummaryVisible, () => setWeeklySummaryVisible(false));
@@ -756,6 +773,19 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const inlinePostedRows = useMemo(() => matchingOnly && matchingReady
     ? postedBudgetMatchingRows(transactions, { month: matchingMonth, year: matchingYear }, accountFilter, resolveTransactionAccountRef) : [],
   [accountFilter, matchingMonth, matchingOnly, matchingReady, matchingYear, resolveTransactionAccountRef, transactions]);
+  // Zero Budget replaces the ordinary Activity feed. Keep completed matches
+  // reachable here without adding them to the count of payments needing review.
+  const inlineAutoMatches = useMemo(() => {
+    if (!matchingOnly || !matchingReady || isFeatureLocked("transaction_matching")) return [];
+    const month = budgetMatchingMonth({ month: matchingMonth, year: matchingYear });
+    if (!month) return [];
+    return transactions.filter(row => {
+      if (!isAutoMatched(row) || !row.date.startsWith(`${month}-`)) return false;
+      if (accountFilter === null) return true;
+      const ref = resolveTransactionAccountRef(row);
+      return accountFilter === "unassigned" ? ref === null : ref === accountFilter;
+    }).sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  }, [accountFilter, isFeatureLocked, matchingMonth, matchingOnly, matchingReady, matchingYear, resolveTransactionAccountRef, transactions]);
   const inlineLiveMatches = useMemo(() => activePendingPlanMatches(pendingPlanMatches, pendingBankTransactions), [pendingPlanMatches, pendingBankTransactions]);
   const canAssignBucket = matchingReady && canEditHousehold && !isFeatureLocked("transaction_matching");
   function pendingBucketFor(id: string) {
@@ -896,9 +926,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         detail: isInferredPendingBankHold(pending)
           ? "Estimated from your bank's balance difference. Transaction details are not available yet. Match the charge when it appears."
           : pendingMatch?.target_type === "bucket"
-            ? `Assigned to ${pendingMatch.target_name}. Confirm the final amount after posting.`
+            ? `Assigned to ${pendingMatch.target_name}. ${PENDING_MATCH_HELP}`
           : pendingMatch
-            ? `${pendingMatchStatusLabel(pendingMatch)} for ${pendingMatch.target_name}. It is not paid or counted until the bank posts it.`
+            ? `${pendingMatchStatusLabel(pendingMatch)} for ${pendingMatch.target_name}. ${PENDING_MATCH_HELP}`
             : "Pending at your bank. FlowLedger is showing this as a preview and will not count it until it posts.",
       });
     }
@@ -957,6 +987,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         source,
         editable: true,
         rawTx: tx,
+        autoMatched: isAutoMatched(tx),
         awaitingApproval: linkedIds.has(tx.id) && !!postedPendingApproval(tx, livePendingMatches, forecastAccounts),
         logoRef: matchedBill?.merchant_logo_ref ?? (selectedDebt
           ? activityBills.get(selectedDebt.id)?.merchant_logo_ref : null),
@@ -1510,7 +1541,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     "Confirm posted activity so your plan stays accurate.";
   const pendingAttentionTitle = `${pendingActivityCount} bank ${pendingActivityCount === 1 ? "payment is" : "payments are"} ready to match`;
   const pendingAttentionBody =
-    "Assign a bucket or match a bill, debt, or manual entry. Confirm the final amount when it posts.";
+    `Choose a bucket, bill, debt or manual entry. ${PENDING_MATCH_HELP}`;
   const openFirstUnmatchedPending = () => {
     const pending = unmatchedPendingActivity[0];
     if (!pending) return;
@@ -1644,7 +1675,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       setDetailItem(null);
       privacyAlert(
         "Transaction created",
-        "The charge is reserved in Activity now. When it posts, approve the match to replace this entry and count the charge once.",
+        "This entry reserves the charge. An exact match replaces it automatically on sync so it counts once. Changes need your review.",
       );
       return transactionId;
     }
@@ -1959,10 +1990,14 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             allocation.source === "goal",
         )
       : undefined;
+  const autoMatched = isAutoMatched(matchTx);
   const matchedTargetName =
-    matchedBillForModal?.name ??
-    matchedManualAllocation?.name ??
-    matchedBucketAllocation?.name;
+    matchedBillForModal?.name ||
+    matchedManualAllocation?.name ||
+    matchedBucketAllocation?.name ||
+    (autoMatched
+      ? matchTx?.review_allocations?.find(allocation => allocation.type === "bill")?.name || "your pending choice"
+      : undefined);
   const matchingBankActivity = matchTx?.source === "plaid";
   const forgottenBillDefaults = useMemo<
     AddBillInitialValues | undefined
@@ -2133,7 +2168,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       await matchPendingTransactionToBucket(bucketCandidate.pendingId, goalId);
       if (liveAssignmentScope.current !== assignmentScope) return;
       setPendingMatchTx(null);
-      privacyAlert("Bucket assigned", `Confirm the final amount in ${option.name} when this charge posts.`);
+      privacyAlert("Bucket assigned", bucketCandidate.amount > option.available + 0.005
+        ? `This charge exceeds the amount available in ${option.name}. Review the extra amount when it posts.`
+        : `Assigned to ${option.name}. ${PENDING_MATCH_HELP}`);
     } catch (error) {
       if (liveAssignmentScope.current === assignmentScope) {
         privacyFormError("Could not assign bucket", error instanceof Error ? error.message : "Please try again.");
@@ -2162,7 +2199,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       setDetailItem(null);
       privacyAlert(
         "Payment pending",
-        `${option.name} will not show overdue while this bank charge is pending. Confirm it after it posts.`,
+        `${option.name} won’t show as overdue while this payment is pending. ${PENDING_MATCH_HELP}`,
       );
     } catch (error) {
       privacyFormError(
@@ -2190,7 +2227,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       setDetailItem(null);
       privacyAlert(
         "Payment pending",
-        `${option.name} is linked to this pending charge. It will be replaced by the bank-backed Activity entry after the charge posts and you confirm it.`,
+        `${option.name} stays in your plan until the bank payment replaces it. ${PENDING_MATCH_HELP}`,
       );
     } catch (error) {
       privacyFormError(
@@ -3157,7 +3194,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                       ? "This balance hold is an estimate, not an individual bank charge. Transaction details must arrive before it can be matched."
                       : detailItem.pending
                         ? isExpense
-                          ? "This is a bank preview. A temporary match can connect it to a bill or manual Activity entry, but the bank charge is not counted until it posts."
+                          ? "You can match this charge now. Your bank payment will count once it posts."
                           : "This is a bank deposit preview. It is not counted until it posts."
                         : detailItem.source === "income"
                           ? "Edit this entry by updating your income in More → Income Sources."
@@ -3640,7 +3677,45 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           ready={matchingReady}
           canAssignBucket={canAssignBucket}
           canEdit={canEditHousehold}
-          accountPicker={renderAccountFilter()}
+          accountPicker={<>
+            {renderAccountFilter()}
+            {inlineAutoMatches.length > 0 ? <View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Auto-matched (${inlineAutoMatches.length})`}
+                accessibilityState={{ expanded: showAutoMatches }}
+                onPress={() => setShowAutoMatches(open => !open)}
+                style={[styles.matchRow, { backgroundColor: c.success + "12", borderColor: c.success + "44", marginBottom: 0 }]}
+              >
+                <Feather name="check-circle" size={19} color={c.success} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.matchRowTitle, { color: c.foreground }]}>Auto-matched ({inlineAutoMatches.length})</Text>
+                  <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>
+                    {canEditHousehold ? "View details or undo a match" : "View details"}
+                  </Text>
+                </View>
+                <Feather name={showAutoMatches ? "chevron-up" : "chevron-down"} size={16} color={c.mutedForeground} />
+              </Pressable>
+              {showAutoMatches && inlineAutoMatches.map(row => {
+                const name = transactionName(row);
+                const ref = resolveTransactionAccountRef(row);
+                const detail = `−$${formatActivityMoney(row.amount)} · ${formatDate(row.date)} · ${ref ? accountLabel(ref) : "Account unavailable"}`;
+                return <Pressable
+                  key={row.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Auto-matched payment, ${name}, ${detail}`}
+                  onPress={() => setMatchTx(row)}
+                  style={[styles.matchRow, { borderColor: c.border, marginTop: 8, marginBottom: 0 }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.matchRowTitle, { color: c.foreground }]}>{name}</Text>
+                    <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>{detail}</Text>
+                  </View>
+                  <Feather name="chevron-right" size={16} color={c.mutedForeground} />
+                </Pressable>;
+              })}
+            </View> : null}
+          </>}
           pending={inlinePendingRows.map(row => {
             const ref = transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts);
             const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === row.plaid_transaction_id);
@@ -3682,6 +3757,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             editable: item.editable,
             pending: item.pending,
             awaitingApproval: item.awaitingApproval,
+            autoMatched: item.autoMatched,
             detail: item.detail,
             note: item.rawTx?.note,
             debtName: item.debtName,
@@ -3791,13 +3867,17 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   : "Deposit pending"
               : item.awaitingApproval
                 ? "Awaiting approval"
+              : item.autoMatched
+                ? item.debtName ? `Auto-matched · Applied to ${item.debtName}` : "Auto-matched"
               : needsIncomeReview
                 ? "Needs review"
                 : item.debtName
                   ? `Applied to ${item.debtName}`
                   : null;
             const statusColor =
-              item.pending || needsIncomeReview || item.awaitingApproval ? c.warning : c.primary;
+              item.pending || needsIncomeReview || item.awaitingApproval
+                ? c.warning
+                : item.autoMatched ? c.success : c.primary;
             const runningBalance = runningBalanceById.get(item.id);
             const balanceLabel = runningBalance == null
               ? undefined
@@ -3877,7 +3957,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 />
                 <Feather
                   name={
-                    needsIncomeReview || item.awaitingApproval || !item.editable
+                    needsIncomeReview || item.awaitingApproval || item.autoMatched || !item.editable
                       ? "chevron-right"
                       : "edit-2"
                   }
@@ -3990,8 +4070,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                       ]}
                     >
                       {selectedPendingPlanMatch.target_type === "manual"
-                        ? "The manual entry stays in your plan until this posts. FlowLedger will then ask you to replace it with the bank-backed entry."
-                        : "Not paid or counted yet. FlowLedger will ask you to confirm when it posts."}
+                        ? "Your entry stays in your plan until the bank payment replaces it. "
+                        : "This payment hasn’t posted yet. "}
+                      {PENDING_MATCH_HELP}
                     </Text>
                   </View>
                 </View>
@@ -4018,7 +4099,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               ) : (
               <>
                 <Text style={[styles.matchIntro, { color: c.mutedForeground }]}>
-                  Assign this payment to an existing bucket, match a planned entry, or create a transaction.
+                  Choose a bucket, match a planned entry, or create a transaction. {PENDING_MATCH_HELP}
                 </Text>
                 {renderPendingBucketAction(pendingMatchTx)}
                 {renderMatchingAccountContext(pendingSourceAccountRef, showOtherPendingAccounts, setShowOtherPendingAccounts)}
@@ -4296,7 +4377,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             </View>
 
             {matchedTargetName ? (
-              <View style={styles.matchBody}>
+              <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={styles.matchBody} showsVerticalScrollIndicator={isDesktop}>
                 <View
                   style={[
                     styles.matchedCard,
@@ -4311,7 +4392,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     <Text
                       style={[styles.matchRowTitle, { color: c.foreground }]}
                     >
-                      Matched to {matchedTargetName}
+                      {autoMatched ? "Auto-matched to" : "Matched to"} {matchedTargetName}
                     </Text>
                     <Text
                       style={[
@@ -4319,7 +4400,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                         { color: c.mutedForeground },
                       ]}
                     >
-                      Replaces the planned item.
+                      {autoMatched
+                        ? canEditHousehold
+                          ? "The posted payment matched your pending choice. Undo returns it to review."
+                          : "The posted payment matched a pending choice. A household editor can undo it."
+                        : "Replaces the planned item."}
                     </Text>
                   </View>
                 </View>
@@ -4332,7 +4417,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     styles.unmatchButton,
                     {
                       borderColor: c.destructive,
-                      opacity: savingMatch ? 0.55 : 1,
+                      opacity: savingMatch || !canEditHousehold ? 0.55 : 1,
                     },
                   ]}
                 >
@@ -4342,7 +4427,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     {savingMatch ? "Updating…" : "Undo match"}
                   </Text>
                 </Pressable>
-              </View>
+              </ScrollView>
             ) : approval && matchTx && approvalType ? (
               <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={isDesktop}>
                 <PostedApprovalCard
@@ -4666,7 +4751,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               </Pressable>
             ) : null}
 
-            {!approval ? <Pressable
+            {!approval && canEditHousehold && !matchingOnly ? <Pressable
               accessibilityRole="button"
               accessibilityLabel={
                 matchingBankActivity

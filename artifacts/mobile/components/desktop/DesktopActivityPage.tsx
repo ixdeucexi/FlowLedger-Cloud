@@ -44,6 +44,7 @@ export type DesktopActivityRow = {
   editable: boolean;
   pending?: boolean;
   awaitingApproval?: boolean;
+  autoMatched?: boolean;
   countsInCashFlow: boolean;
   detail?: string;
   accountName?: string;
@@ -620,7 +621,7 @@ export function DesktopActivityPage({
                     <Pressable
                       key={row.id}
                       accessibilityRole="button"
-                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.awaitingApproval ? ", awaiting approval" : ""}`}
+                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
@@ -686,11 +687,14 @@ export function DesktopActivityPage({
                       <View style={styles.colType}>
                         <StatusBadge
                           label={
-                            row.pending ? "Pending" : row.awaitingApproval ? "To approve" : sourceLabel(row.source)
+                            row.pending ? "Pending" : row.awaitingApproval ? "To approve"
+                              : row.autoMatched ? "Auto-matched" : sourceLabel(row.source)
                           }
                           tone={
                             row.pending || row.awaitingApproval
                               ? "amber"
+                              : row.autoMatched
+                                ? "green"
                               : row.source === "transfer"
                                 ? "blue"
                                 : row.amount >= 0
@@ -701,7 +705,7 @@ export function DesktopActivityPage({
                       </View>
                       <View style={styles.colAction}>
                         <Feather
-                          name={row.editable ? "edit-2" : "chevron-right"}
+                          name={row.editable && !row.autoMatched ? "edit-2" : "chevron-right"}
                           size={14}
                           color={palette.muted}
                         />

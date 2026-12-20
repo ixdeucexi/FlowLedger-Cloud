@@ -34,8 +34,10 @@ test("manual choices retain canonical same-month and eligibility exclusions", ()
   assert.deepEqual(pendingMatchesForKind("manual", ranked, manual, []).map(item => [item.billId, item.targetType]), [["ok", "manual"]]);
 });
 const source = () => readFileSync("components/ActivityScreen.tsx", "utf8");
+const pendingMatchHelp = source().match(/const PENDING_MATCH_HELP =\s*"([^"]+)"/)?.[1];
 function extract(start: string, end: string, bindings: Record<string, unknown>) {
   bindings = revealedPrivacyBindings({
+    PENDING_MATCH_HELP: pendingMatchHelp,
     isInferredPendingBankHold, canEditHousehold: true,
     pendingSourceAccountRef: "bank:11111111-1111-4111-8111-111111111111",
     setShowOtherPendingAccounts: () => {},
@@ -60,17 +62,18 @@ test("every open/close/different pending payment synchronously clears chooser ty
 });
 test("debt and manual candidate clicks call their existing persistence handlers only on explicit action", async () => {
   for (const manual of [false, true]) {
-    const calls: unknown[][] = []; const state: unknown[] = [];
+    const calls: unknown[][] = []; const state: unknown[] = []; const notices: string[] = [];
     const fn = extract(manual ? "handleMatchPendingManual" : "handleMatchPendingBill", manual ? "openPendingTransactionCreator" : "handleMatchPendingManual", {
       pendingMatchTx: { plaid_transaction_id: "pending", transaction_date: "2026-10-22" }, savingMatch: false,
       pendingBillMatchOptions: ranked, pendingManualMatchOptions: ranked,
       setSavingMatch: (v: unknown) => state.push(v), setPendingMatchTx: () => {}, setDetailItem: () => {},
       matchPendingTransactionToBill: async (...args: unknown[]) => { calls.push(args); }, matchPendingTransactionToManual: async (...args: unknown[]) => { calls.push(args); },
-      Alert: { alert() {} }, showFormError() {},
+      privacyAlert: (_title: string, message: string) => notices.push(message), showFormError() {},
     });
     assert.equal(calls.length, 0); await fn("missing"); assert.equal(calls.length, 0);
     await fn("card"); assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(0,2), ["pending", "card"]);
     assert.deepEqual(state, [true,false]);
+    assert.match(notices[0], /automatically approves exact matches.*Changes need your review/);
     if (!manual) assert.equal(calls[0][2], "2026-10-23");
   }
 });
@@ -452,4 +455,28 @@ test("manual approval uses the bank date and the remaining manual amount without
     transactionId: "posted", resolution: "manual", targetId: "entry", occurrenceDate: "2027-01-04",
     plannedAmount: 100, settlement,
   })));
+});
+
+test("Activity undo sends all three auto-match types back through reconciliation, including a spent bucket", async () => {
+  for (const review_resolution of ["bill", "manual", "goal"]) {
+    const events: string[] = [];
+    const undo = (overrides = {}) => extract("handleUnmatchBill", "openExtraPaymentEditor", {
+      matchTx: { id: "posted", review_status: "matched", review_resolution, auto_matched: true },
+      savingMatch: false,
+      setSavingMatch: (value: boolean) => events.push(value ? "start" : "finish"),
+      removeReviewSurplusFunding: async (id: string) => events.push("surplus " + id),
+      undoTransactionReconciliation: async (id: string) => events.push("undo " + id),
+      unmatchTransactionFromBill: async () => assert.fail("wrong undo route"),
+      setMatchTx: (value: unknown) => { assert.equal(value, null); events.push("close"); },
+      ...overrides,
+    });
+    await undo({ canEditHousehold: false })();
+    await undo({ savingMatch: true })();
+    await undo({ matchTx: null })();
+    assert.deepEqual(events, []);
+    await undo()();
+    assert.deepEqual(events, [
+      "start", ...(review_resolution === "bill" ? ["surplus posted"] : []), "undo posted", "close", "finish",
+    ]);
+  }
 });
