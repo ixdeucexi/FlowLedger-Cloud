@@ -51,6 +51,7 @@ test("default on, persisted off, observable shared setting and persisted Undo", 
   assert.equal(store.getSnapshot().ready, false);
   await store.hydrate();
   assert.equal(store.getSnapshot().enabled, true);
+  assert.equal(store.getSnapshot().explicitlyEnabled, false);
   assert.equal(await store.setEnabled(false), true);
   assert.equal(store.getSnapshot().enabled, false);
   const reopened = make();
@@ -58,6 +59,7 @@ test("default on, persisted off, observable shared setting and persisted Undo", 
   assert.equal(reopened.getSnapshot().enabled, false);
   assert.equal(await store.setEnabled(true), true);
   assert.equal(saved.floLauncherEnabled, true);
+  assert.equal(store.getSnapshot().explicitlyEnabled, true);
   assert.ok(notifications >= 5);
   unsubscribe();
 });

@@ -29,14 +29,13 @@ export function CommandPlusButton({
         {
           width: size,
           height: size,
-          borderRadius: Math.round(size * 0.35),
+          borderRadius: size / 2,
           opacity: pressed ? 0.82 : 1,
           backgroundColor: c.primary,
-          borderColor: c.primary + "88",
           shadowColor: c.primary,
-          shadowOffset: { width: 0, height: 10 },
-          shadowOpacity: 0.52,
-          shadowRadius: 22,
+          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: 0.17,
+          shadowRadius: 10,
         },
       ]}
     >
@@ -49,7 +48,6 @@ const styles = StyleSheet.create({
   button: {
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    elevation: 12,
+    elevation: 4,
   },
 });

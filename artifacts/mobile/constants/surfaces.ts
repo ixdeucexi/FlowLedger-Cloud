@@ -1,6 +1,6 @@
 export const surfaceTokens = {
   light: {
-    standard: "rgba(255,255,255,0.98)",
+    standard: "#ffffff",
     elevated: "#ffffff",
     glass: "rgba(255,255,255,0.92)",
     overlay: "rgba(255,255,255,0.985)",

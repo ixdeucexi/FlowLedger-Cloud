@@ -1,10 +1,12 @@
+import { floContext } from "@/components/FloLauncher";
+import { FlowWordmark } from "@/components/FlowWordmark";
 import { MoneyPrivacyToggle } from "@/components/privacy/MoneyPrivacyControls";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { useThemeMode } from "@/context/ThemeContext";
 import Feather from "@expo/vector-icons/Feather";
 import { useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import { ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 
 import {
   desktopPalette as palette,
@@ -17,25 +19,55 @@ import { useColors } from "@/hooks/useColors";
 import {
   desktopTabsForPlanning,
   isDesktopPlanningTabActive,
-  type DesktopPlanningTabName,
+  type DesktopPlanningTab,
 } from "@/lib/appTabs";
 import { readInterfacePreferences, updateInterfacePreferences } from "@/lib/interfacePreferences";
 
 type FeatherName = React.ComponentProps<typeof Feather>["name"];
 
-type NavigationItem = {
+function SidebarLink({
+  label, icon, active, collapsed, compact, onPress,
+}: {
   label: string;
   icon: FeatherName;
-  pathname: string;
-  tab: DesktopPlanningTabName;
-  view?: "bills" | "debt";
-};
+  active: boolean;
+  collapsed: boolean;
+  compact: boolean;
+  onPress: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      style={({ pressed }) => [
+        styles.navItem,
+        compact && styles.navItemCompact,
+        collapsed && styles.navItemCollapsed,
+        hovered && styles.navItemHovered,
+        active && styles.navItemActive,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Feather name={icon} size={20} color={active ? palette.purpleDark : palette.textSecondary} />
+      {!collapsed ? (
+        <Text style={[styles.navLabel, active && styles.navLabelActive]}>
+          {label}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
 
 export function DesktopChrome({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const params = useGlobalSearchParams<{ view?: string }>();
-  const { width } = useWindowDimensions();
+  const params = useGlobalSearchParams<{ view?: string; section?: string }>();
+  const { width, height } = useWindowDimensions();
   const { signOut, user } = useAuth();
   const { activeHousehold, settings } = useBudget();
   const colors = useColors();
@@ -58,19 +90,35 @@ export function DesktopChrome({ children }: { children: React.ReactNode }) {
     return () => { active = false; };
   }, [preferenceScope?.householdId, preferenceScope?.userId]);
 
-  const navigation = useMemo<NavigationItem[]>(
-    () =>
-      desktopTabsForPlanning(settings.zeroBasedBudgetEnabled).map((tab) => ({
-        label: tab.title,
-        icon: tab.icon as FeatherName,
-        pathname: tab.pathname,
-        tab: tab.name,
-        view: tab.view,
-      })),
+  const navigation = useMemo(
+    () => desktopTabsForPlanning(settings.zeroBasedBudgetEnabled),
     [settings.zeroBasedBudgetEnabled],
   );
   const isCollapsed = collapsed;
-  const sidebarWidth = isCollapsed ? 76 : 244;
+  const sidebarWidth = isCollapsed ? 76 : 232;
+  const compact = height < 940;
+  const short = height < 800;
+  const layout = { collapsed, compact };
+  const savingsActive = isDesktopPlanningTabActive("more", pathname, null) && params.section === "goals";
+
+  const renderTab = (tab: DesktopPlanningTab) => (
+    <SidebarLink
+      key={tab.name}
+      {...layout}
+      label={tab.title}
+      icon={tab.name === "index" ? "grid" : tab.icon as FeatherName}
+      active={!savingsActive && isDesktopPlanningTabActive(tab.name, pathname, params.view ?? null)}
+      onPress={() => {
+        if (tab.name === "more" && savingsActive) {
+          router.push({ pathname: "/(tabs)/more", params: { section: "" } });
+        } else {
+          router.push(tab.view
+            ? { pathname: tab.pathname, params: { view: tab.view } } as never
+            : tab.pathname as never);
+        }
+      }}
+    />
+  );
 
   const toggleSidebar = () => {
     const next = !collapsed;
@@ -91,25 +139,51 @@ export function DesktopChrome({ children }: { children: React.ReactNode }) {
       ]}
     >
       <View style={[styles.sidebar, { width: sidebarWidth }]}>
-        <View style={[styles.brand, isCollapsed && styles.brandCollapsed]}>
-          <Image
-            accessibilityLabel="FlowLedger Algo logo"
-            resizeMode="contain"
-            source={require("../../assets/images/startup_f_transparent.png")}
-            style={styles.logo}
-          />
-          {!isCollapsed ? (
-            <Text style={styles.brandName} numberOfLines={1}>
-              FlowLedger <Text style={styles.brandAccent}>Algo</Text>
-            </Text>
-          ) : null}
-        </View>
+        <Pressable
+          accessibilityLabel="FlowLedger home"
+          accessibilityRole="link"
+          onPress={() => router.push("/(tabs)")}
+          style={[styles.brand, compact && styles.brandCompact, short && styles.brandShort, isCollapsed && styles.brandCollapsed]}
+        >
+          <FlowWordmark iconOnly={isCollapsed} />
+        </Pressable>
 
         <ScrollView
           style={styles.navScroll}
-          contentContainerStyle={styles.navContent}
-          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.navContent,
+            isCollapsed && styles.navContentCollapsed,
+            compact && styles.navContentCompact,
+            short && styles.navContentShort,
+          ]}
         >
+          {navigation.filter(tab => tab.name !== "reports" && tab.name !== "more").map(renderTab)}
+          <View style={[styles.divider, compact && styles.dividerCompact]} />
+          {!isCollapsed ? <Text style={styles.navEyebrow}>Planning</Text> : null}
+          <SidebarLink
+            {...layout}
+            label="Savings"
+            icon="target"
+            active={savingsActive}
+            onPress={() => router.push({ pathname: "/(tabs)/more", params: { section: "goals" } })}
+          />
+          <SidebarLink
+            {...layout}
+            label="Simulator"
+            icon="sliders"
+            active={pathname === "/plan-simulator"}
+            onPress={() => router.push("/plan-simulator")}
+          />
+          {navigation.filter(tab => tab.name === "reports").map(renderTab)}
+          <SidebarLink
+            {...layout}
+            label="Ask Flo"
+            icon="message-circle"
+            active={pathname === "/flo"}
+            onPress={() => router.push({ pathname: "/(tabs)/flo", params: { sourceRoute: pathname, entityType: floContext(pathname).entityType } })}
+          />
+
+          <View style={styles.spacer} />
           <View style={[styles.discoveryActions, isCollapsed && styles.discoveryActionsCollapsed]}>
             <Pressable
               accessibilityRole="button"
@@ -147,61 +221,13 @@ export function DesktopChrome({ children }: { children: React.ReactNode }) {
               </Pressable>
             </View>
           </View>
-          <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}><MoneyPrivacyToggle label={!isCollapsed} /></View>
-          {!isCollapsed ? <Text style={styles.navEyebrow}>Workspace</Text> : null}
-          {navigation.map((item) => {
-            const active = isDesktopPlanningTabActive(item.tab, pathname, params.view ?? null);
-            return (
-              <Pressable
-                key={item.tab}
-                accessibilityRole="link"
-                accessibilityLabel={item.label}
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  router.push(item.view
-                    ? { pathname: item.pathname, params: { view: item.view } } as never
-                    : item.pathname as never);
-                }}
-                style={({ pressed }) => [
-                  styles.navItem,
-                  isCollapsed && styles.navItemCollapsed,
-                  active && styles.navItemActive,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View style={[styles.activeRail, !active && styles.activeRailInactive]} />
-                <View style={[styles.navIcon, active && styles.navIconActive]}>
-                  <Feather
-                    name={item.icon}
-                    size={18}
-                    color={active ? palette.purple : palette.muted}
-                  />
-                </View>
-                {!isCollapsed ? (
-                  <Text
-                    style={[styles.navLabel, active && styles.navLabelActive]}
-                  >
-                    {item.label}
-                  </Text>
-                ) : null}
-              </Pressable>
-            );
-          })}
-
-          {!isCollapsed ? (
-            <View style={styles.promoCard}>
-              <View style={styles.promoIcon}>
-                <Feather name="trending-up" size={16} color={palette.purple} />
-              </View>
-              <Text style={styles.promoTitle}>Your plan, one clear flow</Text>
-              <Text style={styles.promoCopy}>
-                Desktop and PWA share the same money, calculations, and plan.
-              </Text>
-            </View>
-          ) : null}
+          <MoneyPrivacyToggle label={!isCollapsed} />
         </ScrollView>
 
-        <View style={styles.sidebarFooter}>
+        <View style={[styles.settingsRow, isCollapsed && styles.navContentCollapsed]}>
+          {navigation.filter(tab => tab.name === "more").map(renderTab)}
+        </View>
+        <View style={[styles.sidebarFooter, short && styles.sidebarFooterShort, isCollapsed && styles.sidebarFooterCollapsed]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Sign out"
@@ -234,9 +260,6 @@ export function DesktopChrome({ children }: { children: React.ReactNode }) {
               size={18}
               color={palette.muted}
             />
-            {!isCollapsed ? (
-              <Text style={styles.footerText}>Collapse sidebar</Text>
-            ) : null}
           </Pressable>
         </View>
       </View>
@@ -259,26 +282,23 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   brand: {
-    minHeight: 78,
-    paddingHorizontal: 17,
+    height: 106,
+    paddingHorizontal: 26,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.borderSoft,
   },
+  brandCompact: { height: 86 },
+  brandShort: { height: 62 },
   brandCollapsed: { justifyContent: "center", paddingHorizontal: 0 },
-  logo: { width: 34, height: 34 },
-  brandName: {
-    color: palette.text,
-    fontSize: 19,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.5,
-  },
-  brandAccent: { color: palette.purple },
-  navScroll: { flex: 1 },
-  navContent: { padding: 12, gap: 5 },
-  discoveryActions: { gap: 7, marginBottom: 10 },
+  navScroll: { flex: 1, minHeight: 0 },
+  navContent: { flexGrow: 1, paddingHorizontal: 17, paddingVertical: 6, gap: 6 },
+  navContentCollapsed: { paddingHorizontal: 12 },
+  navContentCompact: { gap: 4 },
+  navContentShort: { gap: 2, paddingVertical: 3 },
+  divider: { height: 1, backgroundColor: palette.border, marginVertical: 14 },
+  dividerCompact: { marginVertical: 8 },
+  spacer: { minHeight: 6, flex: 1 },
+  discoveryActions: { gap: 7 },
   discoveryActionsCollapsed: { alignItems: "center" },
   discoveryButton: { minHeight: 42, borderWidth: 1, borderColor: palette.border, borderRadius: 11, backgroundColor: palette.surfaceMuted, paddingHorizontal: 11, flexDirection: "row", alignItems: "center", gap: 9 },
   discoveryButtonCollapsed: { width: 48, justifyContent: "center", paddingHorizontal: 0 },
@@ -286,52 +306,34 @@ const styles = StyleSheet.create({
   discoveryShortcut: { color: palette.faint, fontFamily: "Inter_700Bold", fontSize: 12 },
   discoverySecondaryRow: { flexDirection: "row", gap: 7 },
   discoverySecondaryColumn: { flexDirection: "column" },
-  discoverySmallButton: { flex: 1, minHeight: 38, borderWidth: 1, borderColor: palette.borderSoft, borderRadius: 10, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  discoverySmallButton: { flex: 1, minHeight: 38, borderWidth: 1, borderColor: palette.border, borderRadius: 10, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
   discoverySmallButtonCollapsed: { width: 48, flex: 0, paddingHorizontal: 0 },
   discoverySmallText: { color: palette.muted, fontFamily: "Inter_600SemiBold", fontSize: 11 },
   notificationDot: { position: "absolute", right: -4, top: -4, width: 7, height: 7, borderRadius: 4, backgroundColor: palette.red },
   notificationBadge: { minWidth: 19, height: 19, borderRadius: 10, backgroundColor: palette.red, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   notificationBadgeText: { color: "#ffffff", fontFamily: "Inter_800ExtraBold", fontSize: 9 },
   navEyebrow: {
-    color: palette.faint,
+    color: palette.muted,
     fontSize: 11,
     fontFamily: "Inter_700Bold",
-    letterSpacing: 1.7,
+    letterSpacing: 1.3,
     textTransform: "uppercase",
-    paddingHorizontal: 10,
-    paddingTop: 8,
-    paddingBottom: 4,
+    paddingHorizontal: 16,
+    paddingTop: 3,
+    paddingBottom: 7,
   },
   navItem: {
-    minHeight: 46,
-    borderRadius: 11,
-    paddingHorizontal: 10,
+    minHeight: 47,
+    borderRadius: 12,
+    paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    position: "relative",
-    overflow: "hidden",
+    gap: 14,
   },
+  navItemCompact: { minHeight: 41 },
   navItemCollapsed: { justifyContent: "center", paddingHorizontal: 0 },
+  navItemHovered: { backgroundColor: palette.surfaceMuted },
   navItemActive: { backgroundColor: palette.purpleSoft },
-  activeRail: {
-    position: "absolute",
-    left: 0,
-    top: 9,
-    bottom: 9,
-    width: 3,
-    borderRadius: 2,
-    backgroundColor: palette.purple,
-  },
-  activeRailInactive: { opacity: 0 },
-  navIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  navIconActive: { backgroundColor: palette.surface },
   navLabel: {
     flex: 1,
     minWidth: 0,
@@ -343,43 +345,22 @@ const styles = StyleSheet.create({
     color: palette.purpleDark,
     fontFamily: "Inter_700Bold",
   },
-  promoCard: {
-    marginTop: 20,
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderRadius: 14,
-    backgroundColor: palette.surfaceMuted,
-    padding: 14,
-  },
-  promoIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: palette.purpleSoft,
-    marginBottom: 12,
-  },
-  promoTitle: {
-    color: palette.text,
-    fontSize: 14,
-    lineHeight: 19,
-    fontFamily: "Inter_700Bold",
-  },
-  promoCopy: {
-    color: palette.muted,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 5,
-  },
+  settingsRow: { paddingHorizontal: 17, paddingBottom: 4 },
   sidebarFooter: {
-    padding: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+    paddingHorizontal: 18,
     borderTopWidth: 1,
-    borderTopColor: palette.borderSoft,
+    borderTopColor: palette.border,
     gap: 3,
   },
+  sidebarFooterShort: { paddingVertical: 6 },
+  sidebarFooterCollapsed: { flexDirection: "column", paddingHorizontal: 0 },
   footerButton: {
     minHeight: 40,
+    minWidth: 40,
     borderRadius: 10,
     paddingHorizontal: 10,
     flexDirection: "row",

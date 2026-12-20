@@ -1,11 +1,10 @@
 import { formatCalendarBalance, formatCompactCalendarAmount } from "@/lib/forecastDisplay";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "expo-router";
+import React, { useMemo, useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
 
-import { AddBillModal, type AddBillInitialValues } from "@/components/AddBillModal";
 import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import {
@@ -34,7 +33,6 @@ import { dateOnlyToLocalDate, localDateString } from "@/lib/dateLabels";
 import { billCalendarEntries, buildDesktopBillSchedule, isoDate, type DesktopBillRow as BillRow } from "@/lib/desktopBillSchedule";
 import { formatCountStatus } from "@/lib/settingsHub";
 import { useLocalDay } from "@/hooks/useLocalDay";
-import type { BillEditableBaseline, BillEditableField } from "@/lib/billEditPersistence";
 
 const MONTHS = [
   "January",
@@ -108,19 +106,14 @@ function nextOccurrenceFor(
   return null;
 }
 
-export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDraft }: {
-  subscriptionDraft?: AddBillInitialValues;
-  onCloseSubscriptionDraft?: () => void;
-} = {}) {
-  const params = useLocalSearchParams<{ view?: string; debtId?: string }>();
+export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
+  isDebt: boolean;
+  openBill: (bill: Bill | null) => void;
+  overdueAlerts: React.ReactNode;
+}) {
   const router = useRouter();
   const {
     bills,
-    addBill,
-    updateBill,
-    stopFutureBill,
-    deleteBill,
-    deleteBillMistake,
     getMonthlyBills,
     getBillOccurrencesInMonth,
     getBillOccurrenceAmount,
@@ -129,16 +122,9 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
     getPaidAmount,
     getDebtPlanForMonth,
   } = useBudget();
-  const isDebt = params.view === "debt";
   const localDay = useLocalDay();
   const now = useMemo(() => new Date(`${localDay}T12:00:00`), [localDay]);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editingBill, setEditingBill] = useState<Bill | null>(null);
-  useEffect(() => {
-    if (!subscriptionDraft) return;
-    setEditingBill(null);
-    setModalVisible(true);
-  }, [subscriptionDraft]);
+  const [debtSearch, setDebtSearch] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All Categories");
   const [statusFilter, setStatusFilter] = useState("All Status");
@@ -149,15 +135,6 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
   );
   const [selectedCalendar, setCalendarCursor] = useState<{ month: number; year: number } | null>(null);
   const calendarCursor = selectedCalendar ?? { month: now.getMonth(), year: now.getFullYear() };
-
-  useEffect(() => {
-    if (!params.debtId) return;
-    const debt = bills.find((bill) => bill.id === params.debtId && bill.is_debt);
-    if (!debt) return;
-    setEditingBill(debt);
-    setModalVisible(true);
-    router.setParams({ debtId: "", view: "debt" } as never);
-  }, [bills, params.debtId, router]);
 
   const debtBills = useMemo(
     () => bills.filter((bill) => bill.is_debt),
@@ -208,28 +185,6 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
     );
   }, [categoryFilter, search, showPaid, statusFilter, tableRows]);
 
-  const openBill = useCallback((bill: Bill | null) => {
-    setEditingBill(bill);
-    setModalVisible(true);
-  }, []);
-
-  const saveBill = useCallback(
-    (
-      data: Omit<Bill, "id" | "created_at"> | Bill,
-      dirtyFields?: readonly BillEditableField[],
-      baseline?: BillEditableBaseline,
-    ) => {
-      if ("id" in data) return updateBill(data, dirtyFields ?? [], baseline);
-      return addBill(data);
-    },
-    [addBill, updateBill],
-  );
-  const resumeBill = useCallback(async (id: string) => {
-    const bill = bills.find((item) => item.id === id);
-    if (!bill) return;
-    await updateBill({ ...bill, end_date: undefined }, ["end_date"]);
-  }, [bills, updateBill]);
-
   const nextCategoryFilter = () => {
     const options = ["All Categories", ...categories];
     setCategoryFilter(
@@ -251,11 +206,12 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator
       >
+        {overdueAlerts}
         {isDebt ? (
           <DebtsDesktop
             bills={debtBills}
-            search={search}
-            onSearch={setSearch}
+            search={debtSearch}
+            onSearch={setDebtSearch}
             sort={debtSort}
             onSort={setDebtSort}
             onAdd={() => openBill(null)}
@@ -403,22 +359,6 @@ export function DesktopBillsDebtsPage({ subscriptionDraft, onCloseSubscriptionDr
           </DesktopPage>
         )}
       </ScrollView>
-      <AddBillModal
-        visible={modalVisible}
-        onClose={() => {
-          setModalVisible(false);
-          setEditingBill(null);
-          onCloseSubscriptionDraft?.();
-        }}
-        onSave={saveBill}
-        onDelete={deleteBill}
-        onStopFuture={stopFutureBill}
-        onResume={resumeBill}
-        onDeleteMistake={deleteBillMistake}
-        editBill={editingBill}
-        forceDebt={isDebt}
-        initialValues={subscriptionDraft}
-      />
     </View>
   );
 }

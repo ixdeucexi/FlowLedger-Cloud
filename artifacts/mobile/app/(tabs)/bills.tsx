@@ -2,9 +2,9 @@ import { usePrivacyAlerts } from "@/hooks/usePrivacyAlerts";
 import { PrivacyPressable as Pressable, PrivacyTextInput as TextInput, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 ﻿import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "@/lib/haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Platform, FlatList, StyleSheet } from "react-native";
+import { ActivityIndicator, Modal, Platform, FlatList, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AddBillModal, type AddBillInitialValues } from "@/components/AddBillModal";
@@ -12,11 +12,11 @@ import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { DesktopBillsDebtsPage } from "@/components/desktop/DesktopBillsDebtsPage";
+import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
 import { PlanFeatureGate } from "@/components/PlanFeatureGate";
-import colors from "@/constants/colors";
 import type { Bill } from "@/context/BudgetContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useAuth } from "@/context/AuthContext";
@@ -66,6 +66,25 @@ const CAT_COLORS: Record<string, string> = {
   Other: "#94a3b8",
 };
 
+const CATEGORY_ICONS: Partial<Record<string, React.ComponentProps<typeof Feather>["name"]>> = {
+  Housing: "home",
+  Utilities: "zap",
+  Insurance: "shield",
+  Transportation: "truck",
+  Food: "coffee",
+  Groceries: "shopping-cart",
+  Restaurant: "coffee",
+  Entertainment: "play-circle",
+  Health: "heart",
+  Education: "book-open",
+  Savings: "target",
+  Debt: "credit-card",
+};
+
+function summaryMoney(value: number) {
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
 type Tab = "bills" | "debt";
 type Filter = "all" | "recurring" | "one-time" | "stopped";
 type SortMode = "priority" | "balance" | "interest";
@@ -108,10 +127,13 @@ export default function BillsScreen() {
 
   const c = useColors();
   const isDesktop = useDesktopExperience();
+  const { width, fontScale } = useWindowDimensions();
+  const wrapFilters = width / fontScale < 390;
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const routeParams = useLocalSearchParams<{
     view?: string;
+    attention?: string;
     debtId?: string;
     addSubscription?: string;
     subscriptionName?: string;
@@ -146,7 +168,114 @@ export default function BillsScreen() {
     pendingPlanMatches,
   } = useBudget();
 
-  const [activeTab, setActiveTab] = useState<Tab>("bills");
+  const localDay = useLocalDay();
+  const pauseToday = localDateInTimeZone(new Date(), householdTimeZone);
+  const now = new Date(`${localDay}T12:00:00`);
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+  const currentDay = now.getDate();
+  const pendingOccurrenceKeys = useMemo(
+    () => pendingOccurrenceKeySet(pendingPlanMatches, pendingBankTransactions),
+    [pendingBankTransactions, pendingPlanMatches],
+  );
+  const currentDebtSettlements = useMemo(
+    () => getDebtMonthSettlements(currentMonth, currentYear),
+    [currentMonth, currentYear, getDebtMonthSettlements],
+  );
+  const overdueBills = useMemo(
+    () => {
+      const monthlyBills = getMonthlyBills(currentMonth, currentYear);
+      const debtIds = new Set(monthlyBills.filter(bill => bill.is_debt).map(bill => bill.id));
+      return groupOverdueBills(
+        buildOverdueBillOccurrences(
+          monthlyBills.map((bill) => {
+            const occurrenceDays = getBillOccurrencesInMonth(
+              bill,
+              currentMonth,
+              currentYear,
+            );
+            const debtSettlement = bill.is_debt
+              ? currentDebtSettlements.get(bill.id)
+              : undefined;
+            return {
+              billId: bill.id,
+              name: bill.name,
+              closed: bill.is_debt && bill.balance <= 0.009,
+              occurrenceDays,
+              plannedTotal: bill.is_debt
+                ? requiredDebtPlanTotal(bill, occurrenceDays.length)
+                : getBillEffectiveMonthlyTotal(bill, currentMonth, currentYear),
+              paidTotal: bill.is_debt
+                ? (debtSettlement?.paidAmount ??
+                  getPaidAmount(bill.id, currentMonth, currentYear))
+                : getPaidAmount(bill.id, currentMonth, currentYear),
+              occurrences: debtSettlement?.occurrences?.map((occurrence) => ({
+                day: Number(occurrence.occurrenceDate.slice(8, 10)),
+                requiredAmount: lenderMinimumRequiredAmount(
+                  occurrence.configuredObligation,
+                  debtRequiredMinimum(bill),
+                ),
+                paidAmount: occurrence.paidAmount,
+              })),
+            };
+          }),
+          currentMonth,
+          currentYear,
+          currentDay,
+        ).filter(
+          (occurrence) =>
+            !pendingOccurrenceKeys.has(
+              `${occurrence.billId}:${occurrence.occurrenceDate}`,
+            ),
+        ),
+      ).map(alert => ({ ...alert, isDebt: debtIds.has(alert.billId) }));
+    },
+    [
+      bills,
+      currentDay,
+      currentMonth,
+      currentDebtSettlements,
+      currentYear,
+      getBillEffectiveMonthlyTotal,
+      getBillOccurrencesInMonth,
+      getMonthlyBills,
+      getPaidAmount,
+      pendingOccurrenceKeys,
+    ],
+  );
+  const dismissedOverdueIds = useMemo(
+    () => new Set(dismissedNotificationIds),
+    [dismissedNotificationIds],
+  );
+  const alertsByTab = useMemo(() => {
+    const visible = overdueBills.filter(alert =>
+      !dismissedOverdueIds.has(`bill-overdue:${alert.billId}:${alert.firstOccurrenceDate}`),
+    );
+    return {
+      bills: visible.filter(alert => !alert.isDebt),
+      debt: visible.filter(alert => alert.isDebt),
+    };
+  }, [dismissedOverdueIds, overdueBills]);
+
+  // Read the selection directly, including on first paint and browser history changes.
+  // A subscription is always a bill, even after a previous trip to the debt planner.
+  const addingSubscription = routeParams.addSubscription === "1";
+  const debtId = typeof routeParams.debtId === "string" ? routeParams.debtId : undefined;
+  // Push reminders can cover both types. Wait for alerts before selecting a
+  // default, then keep the chosen view stable while payments are reviewed.
+  const reviewingOverdue = routeParams.attention === "overdue" && !addingSubscription && !debtId;
+  const overdueDefault = reviewingOverdue
+    ? alertsByTab.bills.length ? "bills" : alertsByTab.debt.length ? "debt" : undefined
+    : undefined;
+  const activeTab: Tab = addingSubscription || routeParams.view === "bills"
+    ? "bills"
+    : routeParams.view === "debt" || debtId
+      ? "debt"
+      : overdueDefault ?? (dashboardFilter === "debt" ? "debt" : "bills");
+  const visibleOverdueAlerts = alertsByTab[activeTab];
+  const otherTab = activeTab === "bills" ? "debt" : "bills";
+  const otherCount = reviewingOverdue ? alertsByTab[otherTab].length : 0;
+  const otherLabel = otherTab === "debt" ? "debt payment" : "bill";
   const [debtReady, setDebtReady] = useState(false);
   useEffect(() => {
     setDebtReady(false);
@@ -164,23 +293,14 @@ export default function BillsScreen() {
       cancelAnimationFrame(secondFrame);
     };
   }, [activeTab, isDesktop]);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editBill, setEditBill] = useState<Bill | null>(null);
-  const [subscriptionInitialValues, setSubscriptionInitialValues] = useState<AddBillInitialValues | undefined>();
-  useEffect(() => {
-    if (routeParams.addSubscription !== "1") return;
-    const amount = Number(routeParams.subscriptionAmount);
-    setSubscriptionInitialValues({
-      name: typeof routeParams.subscriptionName === "string" ? routeParams.subscriptionName.slice(0, 240) : "",
-      amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
-      frequency: routeParams.subscriptionFrequency === "yearly" ? "yearly" : "monthly",
-      isSubscription: true,
-    });
-    setActiveTab("bills");
-    setEditBill(null);
-    setModalVisible(true);
-    router.setParams({ addSubscription: "", subscriptionName: "", subscriptionAmount: "", subscriptionFrequency: "" } as never);
-  }, [routeParams.addSubscription, routeParams.subscriptionName, routeParams.subscriptionAmount, routeParams.subscriptionFrequency, router]);
+  const [editor, setEditor] = useState<{
+    tab: Tab;
+    bill: Bill | null;
+    initialValues?: AddBillInitialValues;
+  } | null>(null);
+  const openBill = useCallback((bill: Bill | null) => {
+    setEditor({ tab: activeTab, bill });
+  }, [activeTab]);
   const [filter, setFilter] = useState<Filter>("all");
   const [billSearch, setBillSearch] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("priority");
@@ -190,34 +310,59 @@ export default function BillsScreen() {
   >({});
 
   useEffect(() => {
-    if (dashboardFilter === "debt") {
-      setActiveTab("debt");
+    setEditor(previous => previous?.tab === activeTab ? previous : null);
+    if (activeTab !== "debt") setDebtInfoVisible(false);
+  }, [activeTab]);
+
+  // Only the focused screen may consume navigation commands. Desktop and mobile
+  // share one editor so switching layouts cannot reopen an already handled link.
+  useFocusEffect(useCallback(() => {
+    if (dashboardFilter === "debt" || dashboardFilter === "bills") {
       setDashboardFilter(null);
+      if (!routeParams.view && !debtId && !addingSubscription && !reviewingOverdue) {
+        router.setParams({ view: activeTab });
+      }
     }
-  }, [dashboardFilter]);
-
-  useEffect(() => {
-    if (routeParams.view === "debt") setActiveTab("debt");
-    else if (routeParams.view === "bills") setActiveTab("bills");
-
-    const debtId = routeParams.debtId;
+    if (reviewingOverdue) {
+      if (!routeParams.view && overdueDefault) router.setParams({ view: overdueDefault });
+      return;
+    }
+    if (addingSubscription) {
+      const amount = Number(routeParams.subscriptionAmount);
+      setEditor({
+        tab: "bills",
+        bill: null,
+        initialValues: {
+          name: typeof routeParams.subscriptionName === "string" ? routeParams.subscriptionName.slice(0, 240) : "",
+          amount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
+          frequency: routeParams.subscriptionFrequency === "yearly" ? "yearly" : "monthly",
+          isSubscription: true,
+        },
+      });
+      router.setParams({
+        view: "bills", debtId: undefined, attention: undefined, addSubscription: undefined,
+        subscriptionName: undefined, subscriptionAmount: undefined, subscriptionFrequency: undefined,
+      });
+      return;
+    }
     if (!debtId) return;
-    const debt = bills.find((bill) => bill.id === debtId && bill.is_debt);
+    if (activeTab === "bills") {
+      router.setParams({ debtId: undefined });
+      return;
+    }
+    const debt = bills.find(bill => bill.id === debtId && bill.is_debt);
     if (!debt) return;
-    setActiveTab("debt");
-    setEditBill(debt);
-    setModalVisible(true);
-    router.setParams({ debtId: "", view: "debt" } as never);
-  }, [bills, routeParams.debtId, routeParams.view, router]);
+    setEditor({ tab: "debt", bill: debt });
+    router.setParams({ view: "debt", debtId: undefined, attention: undefined });
+  }, [
+    activeTab, addingSubscription, bills, dashboardFilter, debtId, routeParams.view, reviewingOverdue, overdueDefault,
+    routeParams.subscriptionAmount, routeParams.subscriptionName, routeParams.subscriptionFrequency,
+    router, setDashboardFilter,
+  ]));
 
   const webTopPad = Platform.OS === "web" ? 4 : 0;
 
   // ── Bills data ──────────────────────────────────────────────────
-  const localDay = useLocalDay();
-  const pauseToday = localDateInTimeZone(new Date(), householdTimeZone);
-  const now = new Date(`${localDay}T12:00:00`);
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
   const categoryBudgetScope = useMemo(
     () => ({
       userId: user?.id,
@@ -253,7 +398,6 @@ export default function BillsScreen() {
     currentYear,
     settings.zeroBasedBudgetEnabled,
   ]);
-  const currentDay = now.getDate();
   const billOccurrenceDays = useCallback(
     (bill: Bill) => getBillOccurrencesInMonth(bill, currentMonth, currentYear),
     [currentMonth, currentYear, getBillOccurrencesInMonth],
@@ -305,11 +449,7 @@ export default function BillsScreen() {
     },
     [stoppedCutoff],
   );
-  const currentMonthBills = bills.filter(
-    (b) => billOccurrenceDays(b).length > 0,
-  );
-  const visibleBills = bills;
-  const nonDebtBills = visibleBills.filter((b) => !b.is_debt);
+  const nonDebtBills = bills.filter(bill => !bill.is_debt);
   const activeNonDebtBills = nonDebtBills.filter(
     (b) => !isStoppedFutureBill(b),
   );
@@ -340,7 +480,7 @@ export default function BillsScreen() {
     .filter((b) => b.is_recurring)
     .reduce((s, b) => s + getBillMonthlyTotal(b, currentMonth, currentYear), 0);
   const totalCount = activeNonDebtBills.length;
-  const currentNonDebtBills = currentMonthBills.filter((bill) => !bill.is_debt);
+  const currentNonDebtBills = nonDebtBills.filter(bill => billOccurrenceDays(bill).length > 0);
   const currentBillTotal = currentNonDebtBills.reduce(
     (sum, bill) => sum + getBillMonthlyTotal(bill, currentMonth, currentYear),
     0,
@@ -373,85 +513,6 @@ export default function BillsScreen() {
   const livePendingMatches = useMemo(
     () => activePendingPlanMatches(pendingPlanMatches, pendingBankTransactions),
     [pendingBankTransactions, pendingPlanMatches],
-  );
-  const pendingOccurrenceKeys = useMemo(
-    () => pendingOccurrenceKeySet(pendingPlanMatches, pendingBankTransactions),
-    [pendingBankTransactions, pendingPlanMatches],
-  );
-  const currentDebtSettlements = useMemo(
-    () => getDebtMonthSettlements(currentMonth, currentYear),
-    [currentMonth, currentYear, getDebtMonthSettlements],
-  );
-  const overdueBills = useMemo(
-    () =>
-      groupOverdueBills(
-        buildOverdueBillOccurrences(
-          getMonthlyBills(currentMonth, currentYear).map((bill) => {
-            const occurrenceDays = getBillOccurrencesInMonth(
-              bill,
-              currentMonth,
-              currentYear,
-            );
-            const debtSettlement = bill.is_debt
-              ? currentDebtSettlements.get(bill.id)
-              : undefined;
-            return {
-              billId: bill.id,
-              name: bill.name,
-              closed: bill.is_debt && bill.balance <= 0.009,
-              occurrenceDays,
-              plannedTotal: bill.is_debt
-                ? requiredDebtPlanTotal(bill, occurrenceDays.length)
-                : getBillEffectiveMonthlyTotal(bill, currentMonth, currentYear),
-              paidTotal: bill.is_debt
-                ? (debtSettlement?.paidAmount ??
-                  getPaidAmount(bill.id, currentMonth, currentYear))
-                : getPaidAmount(bill.id, currentMonth, currentYear),
-              occurrences: debtSettlement?.occurrences?.map((occurrence) => ({
-                day: Number(occurrence.occurrenceDate.slice(8, 10)),
-                requiredAmount: lenderMinimumRequiredAmount(
-                  occurrence.configuredObligation,
-                  debtRequiredMinimum(bill),
-                ),
-                paidAmount: occurrence.paidAmount,
-              })),
-            };
-          }),
-          currentMonth,
-          currentYear,
-          currentDay,
-        ).filter(
-          (occurrence) =>
-            !pendingOccurrenceKeys.has(
-              `${occurrence.billId}:${occurrence.occurrenceDate}`,
-            ),
-        ),
-      ),
-    [
-      currentDay,
-      currentMonth,
-      currentDebtSettlements,
-      currentYear,
-      getBillEffectiveMonthlyTotal,
-      getBillOccurrencesInMonth,
-      getMonthlyBills,
-      getPaidAmount,
-      pendingOccurrenceKeys,
-    ],
-  );
-  const dismissedOverdueIds = useMemo(
-    () => new Set(dismissedNotificationIds),
-    [dismissedNotificationIds],
-  );
-  const visibleOverdueAlerts = useMemo(
-    () =>
-      overdueBills.filter(
-        (alert) =>
-          !dismissedOverdueIds.has(
-            `bill-overdue:${alert.billId}:${alert.firstOccurrenceDate}`,
-          ),
-      ),
-    [dismissedOverdueIds, overdueBills],
   );
   const overdueByBill = useMemo(
     () => new Map(overdueBills.map((alert) => [alert.billId, alert])),
@@ -520,7 +581,7 @@ export default function BillsScreen() {
   // Keep debt-only projections out of Bills and the separate desktop screen.
   const debtWorkEnabled = activeTab === "debt" && debtReady && !isDesktop;
   const debtBills = debtWorkEnabled
-    ? visibleBills.filter((bill) => bill.is_debt)
+    ? bills.filter((bill) => bill.is_debt)
     : [];
   const { month: debtPlanMonth, year: debtPlanYear } = useMemo(() => {
     if (!debtWorkEnabled) return { month: currentMonth, year: currentYear };
@@ -697,7 +758,7 @@ export default function BillsScreen() {
   // ── Subtitle ─────────────────────────────────────────────────────
   const subtitle =
     activeTab === "bills"
-      ? `${totalCount} bill${totalCount !== 1 ? "s" : ""} · $${totalAmount.toFixed(0)}/mo recurring`
+      ? `${totalCount} bill${totalCount !== 1 ? "s" : ""} · ${summaryMoney(totalAmount)}/mo recurring`
       : !debtWorkEnabled
         ? "Preparing your payoff plan…"
         : `${debts.length} debt${debts.length !== 1 ? "s" : ""} · $${totalDebt.toLocaleString(undefined, { maximumFractionDigits: 0 })} total`;
@@ -713,22 +774,19 @@ export default function BillsScreen() {
     return (
       <Pressable
         key={item.id}
-        onPress={() => {
-          setEditBill(item);
-          setModalVisible(true);
-        }}
+        onPress={() => openBill(item)}
         style={({ pressed }) => [
           styles.card,
-          { backgroundColor: c.card, borderRadius: colors.radius, opacity: pressed ? 0.88 : 1 },
+          { backgroundColor: c.card, borderColor: c.border, borderRadius: 16, opacity: pressed ? 0.88 : 1 },
         ]}
       >
         <View
           style={[
             styles.categoryIcon,
-            { backgroundColor: catColor + "16", borderColor: catColor + "30" },
+            { backgroundColor: catColor + "20" },
           ]}
         >
-          <Feather name="file-text" size={17} color={catColor} />
+          <Feather name={CATEGORY_ICONS[item.category] ?? "file-text"} size={18} color={catColor} />
         </View>
         <View style={styles.cardBody}>
           <View style={styles.cardTop}>
@@ -758,7 +816,7 @@ export default function BillsScreen() {
           </View>
           <View style={styles.metaRow}>
             <View style={[styles.tag, { backgroundColor: catColor + "18" }]}>
-              <Text style={[styles.tagText, { color: catColor }]}>{item.category}</Text>
+              <Text style={[styles.tagText, { color: c.foreground }]}>{item.category}</Text>
             </View>
             <Text style={[styles.metaText, { color: c.mutedForeground }]}>
               {stopped ? formatStoppedText(item) : formatBillDueText(item)}
@@ -779,8 +837,8 @@ export default function BillsScreen() {
                 </View>
               ) : null}
               {pending ? (
-                <View style={[styles.tag, { backgroundColor: colors.brand.blue + "18" }]}>
-                  <Text style={[styles.tagText, { color: colors.brand.blue }]}>
+                <View style={[styles.tag, { backgroundColor: c.primary + "18" }]}>
+                  <Text style={[styles.tagText, { color: c.primary }]}>
                     {pending.status === "ready_review" ? "Ready to review" : "Payment pending"}
                   </Text>
                 </View>
@@ -849,10 +907,7 @@ export default function BillsScreen() {
     return (
       <Pressable
         key={item.id}
-        onPress={() => {
-          setEditBill(item);
-          setModalVisible(true);
-        }}
+        onPress={() => openBill(item)}
         style={({ pressed }) => [
           styles.card,
           styles.debtCard,
@@ -1031,7 +1086,146 @@ export default function BillsScreen() {
     );
   };
 
-  if (isDesktop) return <DesktopBillsDebtsPage subscriptionDraft={subscriptionInitialValues} onCloseSubscriptionDraft={() => { setModalVisible(false); setSubscriptionInitialValues(undefined); }} />;
+  const overdueAlerts = visibleOverdueAlerts.length > 0 || otherCount > 0 ? (
+    <View style={styles.overdueAlerts}>
+      {otherCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.setParams({ view: otherTab })}
+          style={[styles.overdueSwitch, { backgroundColor: c.card, borderColor: c.border }]}
+        >
+          <Text style={[styles.overdueCopy, styles.overdueTitle, { color: c.primary }]}>
+            View {otherCount} past-due {otherLabel}{otherCount === 1 ? "" : "s"}
+          </Text>
+          <Feather name="arrow-right" size={17} color={c.primary} />
+        </Pressable>
+      ) : null}
+      {visibleOverdueAlerts.map((overdueBill) => (
+        <View
+          key={overdueBill.billId}
+          style={[
+            styles.overdueCard,
+            isDesktop && styles.desktopSection,
+            {
+              backgroundColor: c.destructive + "12",
+              borderColor: c.destructive + "70",
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${overdueBill.name} is past due with $${overdueBill.remainingAmount.toFixed(2)} remaining. Review it on the calendar.`}
+            onPress={() =>
+              router.push({
+                pathname: "/(tabs)/monthly",
+                params: {
+                  openDate: overdueBill.firstOccurrenceDate,
+                  openDateAt: String(Date.now()),
+                },
+              } as any)
+            }
+            style={({ pressed }) => [
+              styles.overdueMain,
+              { opacity: pressed ? 0.82 : 1 },
+            ]}
+          >
+            <View
+              style={[
+                styles.overdueIcon,
+                { backgroundColor: c.destructive + "20" },
+              ]}
+            >
+              <Feather
+                name="alert-triangle"
+                size={19}
+                color={c.destructive}
+              />
+            </View>
+            <View style={styles.overdueCopy}>
+              <Text
+                style={[
+                  styles.overdueEyebrow,
+                  { color: c.destructive },
+                ]}
+              >
+                {activeTab === "debt" ? "Past due debt payment" : "Past due bill"}
+              </Text>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[
+                  styles.overdueTitle,
+                  { color: c.foreground },
+                ]}
+              >
+                {overdueBill.name}
+              </Text>
+              <Text
+                style={[
+                  styles.overdueText,
+                  { color: c.mutedForeground },
+                ]}
+              >
+                ${overdueBill.remainingAmount.toFixed(2)} remains ·{" "}
+                {new Date(
+                  `${overdueBill.firstOccurrenceDate}T12:00:00`,
+                ).toLocaleDateString("en-US", {
+                  month: "long",
+                  day: "numeric",
+                  year: "numeric",
+                })}{" "}
+                passed · tap to review or mark paid.
+              </Text>
+            </View>
+            <Feather
+              name="chevron-right"
+              size={18}
+              color={c.destructive}
+            />
+          </Pressable>
+          <AccessibleIconButton
+            accessibilityLabel={`Dismiss ${overdueBill.name} overdue alert`}
+            icon="x"
+            size={16}
+            color={c.mutedForeground}
+            onPress={() =>
+              dismissNotification(
+                `bill-overdue:${overdueBill.billId}:${overdueBill.firstOccurrenceDate}`,
+              )
+            }
+            style={styles.overdueDismiss}
+          />
+        </View>
+      ))}
+    </View>
+  ) : null;
+
+  const billEditor = (
+    <AddBillModal
+      visible={editor?.tab === activeTab}
+      onClose={() => setEditor(null)}
+      onSave={handleSave}
+      onDelete={deleteBill}
+      onStopFuture={stopFutureBill}
+      onResume={handleResumeBill}
+      onDeleteMistake={deleteBillMistake}
+      editBill={editor?.bill ?? null}
+      forceDebt={activeTab === "debt"}
+      lockNewType
+      initialValues={editor?.initialValues}
+    />
+  );
+
+  if (isDesktop) return (
+    <>
+      <DesktopBillsDebtsPage
+        isDebt={activeTab === "debt"}
+        openBill={openBill}
+        overdueAlerts={overdueAlerts}
+      />
+      {billEditor}
+    </>
+  );
 
   return (
     <View style={[styles.screen, { backgroundColor: c.background }]}>
@@ -1041,7 +1235,7 @@ export default function BillsScreen() {
         data={activeTab === "bills" ? filteredBills : debts}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <View style={{ marginHorizontal: 16, marginBottom: 10 }}>
+          <View style={{ marginHorizontal: 16, marginBottom: 3 }}>
             {activeTab === "bills"
               ? renderBill({ item })
               : renderDebt({ item })}
@@ -1057,25 +1251,12 @@ export default function BillsScreen() {
         ListHeaderComponent={
           <>
             <View style={isDesktop ? styles.desktopCanvas : undefined}>
-              {/* ── Header ── */}
-              <View
-                style={[
-                  styles.header,
-                  isDesktop && styles.desktopHeader,
-                  { paddingTop: isDesktop ? 8 : insets.top + 12 + webTopPad },
-                ]}
-              >
+              <View style={{ paddingTop: insets.top + 12 + webTopPad, paddingHorizontal: 16 }}>
+                <MobileBrandHeader />
+              </View>
+              <View style={styles.header}>
                 <View style={styles.headerCopy}>
-                  <Text style={[styles.pageEyebrow, { color: c.primary }]}>
-                    {activeTab === "bills" ? "PLAN & PAY" : "PAYOFF PLAN"}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.title,
-                      isDesktop && styles.desktopTitle,
-                      { color: c.foreground },
-                    ]}
-                  >
+                  <Text accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>
                     {activeTab === "bills" ? "Bills" : "Debt Payoff"}
                   </Text>
                   <Text
@@ -1087,10 +1268,7 @@ export default function BillsScreen() {
                   </Text>
                 </View>
                 <CommandPlusButton
-                  onPress={() => {
-                    setEditBill(null);
-                    setModalVisible(true);
-                  }}
+                  onPress={() => openBill(null)}
                   accessibilityLabel={
                     activeTab === "debt" ? "Add debt" : "Add bill or transfer"
                   }
@@ -1105,7 +1283,7 @@ export default function BillsScreen() {
                   { paddingHorizontal: 16, marginBottom: 8 },
                 ]}
               >
-                <View style={[styles.segment, { backgroundColor: c.muted }]}>
+                <View style={[styles.segment, { backgroundColor: c.muted, borderColor: c.border }]}>
                   {(["bills", "debt"] as Tab[]).map((t) => (
                     <Pressable
                       key={t}
@@ -1115,13 +1293,13 @@ export default function BillsScreen() {
                       accessibilityState={{ selected: activeTab === t }}
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setActiveTab(t);
+                        router.setParams({ view: t, debtId: undefined, attention: undefined });
                       }}
                       style={[
                         styles.segmentBtn,
                         {
                           backgroundColor:
-                            activeTab === t ? c.primary : "transparent",
+                            activeTab === t ? c.card : "transparent",
                         },
                       ]}
                     >
@@ -1130,7 +1308,7 @@ export default function BillsScreen() {
                         size={13}
                         color={
                           activeTab === t
-                            ? c.primaryForeground
+                            ? c.primary
                             : c.mutedForeground
                         }
                       />
@@ -1140,7 +1318,7 @@ export default function BillsScreen() {
                           {
                             color:
                               activeTab === t
-                                ? c.primaryForeground
+                                ? c.primary
                                 : c.mutedForeground,
                           },
                         ]}
@@ -1152,107 +1330,7 @@ export default function BillsScreen() {
                 </View>
               </View>
 
-              {activeTab === "bills" && visibleOverdueAlerts.length > 0 ? (
-                <View style={styles.overdueAlerts}>
-                  {visibleOverdueAlerts.map((overdueBill) => (
-                    <View
-                      key={overdueBill.billId}
-                      style={[
-                        styles.overdueCard,
-                        isDesktop && styles.desktopSection,
-                        {
-                          backgroundColor: c.destructive + "12",
-                          borderColor: c.destructive + "70",
-                        },
-                      ]}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`${overdueBill.name} is past due with $${overdueBill.remainingAmount.toFixed(2)} remaining. Review it on the calendar.`}
-                        onPress={() =>
-                          router.push({
-                            pathname: "/(tabs)/monthly",
-                            params: {
-                              openDate: overdueBill.firstOccurrenceDate,
-                              openDateAt: String(Date.now()),
-                            },
-                          } as any)
-                        }
-                        style={({ pressed }) => [
-                          styles.overdueMain,
-                          { opacity: pressed ? 0.82 : 1 },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.overdueIcon,
-                            { backgroundColor: c.destructive + "20" },
-                          ]}
-                        >
-                          <Feather
-                            name="alert-triangle"
-                            size={19}
-                            color={c.destructive}
-                          />
-                        </View>
-                        <View style={styles.overdueCopy}>
-                          <Text
-                            style={[
-                              styles.overdueEyebrow,
-                              { color: c.destructive },
-                            ]}
-                          >
-                            Past due · action needed
-                          </Text>
-                          <Text
-                            numberOfLines={1}
-                            ellipsizeMode="tail"
-                            style={[
-                              styles.overdueTitle,
-                              { color: c.foreground },
-                            ]}
-                          >
-                            {overdueBill.name}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.overdueText,
-                              { color: c.mutedForeground },
-                            ]}
-                          >
-                            ${overdueBill.remainingAmount.toFixed(2)} remains ·{" "}
-                            {new Date(
-                              `${overdueBill.firstOccurrenceDate}T12:00:00`,
-                            ).toLocaleDateString("en-US", {
-                              month: "long",
-                              day: "numeric",
-                              year: "numeric",
-                            })}{" "}
-                            passed · tap to review or mark paid.
-                          </Text>
-                        </View>
-                        <Feather
-                          name="chevron-right"
-                          size={18}
-                          color={c.destructive}
-                        />
-                      </Pressable>
-                      <AccessibleIconButton
-                        accessibilityLabel={`Dismiss ${overdueBill.name} overdue alert`}
-                        icon="x"
-                        size={16}
-                        color={c.mutedForeground}
-                        onPress={() =>
-                          dismissNotification(
-                            `bill-overdue:${overdueBill.billId}:${overdueBill.firstOccurrenceDate}`,
-                          )
-                        }
-                        style={styles.overdueDismiss}
-                      />
-                    </View>
-                  ))}
-                </View>
-              ) : null}
+              {overdueAlerts}
 
               {activeTab === "bills" ? (
                 <View
@@ -1264,18 +1342,8 @@ export default function BillsScreen() {
                 >
                   <View style={styles.billSnapshotHeader}>
                     <View style={styles.billSnapshotHeading}>
-                      <Text
-                        style={[styles.billSnapshotLabel, { color: c.primary }]}
-                      >
-                        Monthly plan
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotTitle,
-                          { color: c.foreground },
-                        ]}
-                      >
-                        {MONTH_FULL[currentMonth]} {currentYear}
+                      <Text style={[styles.billSnapshotTitle, { color: c.mutedForeground }]}>
+                        Remaining in {MONTH_FULL[currentMonth]} {currentYear}
                       </Text>
                     </View>
                     <View
@@ -1310,14 +1378,6 @@ export default function BillsScreen() {
                     <View style={styles.billSnapshotAmountWrap}>
                       <Text
                         style={[
-                          styles.billSnapshotAmountLabel,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        Still to pay
-                      </Text>
-                      <Text
-                        style={[
                           styles.billSnapshotAmount,
                           {
                             color:
@@ -1326,11 +1386,11 @@ export default function BillsScreen() {
                                 : c.success,
                           },
                         ]}
-
-
-
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.72}
+                        numberOfLines={1}
                       >
-                        ${currentBillRemaining.toFixed(0)}
+                        {summaryMoney(currentBillRemaining)}
                       </Text>
                       <Text
                         style={[
@@ -1338,7 +1398,7 @@ export default function BillsScreen() {
                           { color: c.mutedForeground },
                         ]}
                       >
-                        of ${currentBillTotal.toFixed(0)} planned
+                        of {summaryMoney(currentBillTotal)} planned
                       </Text>
                     </View>
                     <View
@@ -1361,7 +1421,7 @@ export default function BillsScreen() {
                           { color: c.success },
                         ]}
                       >
-                        ${currentBillPaidAmount.toFixed(0)}
+                        {summaryMoney(currentBillPaidAmount)}
                       </Text>
                       <Text
                         style={[
@@ -1401,12 +1461,8 @@ export default function BillsScreen() {
                       style={[
                         styles.billSnapshotStat,
                         {
-                          backgroundColor: c.isDark
-                            ? "rgba(15,23,42,0.42)"
-                            : "rgba(248,250,252,0.96)",
-                          borderColor: c.isDark
-                            ? "rgba(148,163,184,0.10)"
-                            : "rgba(15,23,42,0.08)",
+                          backgroundColor: c.background,
+                          borderColor: c.border,
                         },
                       ]}
                     >
@@ -1428,12 +1484,8 @@ export default function BillsScreen() {
                       style={[
                         styles.billSnapshotStat,
                         {
-                          backgroundColor: c.isDark
-                            ? "rgba(15,23,42,0.42)"
-                            : "rgba(248,250,252,0.96)",
-                          borderColor: c.isDark
-                            ? "rgba(148,163,184,0.10)"
-                            : "rgba(15,23,42,0.08)",
+                          backgroundColor: c.background,
+                          borderColor: c.border,
                         },
                       ]}
                     >
@@ -1455,12 +1507,8 @@ export default function BillsScreen() {
                       style={[
                         styles.billSnapshotStat,
                         {
-                          backgroundColor: c.isDark
-                            ? "rgba(15,23,42,0.42)"
-                            : "rgba(248,250,252,0.96)",
-                          borderColor: c.isDark
-                            ? "rgba(148,163,184,0.10)"
-                            : "rgba(15,23,42,0.08)",
+                          backgroundColor: c.background,
+                          borderColor: c.border,
                         },
                       ]}
                     >
@@ -1529,9 +1577,9 @@ export default function BillsScreen() {
                         onPress={() => setFilter(f)}
                         style={[
                           styles.filterChip,
-                          !isDesktop && styles.mobileFilterChip,
+                          wrapFilters && styles.mobileFilterChip,
                           {
-                            backgroundColor: filter === f ? c.primary : c.card,
+                            backgroundColor: filter === f ? c.secondary : c.card,
                             borderColor: filter === f ? c.primary : c.border,
                           },
                         ]}
@@ -1543,7 +1591,7 @@ export default function BillsScreen() {
                             {
                               color:
                                 filter === f
-                                  ? c.primaryForeground
+                                  ? c.secondaryForeground
                                   : c.mutedForeground,
                             },
                           ]}
@@ -1615,10 +1663,7 @@ export default function BillsScreen() {
                             ? () => setBillSearch("")
                             : filter === "stopped"
                               ? undefined
-                              : () => {
-                                  setEditBill(null);
-                                  setModalVisible(true);
-                                }
+                              : () => openBill(null)
                         }
                       />
                     ) : null}
@@ -2042,10 +2087,7 @@ export default function BillsScreen() {
                       title="No Debts Tracked"
                       message="Add a debt to build your payoff plan."
                       actionLabel="Add Debt"
-                      onAction={() => {
-                        setEditBill(null);
-                        setModalVisible(true);
-                      }}
+                      onAction={() => openBill(null)}
                     />
                   ) : null}
                 </View>
@@ -2058,7 +2100,7 @@ export default function BillsScreen() {
       <Modal
         animationType="fade"
         transparent
-        visible={debtInfoVisible}
+        visible={activeTab === "debt" && debtInfoVisible}
         onRequestClose={() => setDebtInfoVisible(false)}
       >
         <Pressable
@@ -2177,22 +2219,7 @@ export default function BillsScreen() {
         </Pressable>
       </Modal>
 
-      <AddBillModal
-        visible={modalVisible}
-        onClose={() => {
-          setModalVisible(false);
-          setEditBill(null);
-          setSubscriptionInitialValues(undefined);
-        }}
-        onSave={handleSave}
-        onDelete={deleteBill}
-        onStopFuture={stopFutureBill}
-        onResume={handleResumeBill}
-        onDeleteMistake={deleteBillMistake}
-        editBill={editBill}
-        forceDebt={activeTab === "debt"}
-        initialValues={subscriptionInitialValues}
-      />
+      {billEditor}
     </View>
   );
 }
@@ -2222,8 +2249,6 @@ const styles = StyleSheet.create({
   },
   screen: { flex: 1 },
   desktopCanvas: { width: "100%", paddingTop: 16 },
-  desktopHeader: { width: "100%", paddingHorizontal: 18, paddingBottom: 10 },
-  desktopTitle: { fontSize: 30, letterSpacing: -0.8 },
   desktopSection: { alignSelf: "stretch" },
   desktopToolbar: { alignSelf: "stretch" },
   desktopList: { alignSelf: "stretch", paddingTop: 8 },
@@ -2237,27 +2262,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 20,
-    paddingBottom: 10,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
   },
   headerCopy: { flex: 1, minWidth: 0, paddingRight: 14 },
-  pageEyebrow: {
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 1.4,
-    marginBottom: 3,
-  },
   title: {
-    fontSize: 34,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -1.1,
+    fontSize: 25,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.8,
   },
   subtitle: {
     fontSize: 13,
-    fontFamily: "Inter_500Medium",
+    fontFamily: "Inter_400Regular",
     marginTop: 3,
-    letterSpacing: 0.2,
+    lineHeight: 18,
   },
   overdueCard: {
     position: "relative",
@@ -2269,6 +2287,16 @@ const styles = StyleSheet.create({
   },
   overdueAlerts: {
     marginBottom: 0,
+  },
+  overdueSwitch: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 48,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
   },
   overdueMain: {
     flex: 1,
@@ -2314,8 +2342,8 @@ const styles = StyleSheet.create({
   },
   billSnapshotCard: {
     borderWidth: 1,
-    borderRadius: 26,
-    padding: 17,
+    borderRadius: 19,
+    padding: 16,
     marginHorizontal: 16,
     marginBottom: 17,
   },
@@ -2327,16 +2355,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   billSnapshotHeading: { flex: 1, minWidth: 0 },
-  billSnapshotLabel: {
-    fontSize: 9,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 1,
-  },
   billSnapshotTitle: {
-    fontSize: 15,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 2,
+    fontSize: 14,
+    fontFamily: "Inter_500Medium",
+    lineHeight: 21,
   },
   billSnapshotBadge: {
     borderRadius: 999,
@@ -2356,24 +2378,20 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
   },
-  billSnapshotAmountWrap: { flex: 1, minWidth: 210 },
-  billSnapshotAmountLabel: {
-    fontSize: 11,
-    fontFamily: "Inter_600SemiBold",
-  },
+  billSnapshotAmountWrap: { flex: 1, minWidth: 134 },
   billSnapshotAmount: {
-    fontSize: 39,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -1.5,
-    marginTop: 0,
+    fontSize: 34,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -1.1,
   },
   billSnapshotAmountSub: {
-    fontSize: 10,
-    fontFamily: "Inter_500Medium",
-    marginTop: 1,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    marginTop: 2,
   },
   billSnapshotPaidTile: {
     minWidth: 80,
+    maxWidth: "100%",
     minHeight: 68,
     borderWidth: 1,
     borderRadius: 16,
@@ -2403,18 +2421,16 @@ const styles = StyleSheet.create({
   billSnapshotStats: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   billSnapshotStat: {
     flex: 1,
-    minWidth: 90,
+    minWidth: 76,
     borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    borderRadius: 11,
+    paddingHorizontal: 8,
+    paddingVertical: 9,
   },
   billSnapshotValue: { fontSize: 16, fontFamily: "Inter_800ExtraBold" },
   billSnapshotStatLabel: {
-    fontSize: 10,
-    fontFamily: "Inter_700Bold",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
     marginTop: 2,
   },
   sectionHeading: {
@@ -2448,11 +2464,10 @@ const styles = StyleSheet.create({
   segmentWrap: {},
   segment: {
     flexDirection: "row",
-    borderRadius: 18,
-    padding: 5,
-    gap: 5,
+    borderRadius: 14,
+    padding: 4,
+    gap: 4,
     borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.10)",
   },
   segmentBtn: {
     flex: 1,
@@ -2478,16 +2493,16 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 7,
+    borderRadius: 12,
+    paddingHorizontal: 5,
     paddingVertical: 9,
     alignItems: "center",
     justifyContent: "center",
   },
   mobileFilterChip: { flexBasis: "45%" },
   filterText: {
-    fontSize: 11,
-    fontFamily: "Inter_700Bold",
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
     textAlign: "center",
   },
 
@@ -2500,11 +2515,11 @@ const styles = StyleSheet.create({
     marginBottom: 7,
     borderWidth: 1,
     borderColor: "rgba(148,163,184,0.12)",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.1,
-    shadowRadius: 16,
-    elevation: 3,
+    shadowColor: "#142e36",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
     overflow: "hidden",
   },
   cardBody: { flex: 1, minWidth: 0, paddingHorizontal: 10, paddingVertical: 12 },
@@ -2526,7 +2541,7 @@ const styles = StyleSheet.create({
   },
   metaText: {
     flexShrink: 1,
-    fontSize: 10,
+    fontSize: 11,
     lineHeight: 15,
     fontFamily: "Inter_400Regular",
   },
@@ -2556,11 +2571,10 @@ const styles = StyleSheet.create({
 
   // Bills-specific
   categoryIcon: {
-    width: 32,
-    height: 36,
+    width: 38,
+    height: 38,
     marginLeft: 12,
-    borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2571,7 +2585,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   tag: { maxWidth: "100%", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
-  tagText: { fontSize: 9, fontFamily: "Inter_600SemiBold" },
+  tagText: { fontSize: 11, fontFamily: "Inter_500Medium" },
   amount: { fontSize: 15, fontFamily: "Inter_800ExtraBold" },
   amountSub: { fontSize: 10, fontFamily: "Inter_400Regular" },
 
@@ -2581,11 +2595,11 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     padding: 18,
     marginBottom: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    elevation: 3,
+    shadowColor: "#142e36",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
   },
   debtOverviewHeader: {
     flexDirection: "row",

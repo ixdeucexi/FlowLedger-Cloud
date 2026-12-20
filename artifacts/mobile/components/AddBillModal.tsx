@@ -65,12 +65,14 @@ interface AddBillModalProps {
   onDeleteMistake?: (id: string) => void | Promise<unknown>;
   editBill?: Bill | null;
   forceDebt?: boolean;
+  /** Separate add actions pick the type before opening this editor. Existing bills can still be corrected. */
+  lockNewType?: boolean;
   initialValues?: AddBillInitialValues;
   title?: string;
   saveLabel?: string;
 }
 
-export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture, onResume, onDeleteMistake, editBill, forceDebt, initialValues, title, saveLabel }: AddBillModalProps) {
+export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture, onResume, onDeleteMistake, editBill, forceDebt, lockNewType, initialValues, title, saveLabel }: AddBillModalProps) {
   const privacyAlerts = usePrivacyAlerts();
   const c = useColors();
   const { user } = useAuth();
@@ -96,7 +98,8 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
   const [name,          setName]          = useState("");
   const [amount,        setAmount]        = useState("");
   const [category,      setCategory]      = useState("Other");
-  const [isDebt,        setIsDebt]        = useState(false);
+  const [draftIsDebt, setIsDebt] = useState(Boolean(editBill?.is_debt ?? forceDebt));
+  const isDebt = lockNewType && !editBill ? Boolean(forceDebt) : draftIsDebt;
   const [balance,       setBalance]       = useState("");
   const [interestRate,  setInterestRate]  = useState("");
   const [fundingAccountRef, setFundingAccountRef] = useState<ForecastAccountRef | null>(null);
@@ -1059,8 +1062,7 @@ export function AddBillModal({ visible, onClose, onSave, onDelete, onStopFuture,
               </View>
             )}
 
-            {/* Debt toggle (hidden when forceDebt) */}
-            {!forceDebt && (
+            {!forceDebt && (!lockNewType || editBill) && (
               <View style={[styles.toggleCard, { backgroundColor: c.card }]}>
                 <View style={styles.actionMenuCopy}>
                   <Text style={[styles.toggleLabel, { color: c.foreground }]}>This is a Debt</Text>

@@ -36,7 +36,8 @@ import colors from "@/constants/colors";
 import type { Bill, Goal, PendingBankTransaction } from "@/context/BudgetContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useAuth } from "@/context/AuthContext";
-import { useAppDiscovery } from "@/context/AppDiscoveryContext";
+import { MobileBrandHeader, mobileProfile } from "@/components/MobileBrandHeader";
+import { BalanceForecast, LakeBalanceCard } from "@/components/LakeDashboard";
 import { useDashboardFinancialSnapshot } from "@/context/DashboardFinancialSnapshotContext";
 import { useMembership } from "@/context/MembershipContext";
 import { useColors } from "@/hooks/useColors";
@@ -76,7 +77,6 @@ const CAT_COLORS: Record<string, string> = {
   Health: "#ef4444", Education: "#3b82f6", Savings: "#22c55e", Debt: "#e11d48", Other: "#94a3b8",
 };
 
-const FLOWLEDGER_LOGO = require("@/assets/brand/flowledger-dashboard-logo.jpg");
 const FLO_LOGO = require("@/assets/brand/flo-logo.jpg");
 const DesktopDashboard = React.lazy(() =>
   import("@/components/desktop/DesktopDashboard").then((module) => ({
@@ -87,57 +87,6 @@ const DesktopDashboard = React.lazy(() =>
 function pendingInsightStorageKey(userId: string, householdId: string): string {
   return `flowledger:pending-insights:${userId}:${householdId}`;
 }
-
-const DASHBOARD_THEMES = {
-  dark: {
-    screen: "#030712",
-    hero: "rgba(2,6,23,0.42)",
-    heroBorder: "rgba(148,163,184,0.14)",
-    heroShadow: "#22d3ee",
-    heroShadowOpacity: 0.24,
-    text: "#f8fafc",
-    mutedText: "#cbd5e1",
-    checkingLabel: "#fb923c",
-    subtleText: "#94a3b8",
-    amount: "#ffffff",
-    purpleText: "#c4b5fd",
-    purpleSurface: "rgba(124,58,237,0.18)",
-    purpleBorder: "rgba(196,181,253,0.28)",
-    goalSurface: "rgba(15,23,42,0.56)",
-    goalBorder: "rgba(148,163,184,0.12)",
-    gaugeTrack: "rgba(148,163,184,0.18)",
-    gaugeFill: "rgba(2,6,23,0.22)",
-    score: "#ffffff",
-    scoreLabel: "#cbd5e1",
-    scoreStatus: "#4ade80",
-    savings: "#6ee7b7",
-  },
-  light: {
-    screen: "#f8fafc",
-    hero: "rgba(255,255,255,0.90)",
-    heroBorder: "rgba(148,163,184,0.34)",
-    heroShadow: "#64748b",
-    heroShadowOpacity: 0.14,
-    text: "#0f172a",
-    mutedText: "#334155",
-    checkingLabel: "#c2410c",
-    subtleText: "#64748b",
-    amount: "#0f172a",
-    purpleText: "#6d28d9",
-    purpleSurface: "rgba(124,58,237,0.10)",
-    purpleBorder: "rgba(109,40,217,0.24)",
-    goalSurface: "rgba(241,245,249,0.96)",
-    goalBorder: "rgba(148,163,184,0.28)",
-    gaugeTrack: "rgba(100,116,139,0.20)",
-    gaugeFill: "rgba(241,245,249,0.92)",
-    score: "#0f172a",
-    scoreLabel: "#475569",
-    scoreStatus: "#15803d",
-    savings: "#15803d",
-  },
-} as const;
-
-type DashboardTheme = (typeof DASHBOARD_THEMES)[keyof typeof DASHBOARD_THEMES];
 
 function algoToneColor(tone: AlgorithmInsight["tone"]) {
   if (tone === "safe") return "#22c55e";
@@ -177,8 +126,10 @@ function DashboardFittedAmount({ value, maxFontSize, style }: { value: string; m
   >{value}</AppText>;
 }
 
-function FlowScoreGauge({ score, theme, size = 112 }: { score: number; theme: DashboardTheme; size?: number }) {
-  const stroke = 8;
+function FlowScoreGauge({ score }: { score: number }) {
+  const c = useColors();
+  const size = 58;
+  const stroke = 5;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, score));
@@ -189,18 +140,18 @@ function FlowScoreGauge({ score, theme, size = 112 }: { score: number; theme: Da
       <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={styles.referenceGaugeSvg}>
         <Defs>
           <SvgLinearGradient id="flowScoreGradient" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor="#a855f7" stopOpacity="1" />
-            <Stop offset="0.52" stopColor="#22d3ee" stopOpacity="1" />
-            <Stop offset="1" stopColor="#22c55e" stopOpacity="1" />
+            <Stop offset="0" stopColor={c.primary} stopOpacity="1" />
+            <Stop offset="0.52" stopColor="#119b8a" stopOpacity="1" />
+            <Stop offset="1" stopColor={c.success} stopOpacity="1" />
           </SvgLinearGradient>
         </Defs>
         <Circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
-          stroke={theme.gaugeTrack}
+          stroke={c.muted}
           strokeWidth={stroke}
-          fill={theme.gaugeFill}
+          fill={c.card}
         />
         <Circle
           cx={size / 2}
@@ -217,8 +168,7 @@ function FlowScoreGauge({ score, theme, size = 112 }: { score: number; theme: Da
         />
       </Svg>
       <View style={styles.referenceGaugeCenter}>
-        <AppText tone="number" style={[styles.referenceGaugeScore, { color: theme.score }]}>{score}</AppText>
-        <AppText tone="label" style={[styles.referenceGaugeLabel, { color: theme.scoreLabel }]}>Flow Score</AppText>
+        <AppText tone="number" style={[styles.referenceGaugeScore, { color: c.foreground }]}>{score}</AppText>
       </View>
     </View>
   );
@@ -293,10 +243,8 @@ function MobileDashboardContent({
 
   const c = useColors();
   const bucketPersonalization = useBucketPersonalization();
-  const { openNotifications, unreadNotificationCount } = useAppDiscovery();
-  const dashboardTheme = DASHBOARD_THEMES[c.mode];
   const heroSurface = Platform.OS === "web"
-    ? dashboardTheme.hero
+    ? c.background
     : c.isDark
       ? "#050816"
       : "#ffffff";
@@ -305,10 +253,9 @@ function MobileDashboardContent({
   const router = useRouter();
   const routeParams = useLocalSearchParams<{ add?: string; action?: string }>();
   const { width: viewportWidth } = useWindowDimensions();
-  const compactDashboardHeader = viewportWidth < 430;
   const isCommandWide = Platform.OS === "web" && viewportWidth >= 900;
   const isIosWeb = Platform.OS === "web" && typeof navigator !== "undefined" && /iPhone|iPad|iPod/i.test(navigator.userAgent);
-  const dashboardTopPadding = Platform.OS === "web" ? (isIosWeb ? 58 : 12) : insets.top + 10;
+  const dashboardTopPadding = Platform.OS === "web" ? Math.max(insets.top, 0) + 16 : insets.top + 12;
   const dashboardBottomPadding = Platform.OS === "web" ? (isIosWeb ? 108 : 104) : insets.bottom + 104;
   const { user } = useAuth();
   const { isAdmin } = useMembership();
@@ -328,6 +275,10 @@ function MobileDashboardContent({
   const { cashFlow, currentMonth } = dashboardModel;
   const currentYear = Number(dashboardModel.todayIso.slice(0, 4));
   const now = new Date();
+  const { firstName } = mobileProfile(user);
+  const todayLabel = new Date(dashboardModel.todayIso + "T12:00:00").toLocaleDateString("en-US", {
+    weekday: "long", month: "long", day: "numeric", year: "numeric",
+  });
   const { readiness: setupReadiness } = useSetupReadiness();
   const categoryBudgetScope = useMemo(() => ({
     userId: user?.id,
@@ -375,6 +326,13 @@ function MobileDashboardContent({
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const dashboardPreferences = useDashboardLayoutPreferences();
   const { layout: dashboardLayout, updateLayout: updateDashboardLayout, resetLayout: resetDashboardLayout } = dashboardPreferences;
+  // Fold the default snapshot into the balance card. A deliberately moved
+  // snapshot remains a separate widget at its saved position.
+  const overviewIndex = dashboardLayout.order.indexOf("overview");
+  const inlineSnapshot = !dashboardLayout.hidden.includes("overview")
+    && !dashboardLayout.hidden.includes("snapshot")
+    && dashboardLayout.order[overviewIndex + 1] === "accounts"
+    && dashboardLayout.order[overviewIndex + 2] === "snapshot";
   const checkedPendingSignatureRef = useRef("");
 
   useEffect(
@@ -453,7 +411,11 @@ function MobileDashboardContent({
   const doFlip = () => {
     const toValue = flipped ? 0 : 1;
     if (!flipped) setSavingsBucketsExpanded(false);
-    Animated.spring(flipAnim, { toValue, friction: 8, tension: 10, useNativeDriver: true }).start();
+    // Web compositing can paint a mirrored back face over the SVG chart.
+    // Switch layers in place there while retaining the native flip animation.
+    if (Platform.OS !== "web") {
+      Animated.timing(flipAnim, { toValue, duration: 260, useNativeDriver: true }).start();
+    }
     setFlipped(f => !f);
   };
 
@@ -680,7 +642,7 @@ function MobileDashboardContent({
     () => unplannedPendingExpenses(checkingPendingTransactions, activePendingMatchIds),
     [activePendingMatchIds, checkingPendingTransactions],
   );
-  // The hero is a bank snapshot. Forecasted balances belong on Monthly only.
+  // The balance card is a bank snapshot. Projected closes are separate in the chart.
   const dashboardCheckingBalance = bankCurrentCheckingBalance;
 
   const saveSavingsAccountName = useCallback(async (account: DashboardSavingsAccount, name: string) => {
@@ -867,7 +829,16 @@ function MobileDashboardContent({
       }),
     } as any);
   }, [algorithmSuite.flowScore.components, algorithmSuite.flowScore.label, algorithmSuite.flowScore.score, algorithmSuite.safeCushion.lowestBalance, algorithmSuite.stability, forecastConfidence.label, router, settings.safety_floor]);
-  const dashboardBillsLeft = Math.max(0, cashFlow.totalBillsDue);
+  const dashboardBillsLeft = formatDashboardCurrency(dashboardModel.paymentsDue.bills);
+  const dashboardDebtLeft = formatDashboardCurrency(dashboardModel.paymentsDue.debt);
+  const openBills = () => router.push({ pathname: "/(tabs)/bills", params: { view: "bills" } });
+  const openDebt = () => router.push({ pathname: "/(tabs)/bills", params: { view: "debt" } });
+  const [upcomingSelection, setUpcomingSelection] = useState<"bills" | "debt" | null>(null);
+  const upcomingType = upcomingSelection ?? (dashboardSnapshot.upcoming[0]?.isDebt ? "debt" : "bills");
+  const showUpcomingDebt = upcomingType === "debt";
+  const upcomingItems = showUpcomingDebt ? dashboardSnapshot.upcomingDebt : dashboardSnapshot.upcomingBills;
+  const upcomingActionLabel = showUpcomingDebt ? "View all debt" : "View all bills";
+  const stackSnapshot = viewportWidth < 560;
   const dashboardSafeToSpend = Math.max(0, algorithmSuite.safeCushion.amount);
   const dashboardNextPaydayFull = algorithmSuite.stability.nextPaycheckLabel || "Not scheduled";
   const dashboardNextPayday = compactDateLabel(dashboardNextPaydayFull);
@@ -886,10 +857,10 @@ function MobileDashboardContent({
   });
   return (
     <ScrollView
-      style={[styles.screen, styles.dashboardStage, { backgroundColor: dashboardTheme.screen }]}
+      style={[styles.screen, { backgroundColor: c.background }]}
       contentContainerStyle={[
         styles.content,
-        isCommandWide && styles.contentWide,
+        viewportWidth < 360 && styles.contentCompact,
         { paddingTop: dashboardTopPadding, paddingBottom: dashboardBottomPadding },
       ]}
       scrollEnabled
@@ -899,95 +870,26 @@ function MobileDashboardContent({
       contentInsetAdjustmentBehavior="never"
     >
       <PremiumBackdrop variant="purple" />
-      {isCommandWide ? (
-        <View style={[styles.referenceDesktopRail, { top: dashboardTopPadding }]}>
-          <View style={styles.referenceRailLogoRow}>
-            <Image source={FLOWLEDGER_LOGO} style={styles.referenceRailLogo} resizeMode="cover" />
-            <View>
-              <Text style={styles.referenceRailBrand}>FlowLedger</Text>
-              <Text style={styles.referenceRailAlgo}>ALGO</Text>
-            </View>
-          </View>
-          {[
-            { label: "Dashboard", icon: "home" as const, active: true, to: "/(tabs)" },
-            { label: "Calendar", icon: "calendar" as const, to: "/(tabs)/monthly" },
-            { label: "Bills", icon: "file-text" as const, to: "/(tabs)/bills" },
-            { label: "Activity", icon: "repeat" as const, to: "/(tabs)/transactions" },
-            { label: "Flo", icon: "message-circle" as const, to: "/(tabs)/flo" },
-            { label: "More", icon: "settings" as const, to: "/(tabs)/more" },
-          ].map(item => (
-            <Pressable
-              key={item.label}
-              onPress={() => router.push(item.to as any)}
-              style={({ pressed }) => [styles.referenceRailItem, item.active && styles.referenceRailItemActive, { opacity: pressed ? 0.8 : 1 }]}
-            >
-              <Feather name={item.icon} size={17} color={item.active ? "#f8fafc" : "#94a3b8"} />
-              <Text style={[styles.referenceRailText, item.active && styles.referenceRailTextActive]}>{item.label}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => router.push("/(tabs)/flo" as any)} style={styles.referenceRailFlo}>
-            <Feather name="cpu" size={18} color="#22d3ee" />
-            <View>
-              <AppText tone="title" style={styles.referenceRailFloTitle}>Flo</AppText>
-              <AppText style={styles.referenceRailFloSub}>Decision co-pilot</AppText>
-            </View>
-          </Pressable>
-        </View>
-      ) : null}
-      <View style={[styles.dashboardHeader, compactDashboardHeader && styles.dashboardHeaderCompact]}>
-        <View style={styles.brandLockup}>
-          <View style={[styles.brandMark, compactDashboardHeader && styles.brandMarkCompact]}>
-            <Image source={FLOWLEDGER_LOGO} style={styles.brandMarkImage} resizeMode="cover" />
-          </View>
+      <MobileBrandHeader />
+      <View style={styles.dashboardHeader}>
+        <View style={styles.greetingCopy}>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={2}
+            adjustsFontSizeToFit
+            style={[styles.greeting, { color: c.foreground, fontSize: viewportWidth < 360 ? 19 : 23 }]}
+          >{firstName ? `${timeGreeting}, ${firstName}` : timeGreeting}</Text>
+          <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{todayLabel}</AppText>
         </View>
         <View style={styles.dashboardHeaderActions}>
           <HouseholdSwitcher appearance="header" />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Open notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
-            onPress={openNotifications}
-            style={({ pressed }) => [
-              styles.settingsHeaderButton,
-              { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.72 : 1 },
-            ]}
-          >
-            <Feather name="bell" size={20} color={c.foreground} />
-            {unreadNotificationCount ? (
-              <View style={[styles.discoveryHeaderBadge, { backgroundColor: c.destructive }]}>
-                <Text style={styles.discoveryHeaderBadgeText}>{Math.min(unreadNotificationCount, 9)}</Text>
-              </View>
-            ) : null}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
             accessibilityLabel="Customize dashboard"
             onPress={() => setCustomizerOpen(true)}
-            style={({ pressed }) => [
-              styles.settingsHeaderButton,
-              { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.72 : 1 },
-            ]}
+            style={({ pressed }) => [styles.settingsHeaderButton, { borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.72 : 1 }]}
           >
-            <Feather name="sliders" size={20} color={c.foreground} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open Settings"
-            onPress={() =>
-              router.push({
-                pathname: "/(tabs)/more",
-                params: { section: "overview" },
-              } as any)
-            }
-            style={({ pressed }) => [
-              styles.settingsHeaderButton,
-              {
-                backgroundColor: c.card,
-                borderColor: c.border,
-                opacity: pressed ? 0.72 : 1,
-              },
-            ]}
-          >
-            <Feather name="settings" size={20} color={c.foreground} />
+            <Feather name="sliders" size={17} color={c.foreground} />
           </Pressable>
         </View>
       </View>
@@ -1073,9 +975,7 @@ function MobileDashboardContent({
         onExplore={exploreFlowmentum}
       /> : null}
 
-      <MonthlyDebtCheckInModal
-        onReview={() => router.push({ pathname: "/(tabs)/bills", params: { view: "debt" } } as any)}
-      />
+      <MonthlyDebtCheckInModal onReview={openDebt} />
 
       {savingsAccountNameTarget ? <SavingsAccountNameModal
         account={savingsAccountNameTarget}
@@ -1162,7 +1062,23 @@ breathing_room: (<Pressable
         </Text>
         <Feather name="chevron-right" size={14} color={c.primary} />
       </Pressable>),
-overview: (<View style={styles.referenceCommandHeroFlipShell}>
+overview: (<View style={styles.overview}>
+        <LakeBalanceCard
+          checking={formatDashboardCurrency(dashboardCheckingBalance)}
+          savings={formatDashboardCurrency(savingsAccountBalance)}
+          savingsCount={savingsAccounts.length}
+          safe={inlineSnapshot ? formatDashboardCurrency(dashboardSafeToSpend) : null}
+          bills={inlineSnapshot ? dashboardBillsLeft : null}
+          debt={inlineSnapshot ? dashboardDebtLeft : null}
+          payday={inlineSnapshot ? dashboardNextPayday : null}
+          onBills={openBills}
+          onDebt={openDebt}
+          onSafe={() => setSafeCushionVisible(true)}
+          onPayday={() => router.push({ pathname: "/(tabs)/more", params: { section: "money" } })}
+          savingsOpen={flipped}
+          onSwitch={doFlip}
+        />
+        <View style={styles.referenceCommandHeroFlipShell}>
           <Animated.View
             pointerEvents={flipped ? "none" : "auto"}
             accessibilityElementsHidden={flipped}
@@ -1171,94 +1087,57 @@ overview: (<View style={styles.referenceCommandHeroFlipShell}>
             {...(Platform.OS === "web" ? { inert: flipped } : {})}
             style={[
               styles.referenceCommandHero,
-              isCommandWide && styles.referenceCommandHeroWide,
               isCommandWide ? styles.referenceHeroFrontWide : styles.referenceHeroFaceCompact,
               styles.referenceCommandHeroFlipFace,
-              {
-                backgroundColor: heroSurface,
-                borderColor: dashboardTheme.heroBorder,
-                shadowColor: dashboardTheme.heroShadow,
-                shadowOpacity: dashboardTheme.heroShadowOpacity,
-              },
-              { transform: [{ perspective: 1000 }, { rotateY: frontRotate }] },
+              { backgroundColor: heroSurface },
+              Platform.OS === "web"
+                ? { opacity: flipped ? 0 : 1 }
+                : { transform: [{ perspective: 1000 }, { rotateY: frontRotate }] },
             ]}
           >
-            <View style={[styles.referenceHeroMoneyPanel, isCommandWide && styles.referenceHeroMoneyPanelWide]}>
-              <View style={styles.referenceMoneyHeader}>
-                <View style={{ flex: 1 }}>
-                  <AppText tone="title" style={[styles.referenceGreeting, { color: dashboardTheme.text }]}>{timeGreeting}</AppText>
-                </View>
-                <Pressable onPress={doFlip} accessibilityLabel="Show savings and goals" style={[styles.referenceFlipButton, { backgroundColor: dashboardTheme.purpleSurface, borderColor: dashboardTheme.purpleBorder }]}>
-                  <Feather name="repeat" size={13} color={dashboardTheme.purpleText} />
-                  <AppText style={[styles.referenceFlipButtonText, { color: dashboardTheme.purpleText }]}>Savings</AppText>
-                </Pressable>
+            {pendingCheckingSummary && pendingCheckingSummary.pendingCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${pendingCheckingSummary.pendingCount} pending bank transaction${pendingCheckingSummary.pendingCount === 1 ? "" : "s"}. ${formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available after pending activity.`}
+                onPress={() => openPendingActivity(unplannedCheckingPending[0] ?? checkingPendingTransactions[0])}
+                style={({ pressed }) => [styles.pendingBalanceStrip, { backgroundColor: c.warning + "12", borderColor: c.warning + "38", opacity: pressed ? 0.76 : 1 }]}
+              >
+                <Feather name="clock" size={12} color={c.warning} />
+                <AppText style={[styles.pendingBalancePrimary, { color: c.warning }]} >
+                  {pendingCheckingSummary.pendingOutflow > 0
+                    ? `−${formatDashboardCurrency(pendingCheckingSummary.pendingOutflow)} pending`
+                    : `+${formatDashboardCurrency(pendingCheckingSummary.pendingInflow)} pending`}
+                </AppText>
+                <View style={[styles.pendingBalanceDot, { backgroundColor: c.mutedForeground }]} />
+                <AppText style={[styles.pendingBalanceAvailable, { color: c.foreground }]} >
+                  {formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available
+                </AppText>
+              </Pressable>
+            ) : null}
+            <BalanceForecast compact />
+            <Pressable
+              nativeID="guided-tour-index"
+              accessibilityRole="button"
+              accessibilityLabel={`View Flow Score details. ${algorithmSuite.flowScore.score}, ${algorithmSuite.flowScore.label}.`}
+              onPress={() => setFlowScoreVisible(true)}
+              style={({ pressed }) => [
+                styles.referenceScorePanel,
+                { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.78 : 1 },
+              ]}
+            >
+              <FlowScoreGauge score={algorithmSuite.flowScore.score} />
+              <View style={styles.rowCopy}>
+                <AppText style={[styles.rowName, { color: c.foreground }]}>Flow Score · {algorithmSuite.flowScore.label}</AppText>
+                <AppText style={[styles.subtitle, { color: algorithmSuite.stability.safeUntilPayday === false ? c.warning : c.mutedForeground }]}>
+                  {algorithmSuite.stability.safeUntilPayday === true
+                    ? `Safe through ${compactDateLabel(algorithmSuite.stability.nextPaycheckLabel || "next payday")}`
+                    : algorithmSuite.stability.safeUntilPayday === false
+                    ? "Review your plan before payday"
+                    : "Add an income date to finish your plan"}
+                </AppText>
               </View>
-              <View style={styles.referenceHeroPrimaryRow}>
-                <View style={styles.referenceBalanceAmount}>
-                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}><AppText tone="label" style={[styles.referenceHeroLabel, { flex: 1, minWidth: 0, color: dashboardTheme.checkingLabel }]}>Checking balance</AppText><MoneyPrivacyToggle /></View>
-                  <DashboardFittedAmount value={formatDashboardCurrency(dashboardCheckingBalance)} maxFontSize={42} style={[styles.referenceHeroAmount, { color: dashboardTheme.amount, textShadowColor: "transparent" }]} />
-                  {pendingCheckingSummary && pendingCheckingSummary.pendingCount > 0 ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${pendingCheckingSummary.pendingCount} pending bank transaction${pendingCheckingSummary.pendingCount === 1 ? "" : "s"}. ${formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available after pending activity.`}
-                      onPress={() => openPendingActivity(unplannedCheckingPending[0] ?? checkingPendingTransactions[0])}
-                      style={({ pressed }) => [styles.pendingBalanceStrip, { backgroundColor: c.warning + "12", borderColor: c.warning + "38", opacity: pressed ? 0.76 : 1 }]}
-                    >
-                      <Feather name="clock" size={12} color={c.warning} />
-                      <AppText style={[styles.pendingBalancePrimary, { color: c.warning }]} >
-                        {pendingCheckingSummary.pendingOutflow > 0
-                          ? `−${formatDashboardCurrency(pendingCheckingSummary.pendingOutflow)} pending`
-                          : `+${formatDashboardCurrency(pendingCheckingSummary.pendingInflow)} pending`}
-                      </AppText>
-                      <View style={[styles.pendingBalanceDot, { backgroundColor: dashboardTheme.subtleText }]} />
-                      <AppText style={[styles.pendingBalanceAvailable, { color: dashboardTheme.mutedText }]} >
-                        {formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available
-                      </AppText>
-                    </Pressable>
-                  ) : (
-                    <AppText style={[styles.referenceSafeThrough, { color: algorithmSuite.stability.safeUntilPayday === false ? c.warning : dashboardTheme.scoreStatus }]} numberOfLines={1}>
-                      {algorithmSuite.stability.safeUntilPayday === true
-                        ? `Safe through ${compactDateLabel(algorithmSuite.stability.nextPaycheckLabel || "next payday")}`
-                        : algorithmSuite.stability.safeUntilPayday === false
-                        ? "Review your plan before payday"
-                        : "Add an income date to finish your plan"}
-                    </AppText>
-                  )}
-                </View>
-                <Pressable
-                  nativeID="guided-tour-index"
-                  accessibilityRole="button"
-                  accessibilityLabel={`View Flow Score details. ${algorithmSuite.flowScore.score}, ${algorithmSuite.flowScore.label}.`}
-                  onPress={() => setFlowScoreVisible(true)}
-                  style={({ pressed }) => [styles.referenceScorePanel, viewportWidth < 360 && { width: 88 }, { opacity: pressed ? 0.86 : 1 }]}
-                >
-                  <FlowScoreGauge score={algorithmSuite.flowScore.score} theme={dashboardTheme} size={viewportWidth < 360 ? 88 : 112} />
-                  <AppText tone="title" style={[styles.referenceScoreStatus, { color: dashboardTheme.scoreStatus }]}>{algorithmSuite.flowScore.label}</AppText>
-                </Pressable>
-              </View>
-              <View style={styles.referenceHeroActionRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Ask Flo about your plan"
-                  onPress={openFlo}
-                  style={({ pressed }) => [styles.referenceHeroFloButton, { backgroundColor: c.primary + "14", borderColor: c.primary + "38", opacity: pressed ? 0.78 : 1 }]}
-                >
-                  <View style={[styles.referenceHeroFloIcon, { backgroundColor: c.primary + "22" }]}>
-                    <Feather name="message-circle" size={16} color={c.primary} />
-                  </View>
-                  <AppText tone="title" style={[styles.referenceHeroFloText, { color: dashboardTheme.text }]}>Ask Flo</AppText>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Open monthly forecast"
-                  onPress={() => router.push("/(tabs)/monthly" as any)}
-                  style={({ pressed }) => [styles.referenceHeroForecastButton, { borderColor: dashboardTheme.goalBorder, opacity: pressed ? 0.78 : 1 }]}
-                >
-                  <Feather name="calendar" size={14} color={dashboardTheme.mutedText} />
-                  <AppText style={[styles.referenceHeroForecastText, { color: dashboardTheme.mutedText }]}>Forecast</AppText>
-                </Pressable>
-              </View>
-            </View>
+              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
+            </Pressable>
           </Animated.View>
 
           <Animated.View
@@ -1269,83 +1148,34 @@ overview: (<View style={styles.referenceCommandHeroFlipShell}>
             {...(Platform.OS === "web" ? { inert: !flipped } : {})}
             style={[
               styles.referenceCommandHero,
-              isCommandWide && styles.referenceCommandHeroWide,
               styles.referenceSavingsFace,
               styles.referenceCommandHeroFlipFace,
-              {
-                backgroundColor: heroSurface,
-                borderColor: dashboardTheme.heroBorder,
-                shadowColor: dashboardTheme.heroShadow,
-                shadowOpacity: dashboardTheme.heroShadowOpacity,
-              },
-              { transform: [{ perspective: 1000 }, { rotateY: backRotate }] },
+              { backgroundColor: heroSurface },
+              Platform.OS === "web"
+                ? { opacity: flipped ? 1 : 0 }
+                : { transform: [{ perspective: 1000 }, { rotateY: backRotate }] },
             ]}
           >
             <ScrollView style={styles.referenceSavingsScroll} nestedScrollEnabled>
-            <View style={styles.referenceMoneyHeader}>
-              <View style={styles.referenceSavingsHeaderCopy}>
-                <AppText tone="label" style={[styles.referenceHeroLabel, { color: dashboardTheme.mutedText }]}>Savings accounts</AppText>
-                <AppText tone="number"    style={[styles.referenceHeroAmount, styles.referenceSavingsAmount, viewportWidth < 600 && formatDashboardCurrency(savingsAccountBalance).length > 10 && styles.referenceHeroAmountCompact, { color: dashboardTheme.savings, textShadowColor: "transparent" }]}>{formatDashboardCurrency(savingsAccountBalance)}</AppText>
-              </View>
-              <Pressable onPress={doFlip} accessibilityLabel="Show checking balance" style={[styles.referenceFlipButton, { backgroundColor: dashboardTheme.purpleSurface, borderColor: dashboardTheme.purpleBorder }]}>
-                <Feather name="repeat" size={13} color={dashboardTheme.purpleText} />
-                <AppText style={[styles.referenceFlipButtonText, { color: dashboardTheme.purpleText }]}>Checking</AppText>
-              </Pressable>
-            </View>
-            <View style={styles.referenceSavingsList}>
-              {savingsAccounts.length > 0 ? savingsAccounts.map((account) => (
-                <View
-                  key={account.id}
-                  style={[styles.referenceSavingsItem, { backgroundColor: dashboardTheme.goalSurface, borderColor: dashboardTheme.goalBorder }]}
-                >
-                  <View style={styles.referenceSavingsIdentity}>
-                    <AppText style={[styles.referenceSavingsName, { color: dashboardTheme.mutedText }]} numberOfLines={1}>
-                      {account.name}
-                    </AppText>
-                    {account.mask ? (
-                      <AppText style={[styles.referenceSavingsMask, { color: dashboardTheme.subtleText }]}>•••• {account.mask}</AppText>
-                    ) : null}
-                  </View>
-                  <View style={styles.referenceSavingsValue}>
-                    <AppText tone="number"    style={[styles.referenceSavingsBalance, { color: dashboardTheme.savings }]}>
-                      {formatDashboardCurrency(account.balance)}
-                    </AppText>
-                    {canEditHousehold ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Name ${account.name} savings account`}
-                        hitSlop={8}
-                        onPress={() => setSavingsAccountNameTarget(account)}
-                        style={({ pressed }) => [styles.referenceSavingsEdit, { backgroundColor: dashboardTheme.purpleSurface, borderColor: dashboardTheme.purpleBorder, opacity: pressed ? 0.68 : 1 }]}
-                      >
-                        <Feather name="edit-2" size={12} color={dashboardTheme.purpleText} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-              )) : (
-                <View style={[styles.referenceSavingsEmpty, { backgroundColor: dashboardTheme.goalSurface, borderColor: dashboardTheme.goalBorder }]}>
-                  <AppText style={[styles.referenceSavingsEmptyText, { color: dashboardTheme.mutedText }]}>No savings accounts added.</AppText>
-                </View>
-              )}
-            </View>
+            <View style={[styles.savingsPanel, { backgroundColor: c.card, borderColor: c.border }]}>
             <View style={styles.referenceGoalsHeader}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Goals and buckets, ${currentGoals.length} ${currentGoals.length === 1 ? "item" : "items"}`}
                 accessibilityState={{ expanded: savingsBucketsExpanded }}
+                aria-expanded={savingsBucketsExpanded}
                 onPress={() => setSavingsBucketsExpanded(expanded => !expanded)}
                 style={styles.referenceGoalsToggle}
               >
-                <AppText tone="title" style={[styles.referenceGoalsTitle, { color: dashboardTheme.text }]}>Goals & buckets ({currentGoals.length})</AppText>
-                <Feather name={savingsBucketsExpanded ? "chevron-up" : "chevron-down"} size={16} color={dashboardTheme.mutedText} />
+                <AppText tone="title" style={[styles.referenceGoalsTitle, { color: c.foreground }]}>Goals & buckets ({currentGoals.length})</AppText>
+                <Feather name={savingsBucketsExpanded ? "chevron-up" : "chevron-down"} size={16} color={c.foreground} />
               </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => { setEditGoal(null); setGoalModalVisible(true); }} accessibilityLabel="Add goal" style={styles.referenceGoalAddButton}>
-                <Feather name="plus" size={14} color="#f8fafc" />
+              <Pressable accessibilityRole="button" onPress={() => { setEditGoal(null); setGoalModalVisible(true); }} accessibilityLabel="Add goal" style={[styles.referenceGoalAddButton, { backgroundColor: c.primary }]}>
+                <Feather name="plus" size={17} color={c.primaryForeground} />
               </Pressable>
             </View>
             {savingsBucketsExpanded ? <>
-            {currentGoals.length > 0 && bucketPersonalization.unavailableReason ? <AppText style={{ color: dashboardTheme.mutedText, fontSize: 12 }}>{bucketPersonalization.unavailableReason}</AppText> : null}
+            {currentGoals.length > 0 && bucketPersonalization.unavailableReason ? <AppText style={{ color: c.foreground, fontSize: 12 }}>{bucketPersonalization.unavailableReason}</AppText> : null}
             {currentGoals.length > 0 ? (
               <View style={styles.referenceGoalsList}>
                 {currentGoals.map(goal => {
@@ -1356,87 +1186,231 @@ overview: (<View style={styles.referenceCommandHeroFlipShell}>
                       key={goal.id}
                       onPress={() => { setEditGoal(goal); setGoalModalVisible(true); }}
                       accessibilityLabel={`Edit ${goal.name} ${bucket ? "spending bucket" : "savings goal"}`}
-                      style={({ pressed }) => [styles.referenceGoalItem, { backgroundColor: dashboardTheme.goalSurface, borderColor: dashboardTheme.goalBorder, opacity: pressed ? 0.72 : 1 }]}
+                      style={({ pressed }) => [styles.referenceGoalItem, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.72 : 1 }]}
                     >
                       <View style={styles.referenceGoalTopRow}>
                         <Pressable accessibilityRole="button" accessibilityLabel={`Personalize ${goal.name}`} accessibilityHint={bucketPersonalization.unavailableReason ?? undefined} disabled={!bucketPersonalization.available} style={{ opacity: bucketPersonalization.available ? 1 : 0.5 }} onPress={event => { event.stopPropagation(); bucketPersonalization.open(goal.id); }}><BucketThumbnail goalId={goal.id} name={goal.name} size={28} /></Pressable>
-                        <AppText style={[styles.referenceGoalName, { color: dashboardTheme.mutedText }]} numberOfLines={1}>{goal.name}</AppText>
-                        <AppText    style={[styles.referenceGoalAmounts, { color: dashboardTheme.subtleText }]}>{bucket ? `${formatDashboardCurrency(bucket.remaining)} left` : `${formatDashboardCurrency(goal.current_amount)} / ${formatDashboardCurrency(goal.target_amount)}`}</AppText>
+                        <AppText style={[styles.referenceGoalName, { color: c.foreground }]} numberOfLines={1}>{goal.name}</AppText>
+                        <AppText    style={[styles.referenceGoalAmounts, { color: c.mutedForeground }]}>{bucket ? `${formatDashboardCurrency(bucket.remaining)} left` : `${formatDashboardCurrency(goal.current_amount)} / ${formatDashboardCurrency(goal.target_amount)}`}</AppText>
                       </View>
-                      <AppText style={{ color: dashboardTheme.subtleText, fontSize: 11 }}>{bucket ? `${formatDashboardCurrency(bucket.planned)} planned · ${formatDashboardCurrency(bucket.spent)} spent` : goal.target_amount > 0 ? `${Math.round(percent)}% funded` : "No savings target set"}</AppText>
-                      <View style={styles.referenceGoalTrack}>
-                        <View style={[styles.referenceGoalFill, { width: `${percent}%` as any }]} />
+                      <AppText style={{ color: c.mutedForeground, fontSize: 11 }}>{bucket ? `${formatDashboardCurrency(bucket.planned)} planned · ${formatDashboardCurrency(bucket.spent)} spent` : goal.target_amount > 0 ? `${Math.round(percent)}% funded` : "No savings target set"}</AppText>
+                      <View style={[styles.referenceGoalTrack, { backgroundColor: c.muted }]}>
+                        <View style={[styles.referenceGoalFill, { backgroundColor: c.primary, width: `${percent}%` as any }]} />
                       </View>
                     </Pressable>
                   );
                 })}
               </View>
             ) : (
-              <Pressable onPress={() => { setEditGoal(null); setGoalModalVisible(true); }} style={[styles.referenceGoalsEmpty, { backgroundColor: dashboardTheme.purpleSurface, borderColor: dashboardTheme.purpleBorder }]}>
-                <Feather name="target" size={17} color="#a78bfa" />
-                <AppText style={[styles.referenceGoalsEmptyText, { color: dashboardTheme.mutedText }]}>No goals yet.</AppText>
+              <Pressable onPress={() => { setEditGoal(null); setGoalModalVisible(true); }} style={[styles.referenceGoalsEmpty, { backgroundColor: c.secondary, borderColor: c.border }]}>
+                <Feather name="target" size={17} color={c.secondaryForeground} />
+                <AppText style={[styles.referenceGoalsEmptyText, { color: c.foreground }]}>No goals yet.</AppText>
               </Pressable>
             )}
             </> : null}
+            </View>
+            <View style={[styles.savingsPanel, { backgroundColor: c.card, borderColor: c.border }]}>
+              <AppText style={[styles.panelTitle, { color: c.foreground }]}>Savings accounts</AppText>
+            <View style={styles.referenceSavingsList}>
+              {savingsAccounts.length > 0 ? savingsAccounts.map((account) => (
+                <View
+                  key={account.id}
+                  style={[styles.referenceSavingsItem, { backgroundColor: c.card, borderColor: c.border }]}
+                >
+                  <View style={styles.referenceSavingsIdentity}>
+                    <AppText style={[styles.referenceSavingsName, { color: c.foreground }]} numberOfLines={1}>
+                      {account.name}
+                    </AppText>
+                    {account.mask ? (
+                      <AppText style={[styles.referenceSavingsMask, { color: c.mutedForeground }]}>•••• {account.mask}</AppText>
+                    ) : null}
+                  </View>
+                  <View style={styles.referenceSavingsValue}>
+                    <AppText tone="number"    style={[styles.referenceSavingsBalance, { color: c.foreground }]}>
+                      {formatDashboardCurrency(account.balance)}
+                    </AppText>
+                    {canEditHousehold ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Name ${account.name} savings account`}
+                        hitSlop={8}
+                        onPress={() => setSavingsAccountNameTarget(account)}
+                        style={({ pressed }) => [styles.referenceSavingsEdit, { backgroundColor: c.secondary, borderColor: c.border, opacity: pressed ? 0.68 : 1 }]}
+                      >
+                        <Feather name="edit-2" size={12} color={c.secondaryForeground} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              )) : (
+                <View style={[styles.referenceSavingsEmpty, { backgroundColor: c.card, borderColor: c.border }]}>
+                  <AppText style={[styles.referenceSavingsEmptyText, { color: c.foreground }]}>No savings accounts added.</AppText>
+                </View>
+              )}
+            </View>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ask Flo about your plan"
+              onPress={openFlo}
+              style={({ pressed }) => [styles.floLink, { backgroundColor: c.secondary, opacity: pressed ? 0.76 : 1 }]}
+            >
+              <Feather name="message-circle" color={c.secondaryForeground} size={20} />
+              <View style={styles.rowCopy}>
+                <AppText style={[styles.rowName, { color: c.secondaryForeground }]}>Ask Flo</AppText>
+                <AppText style={[styles.subtitle, { color: c.secondaryForeground }]}>Get help understanding your plan</AppText>
+              </View>
+              <Feather name="arrow-right" size={18} color={c.secondaryForeground} />
+            </Pressable>
             </ScrollView>
           </Animated.View>
+        </View>
+        {!dashboardLayout.hidden.includes("upcoming_payments") && (dashboardSnapshot.upcomingBills.length || dashboardSnapshot.upcomingDebt.length) ? (
+          <View style={[styles.upcomingPanel, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View style={styles.upcomingHeader}>
+              <AppText accessibilityRole="header" style={[styles.panelTitle, { color: c.foreground }]}>Upcoming</AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={upcomingActionLabel}
+                onPress={showUpcomingDebt ? openDebt : openBills}
+                style={styles.allBills}
+              >
+                <AppText style={{ color: c.primary, fontSize: 13, fontWeight: "600" }}>{upcomingActionLabel}</AppText>
+                <Feather name="arrow-right" color={c.primary} size={15} />
+              </Pressable>
+            </View>
+            <View style={[styles.upcomingSwitch, { backgroundColor: c.muted }]}>
+              {(["bills", "debt"] as const).map(type => {
+                const selected = upcomingType === type;
+                return (
+                  <Pressable
+                    key={type}
+                    accessibilityRole="button"
+                    accessibilityLabel={type === "debt" ? "Upcoming debt" : "Upcoming bills"}
+                    accessibilityState={{ selected }}
+                    aria-pressed={selected}
+                    onPress={() => setUpcomingSelection(type)}
+                    style={({ pressed }) => [
+                      styles.upcomingTab,
+                      { backgroundColor: selected ? c.primary : "transparent", opacity: pressed ? 0.76 : 1 },
+                    ]}
+                  >
+                    <AppText style={{ color: selected ? c.primaryForeground : c.mutedForeground, fontSize: 14, fontWeight: "600" }}>
+                      {type === "debt" ? "Debt" : "Bills"}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {upcomingItems.length ? upcomingItems.map((payment, index) => {
+              const date = new Date(payment.year, payment.month, payment.day, 12);
+              const openDate = `${payment.year}-${String(payment.month + 1).padStart(2, "0")}-${String(payment.day).padStart(2, "0")}`;
+              const label = openDate === dashboardModel.todayIso ? "Today" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+              const amount = formatDashboardCurrency(payment.amount);
+              return (
+                <Pressable
+                  key={payment.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${payment.name} in Forecast, ${label}, ${amount}${payment.pending ? ", pending at bank" : ""}`}
+                  onPress={() => router.push({ pathname: "/(tabs)/monthly", params: { openDate, openDateAt: String(Date.now()) } })}
+                  style={({ pressed }) => [styles.upcomingRow, { borderTopWidth: index ? 1 : 0, borderTopColor: c.border, opacity: pressed ? 0.75 : 1 }]}
+                >
+                  <View style={[styles.paymentIcon, { backgroundColor: payment.isDebt ? c.secondary : c.warning + "15" }]}>
+                    <Feather name={payment.isDebt ? "credit-card" : "file-text"} size={18} color={payment.isDebt ? c.secondaryForeground : c.warning} />
+                  </View>
+                  <View style={styles.rowCopy}>
+                    <AppText style={[styles.rowName, { color: c.foreground }]} numberOfLines={1}>{payment.name}</AppText>
+                    <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{label}{payment.pending ? " · Pending at bank" : ""}</AppText>
+                  </View>
+                  <AppText style={[styles.amount, { color: c.foreground }]}>{`−${amount}`}</AppText>
+                </Pressable>
+              );
+            }) : (
+              <AppText style={[styles.subtitle, { color: c.mutedForeground, paddingVertical: 16 }]}>
+                {showUpcomingDebt ? "No upcoming debt payments in this period." : "No upcoming bills in this period."}
+              </AppText>
+            )}
+          </View>
+        ) : null}
       </View>),
 accounts: (<AccountBalancesCard
   collapsed={dashboardLayout.accountsCollapsed}
   collapseDisabled={dashboardPreferences.loading || !dashboardPreferences.ready}
   onCollapsedChange={() => updateDashboardLayout(current => setDashboardAccountsCollapsed(current, !current.accountsCollapsed))}
 />),
-snapshot: (<View style={[styles.dashboardSnapshotCard, { backgroundColor: c.card, borderColor: c.border }]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open bills. ${formatDashboardCurrency(dashboardBillsLeft)} left this month.`}
-          onPress={() => router.push("/(tabs)/bills" as any)}
-          style={styles.dashboardSnapshotItem}
-        >
-          <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.primary + "16" }]}>
-            <Feather name="file-text" size={18} color={c.primary} />
+snapshot: (!inlineSnapshot && (
+        <View style={[styles.dashboardSnapshotCard, { backgroundColor: c.card, borderColor: c.border, flexDirection: stackSnapshot ? "column" : "row" }]}>
+          <View style={[styles.dashboardSnapshotPair, !stackSnapshot && { flex: 1 }]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open bills. ${dashboardBillsLeft} left this month.`}
+              onPress={openBills}
+              style={styles.dashboardSnapshotItem}
+            >
+              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.primary + "16" }]}>
+                <Feather name="file-text" size={18} color={c.primary} />
+              </View>
+              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Bills left</AppText>
+              <DashboardFittedAmount value={dashboardBillsLeft} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.foreground }]} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open debt. ${dashboardDebtLeft} in payments left this month.`}
+              onPress={openDebt}
+              style={[styles.dashboardSnapshotItem, styles.dashboardSnapshotItemBorder, { borderColor: c.border }]}
+            >
+              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.primary + "16" }]}>
+                <Feather name="credit-card" size={18} color={c.primary} />
+              </View>
+              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Debt payments</AppText>
+              <DashboardFittedAmount value={dashboardDebtLeft} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.foreground }]} />
+            </Pressable>
           </View>
-          <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Bills left</AppText>
-          <DashboardFittedAmount value={formatDashboardCurrency(dashboardBillsLeft)} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.foreground }]} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`See safe-to-spend details. ${formatDashboardCurrency(dashboardSafeToSpend)} safe to spend.`}
-          onPress={() => setSafeCushionVisible(true)}
-          style={[styles.dashboardSnapshotItem, styles.dashboardSnapshotItemBorder, { borderColor: c.border }]}
-        >
-          <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.success + "16" }]}>
-            <Feather name="shield" size={18} color={c.success} />
+          <View style={[
+            styles.dashboardSnapshotPair,
+            { borderColor: c.border },
+            stackSnapshot ? { borderTopWidth: 1 } : { flex: 1, borderLeftWidth: 1 },
+          ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`See safe-to-spend details. ${formatDashboardCurrency(dashboardSafeToSpend)} safe to spend.`}
+              onPress={() => setSafeCushionVisible(true)}
+              style={styles.dashboardSnapshotItem}
+            >
+              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.success + "16" }]}>
+                <Feather name="shield" size={18} color={c.success} />
+              </View>
+              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Safe to spend</AppText>
+              <DashboardFittedAmount value={formatDashboardCurrency(dashboardSafeToSpend)} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.success }]} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open income plan. Next payday ${dashboardNextPaydayFull}.`}
+              onPress={() => router.push({ pathname: "/(tabs)/more", params: { section: "money" } } as any)}
+              style={[styles.dashboardSnapshotItem, styles.dashboardSnapshotItemBorder, { borderColor: c.border }]}
+            >
+              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.warning + "16" }]}>
+                <Feather name="calendar" size={18} color={c.warning} />
+              </View>
+              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Next payday</AppText>
+              <AppText tone="number"    style={[styles.dashboardSnapshotValue, { color: c.foreground }]}>{dashboardNextPayday}</AppText>
+            </Pressable>
           </View>
-          <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Safe to spend</AppText>
-          <DashboardFittedAmount value={formatDashboardCurrency(dashboardSafeToSpend)} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.success }]} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Open income plan. Next payday ${dashboardNextPaydayFull}.`}
-          onPress={() => router.push({ pathname: "/(tabs)/more", params: { section: "money" } } as any)}
-          style={[styles.dashboardSnapshotItem, styles.dashboardSnapshotItemBorder, { borderColor: c.border }]}
-        >
-          <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.warning + "16" }]}>
-            <Feather name="calendar" size={18} color={c.warning} />
-          </View>
-          <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Next payday</AppText>
-          <AppText tone="number"    style={[styles.dashboardSnapshotValue, { color: c.foreground }]}>{dashboardNextPayday}</AppText>
-        </Pressable>
-      </View>),
+        </View>
+      )),
 today_decisions: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="today_decisions" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 review_center: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="review_center" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 reports_insights: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="reports_insights" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 monthly_plan: (<Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Open monthly plan. ${formatDashboardCurrency(dashboardModel.monthlyIncome)} planned income, ${formatDashboardCurrency(cashFlow.monthlyIncome)} income still expected, ${formatDashboardCurrency(dashboardPlanned)} remaining bills and buckets. ${dashboardModel.monthlyIncome <= 0 ? "No income is planned yet." : dashboardNoMoreIncomeExpected ? "No more income expected." : `${formatDashboardCurrency(Math.abs(dashboardPlanRemaining))} ${dashboardPlanIsShort ? "short against income still expected" : "left after remaining bills and buckets"}.`}`}
+        accessibilityLabel={`Open monthly plan. ${formatDashboardCurrency(dashboardModel.monthlyIncome)} planned income, ${formatDashboardCurrency(cashFlow.monthlyIncome)} income still expected, ${formatDashboardCurrency(dashboardPlanned)} remaining bills, debt and buckets. ${dashboardModel.monthlyIncome <= 0 ? "No income is planned yet." : dashboardNoMoreIncomeExpected ? "No more income expected." : `${formatDashboardCurrency(Math.abs(dashboardPlanRemaining))} ${dashboardPlanIsShort ? "short against income still expected" : "left after remaining bills, debt and buckets"}.`}`}
         onPress={() => router.push("/(tabs)/monthly" as any)}
         style={({ pressed }) => [styles.dashboardProgressCard, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.78 : 1 }]}
       >
         <View style={styles.dashboardProgressHeader}>
           <View style={styles.dashboardProgressHeaderCopy}>
             <AppText tone="title" style={[styles.dashboardProgressTitle, { color: c.foreground }]}>This month&apos;s plan</AppText>
-            <AppText style={[styles.dashboardProgressCopy, { color: c.mutedForeground }]}>Income still expected minus remaining bills and buckets</AppText>
+            <AppText style={[styles.dashboardProgressCopy, { color: c.mutedForeground }]}>Income still expected minus remaining bills, debt and buckets</AppText>
           </View>
           <Feather name="arrow-up-right" size={18} color={c.primary} />
         </View>
@@ -1455,10 +1429,10 @@ monthly_plan: (<Pressable
             {dashboardModel.monthlyIncome <= 0
               ? "Add expected income to complete the plan"
               : dashboardNoMoreIncomeExpected
-                ? `${formatDashboardCurrency(dashboardPlanned)} remains committed to bills and buckets`
+                ? `${formatDashboardCurrency(dashboardPlanned)} remains committed to bills, debt and buckets`
                 : dashboardPlanIsShort
                   ? "more is committed than income still expected"
-                  : "left after remaining bills and buckets"}
+                  : "left after remaining bills, debt and buckets"}
           </AppText>
         </View>
 
@@ -1495,7 +1469,7 @@ monthly_plan: (<Pressable
           <View style={styles.dashboardPlanBreakdownRow}>
             <View style={styles.dashboardPlanBreakdownLabelWrap}>
               <View style={[styles.dashboardProgressDot, { backgroundColor: c.primary }]} />
-              <AppText style={[styles.dashboardProgressLabel, { color: c.mutedForeground }]}>Remaining bills and buckets</AppText>
+              <AppText style={[styles.dashboardProgressLabel, { color: c.mutedForeground }]}>Remaining bills, debt and buckets</AppText>
             </View>
             <AppText tone="number" style={[styles.dashboardPlanBreakdownValue, { color: c.foreground }]}>
               {formatDashboardCurrency(dashboardPlanned)}
@@ -1521,7 +1495,7 @@ stability_path: (<StabilityPathCard
       />),
 debt_planner: (<Pressable accessibilityRole="button" accessibilityLabel="Open Debt Payoff Planner" onPress={() => router.push("/snowball-plan" as any)} style={({ pressed }) => [styles.dashboardProgressCard, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.78 : 1 }]}>
   <View style={styles.dashboardProgressHeader}><View style={styles.dashboardProgressHeaderCopy}><AppText tone="title" style={[styles.dashboardProgressTitle, { color: c.foreground }]}>Debt Payoff Planner</AppText><AppText style={[styles.dashboardProgressCopy, { color: c.mutedForeground }]}>Your payoff order and upcoming debt payments</AppText></View><Feather name="trending-down" size={22} color={c.primary} /></View>
-  {dashboardSnapshot.upcoming.filter(payment => payment.isDebt).slice(0, 2).map(payment => <View key={payment.key} style={styles.dashboardPlanBreakdownRow}><AppText style={{ color: c.mutedForeground, flex: 1 }}>{payment.name}</AppText><AppText tone="number" style={{ color: c.foreground, fontFamily: "Inter_700Bold" }}>{formatDashboardCurrency(payment.amount)}</AppText></View>)}
+  {dashboardSnapshot.upcomingDebt.slice(0, 2).map(payment => <View key={payment.key} style={styles.dashboardPlanBreakdownRow}><AppText style={{ color: c.mutedForeground, flex: 1 }}>{payment.name}</AppText><AppText tone="number" style={{ color: c.foreground, fontFamily: "Inter_700Bold" }}>{formatDashboardCurrency(payment.amount)}</AppText></View>)}
   <AppText style={{ color: c.primary, fontFamily: "Inter_700Bold", marginTop: 8 }}>Open planner →</AppText>
 </Pressable>),
 quick_actions: (<DashboardFavoriteActions layout={dashboardLayout} canEdit={canEditHousehold} onCustomize={() => setCustomizerOpen(true)} onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
@@ -1542,22 +1516,6 @@ quick_actions: (<DashboardFavoriteActions layout={dashboardLayout} canEdit={canE
         onClose={() => setCustomizerOpen(false)}
       /> : null}
 
-
-
-      {/* ── HERO: flip card — front = Balance Today, back = Savings ── */}
-
-      {/* ── Stat Pill Cards ── */}
-      {/* Row 1: Bills · Paid · Unpaid */}
-
-
-
-      {/* Row 2: Debt — full width */}
-
-
-
-
-
-      {/* ── Upcoming Bills ── */}
 
 
       {flowScoreVisible ? <Modal
@@ -2013,6 +1971,7 @@ quick_actions: (<DashboardFavoriteActions layout={dashboardLayout} canEdit={canE
         onDelete={() => {}}
         editBill={null}
         forceDebt={addBillForceDebt}
+        lockNewType
       /> : null}
 
       {goalModalVisible ? <GoalModal
@@ -2121,44 +2080,28 @@ function ZeroBudgetStat({ label, value, color }: { label: string; value: number;
 
 const styles = StyleSheet.create({
   screen:  { flex: 1 },
-  dashboardStage: { backgroundColor: "#030712" },
-  content: { paddingHorizontal: 16, position: "relative" },
-  contentWide: { paddingLeft: 220, paddingRight: 28, maxWidth: 1320, alignSelf: "center", width: "100%" },
-  referenceDesktopRail: {
-    position: "absolute",
-    left: 18,
-    width: 184,
-    borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.16)",
-    backgroundColor: "rgba(2,6,23,0.74)",
-    borderRadius: 24,
-    padding: 12,
-    shadowColor: "#7c3aed",
-    shadowOffset: { width: 0, height: 20 },
-    shadowOpacity: 0.26,
-    shadowRadius: 30,
-  },
-  referenceRailLogoRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 18 },
-  referenceRailLogo: { width: 38, height: 38, borderRadius: 12 },
-  referenceRailBrand: { color: "#f8fafc", fontSize: 16, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.3 },
-  referenceRailAlgo: { color: "#a78bfa", fontSize: 9, fontFamily: "Inter_800ExtraBold", letterSpacing: 5 },
-  referenceRailItem: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 11, marginBottom: 5 },
-  referenceRailItemActive: { backgroundColor: "rgba(79,70,229,0.48)", borderWidth: 1, borderColor: "rgba(34,211,238,0.28)" },
-  referenceRailText: { color: "#94a3b8", fontSize: 13, fontFamily: "Inter_700Bold" },
-  referenceRailTextActive: { color: "#f8fafc" },
-  referenceRailFlo: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14, borderRadius: 18, borderWidth: 1, borderColor: "rgba(34,211,238,0.16)", backgroundColor: "rgba(15,23,42,0.70)", padding: 11 },
-  referenceRailFloTitle: { color: "#e0f2fe", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  referenceRailFloSub: { color: "#94a3b8", fontSize: 10, fontFamily: "Inter_500Medium" },
-  dashboardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14, marginBottom: 18 },
-  dashboardHeaderCompact: { gap: 9 },
-  brandLockup: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1, minWidth: 0 },
-  brandMark: { width: 48, height: 48, borderRadius: 17, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 1, borderColor: "rgba(96,165,250,0.30)", backgroundColor: "#020617", shadowColor: "#020617", shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.22, shadowRadius: 12, elevation: 4 },
-  brandMarkCompact: { width: 40, height: 40, borderRadius: 14 },
-  brandMarkImage: { width: "100%", height: "100%" },
-  dashboardHeaderActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 },
-  settingsHeaderButton: { width: 44, height: 44, borderWidth: 1, borderRadius: 15, alignItems: "center", justifyContent: "center" },
-  discoveryHeaderBadge: { position: "absolute", right: -3, top: -3, minWidth: 16, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: 3 },
-  discoveryHeaderBadgeText: { color: "#ffffff", fontFamily: "Inter_800ExtraBold", fontSize: 8 },
+  content: { paddingHorizontal: 14, position: "relative", width: "100%", maxWidth: 810, alignSelf: "center" },
+  contentCompact: { paddingHorizontal: 10 },
+  dashboardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 18 },
+  greetingCopy: { flex: 1, minWidth: 0, gap: 2 },
+  greeting: { fontWeight: "700", letterSpacing: -0.85 },
+  dashboardHeaderActions: { flexDirection: "row", alignItems: "center", gap: 7 },
+  settingsHeaderButton: { width: 42, height: 44, borderRadius: 15, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+  subtitle: { fontSize: 13, lineHeight: 18 },
+  overview: { gap: 16 },
+  rowCopy: { flex: 1, minWidth: 0, gap: 3 },
+  rowName: { fontSize: 15, fontWeight: "700" },
+  panelTitle: { fontSize: 18, fontWeight: "700", letterSpacing: -0.4 },
+  amount: { fontSize: 14, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  upcomingPanel: { paddingHorizontal: 16, paddingVertical: 10, borderWidth: 1, borderRadius: 20 },
+  upcomingSwitch: { flexDirection: "row", borderRadius: 15, marginVertical: 6, padding: 4, gap: 4 },
+  upcomingTab: { flex: 1, borderRadius: 12, minHeight: 40, alignItems: "center", justifyContent: "center" },
+  upcomingHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
+  upcomingRow: { flexDirection: "row", alignItems: "center", minHeight: 65, paddingVertical: 10, gap: 10 },
+  allBills: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 5 },
+  paymentIcon: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+  savingsPanel: { padding: 15, borderRadius: 20, borderWidth: 1, marginBottom: 15 },
+  floLink: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, minHeight: 76, borderRadius: 20 },
   setupCard: { borderWidth: 1, borderRadius: 18, padding: 14, marginBottom: 12 },
   setupHeader: { flexDirection: "row", alignItems: "flex-start", marginBottom: 8 },
   setupTitle: { fontSize: 15, fontFamily: "Inter_700Bold" },
@@ -2195,61 +2138,31 @@ const styles = StyleSheet.create({
   pendingFloSecondaryButton: { minHeight: 46, borderRadius: 16, borderWidth: 1, marginTop: 8, alignItems: "center", justifyContent: "center" },
   pendingFloSecondaryText: { fontSize: 13 },
 
-  referenceCommandHero: {
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.14)",
-    backgroundColor: "rgba(2,6,23,0.42)",
-    padding: 16,
-    marginBottom: 10,
-    overflow: "hidden",
-    shadowColor: "#020617",
-    shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.32,
-    shadowRadius: 24,
-    elevation: 6,
-  },
-  referenceCommandHeroWide: { minHeight: 320, padding: 30 },
+  referenceCommandHero: { width: "100%", gap: 16 },
   referenceCommandHeroFlipShell: { width: "100%", position: "relative", marginBottom: 6 },
-  referenceCommandHeroFlipFace: { width: "100%", marginBottom: 0, backfaceVisibility: "hidden" },
-  referenceHeroFaceCompact: { minHeight: 272 },
+  referenceCommandHeroFlipFace: { width: "100%", backfaceVisibility: "hidden" },
+  referenceHeroFaceCompact: { minHeight: 292 },
   referenceSavingsFace: { ...StyleSheet.absoluteFillObject, minHeight: 0 },
   referenceSavingsScroll: { flex: 1, minHeight: 0 },
   referenceHeroFrontWide: { minHeight: 320, alignItems: "stretch" },
-  referenceHeroMoneyPanel: { width: "100%" },
-  referenceHeroMoneyPanelWide: { flex: 1, width: "auto" },
-  referenceMoneyHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 },
-  referenceHeroPrimaryRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 12 },
-  referenceHeroAmountCompact: { fontSize: 26, lineHeight: 34, letterSpacing: -0.8 },
-  referenceBalanceAmount: { flex: 1, minWidth: 0 },
   pendingBalanceStrip: { flexWrap: "wrap", alignSelf: "flex-start", maxWidth: "100%", minHeight: 27, borderRadius: 999, borderWidth: 1, paddingHorizontal: 8, marginTop: 3, flexDirection: "row", alignItems: "center", gap: 5 },
   pendingBalancePrimary: { fontSize: 10, fontFamily: "Inter_800ExtraBold" },
   pendingBalanceDot: { width: 3, height: 3, borderRadius: 2 },
   pendingBalanceAvailable: { flexShrink: 1, fontSize: 10, fontFamily: "Inter_700Bold" },
-  referenceHeroActionRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 },
-  referenceHeroFloButton: { minHeight: 42, flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, borderWidth: 1, borderRadius: 14, paddingHorizontal: 11 },
-  referenceHeroFloIcon: { width: 29, height: 29, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  referenceHeroFloText: { fontSize: 13, paddingRight: 3 },
-  referenceHeroForecastButton: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12 },
-  referenceHeroForecastText: { fontSize: 12, fontFamily: "Inter_700Bold" },
-  referenceFlipButton: { flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 999, borderWidth: 1, borderColor: "rgba(196,181,253,0.28)", backgroundColor: "rgba(124,58,237,0.18)", paddingHorizontal: 9, paddingVertical: 6 },
-  referenceFlipButtonText: { color: "#c4b5fd", fontSize: 9, fontFamily: "Inter_800ExtraBold", textTransform: "uppercase", letterSpacing: 0.5 },
-  referenceSavingsHeaderCopy: { flex: 1, minWidth: 200 },
-  referenceSavingsAmount: { color: "#6ee7b7", fontSize: 34, lineHeight: 38, letterSpacing: -1.4 },
   referenceSavingsList: { marginTop: 8, gap: 5 },
   referenceSavingsItem: { flexWrap: "wrap", minHeight: 31, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   referenceSavingsIdentity: { flex: 1, minWidth: 120, flexDirection: "row", alignItems: "center", gap: 6 },
-  referenceSavingsName: { flexShrink: 1, fontSize: 11, fontFamily: "Inter_700Bold" },
+  referenceSavingsName: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_700Bold" },
   referenceSavingsMask: { fontSize: 9, fontFamily: "Inter_600SemiBold" },
-  referenceSavingsValue: { maxWidth: "100%", minWidth: 150, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6 },
+  referenceSavingsValue: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6 },
   referenceSavingsBalance: { flexShrink: 1, fontSize: 12, lineHeight: 16, fontFamily: "Inter_800ExtraBold" },
   referenceSavingsEdit: { width: 28, height: 28, borderRadius: 9, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   referenceSavingsEmpty: { minHeight: 36, borderRadius: 10, borderWidth: 1, borderStyle: "dashed", alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
   referenceSavingsEmptyText: { fontSize: 10, fontFamily: "Inter_600SemiBold" },
-  referenceGoalsHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8, marginBottom: 5 },
+  referenceGoalsHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   referenceGoalsToggle: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingRight: 12 },
-  referenceGoalsTitle: { color: "#f8fafc", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  referenceGoalAddButton: { width: 28, height: 28, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(124,58,237,0.42)", borderWidth: 1, borderColor: "rgba(196,181,253,0.28)" },
+  referenceGoalsTitle: { flexShrink: 1, fontSize: 16, fontWeight: "700" },
+  referenceGoalAddButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   referenceGoalsList: { marginBottom: 2, paddingBottom: 2 },
   referenceGoalItem: { minHeight: 44, borderRadius: 10, backgroundColor: "rgba(15,23,42,0.56)", borderWidth: 1, borderColor: "rgba(148,163,184,0.12)", paddingHorizontal: 9, paddingVertical: 6, marginTop: 4 },
   referenceGoalTopRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
@@ -2259,20 +2172,13 @@ const styles = StyleSheet.create({
   referenceGoalFill: { height: "100%", borderRadius: 999, backgroundColor: "#34d399" },
   referenceGoalsEmpty: { minHeight: 74, borderRadius: 14, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(167,139,250,0.38)", backgroundColor: "rgba(124,58,237,0.10)", alignItems: "center", justifyContent: "center", gap: 7, padding: 12 },
   referenceGoalsEmptyText: { color: "#cbd5e1", fontSize: 11, lineHeight: 15, textAlign: "center", fontFamily: "Inter_600SemiBold" },
-  referenceGoalsMore: { color: "#a78bfa", fontSize: 9, fontFamily: "Inter_800ExtraBold", textAlign: "right", marginTop: 5 },
-  referenceGreeting: { color: "#f8fafc", fontSize: 21, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.8 },
-  referenceHeroLabel: { color: "#cbd5e1", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.4, textTransform: "uppercase" },
-  referenceHeroAmount: { color: "#ffffff", fontSize: 42, lineHeight: 46, fontFamily: "Inter_800ExtraBold", letterSpacing: -2.4, textShadowColor: "transparent", textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 0 },
-  referenceSafeThrough: { fontSize: 11, fontFamily: "Inter_700Bold", marginTop: 7 },
-  referenceScorePanel: { width: 112, flexShrink: 0, alignSelf: "center", alignItems: "center", justifyContent: "center", paddingVertical: 1 },
+  referenceScorePanel: { minHeight: 82, flexDirection: "row", alignItems: "center", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 12, borderWidth: 1, gap: 14 },
   referenceGaugeWrap: { width: 98, height: 98, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   referenceGaugeSvg: { backgroundColor: "transparent" },
   referenceGaugeCenter: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
-  referenceGaugeScore: { color: "#ffffff", fontSize: 29, fontFamily: "Inter_800ExtraBold", lineHeight: 33 },
-  referenceGaugeLabel: { color: "#cbd5e1", fontSize: 9, fontFamily: "Inter_700Bold" },
-  referenceScoreStatus: { color: "#4ade80", fontSize: 12, fontFamily: "Inter_800ExtraBold", marginTop: 2 },
-  referenceScoreUnderline: { width: 64, height: 3, borderRadius: 3, backgroundColor: "#22c55e", marginTop: 4, marginBottom: 4 },
-  dashboardSnapshotCard: { minHeight: 134, flexDirection: "row", borderRadius: 24, borderWidth: 1, overflow: "hidden", marginBottom: 12 },
+  referenceGaugeScore: { fontSize: 20, fontWeight: "700", lineHeight: 25 },
+  dashboardSnapshotPair: { minWidth: 0, flexDirection: "row" },
+  dashboardSnapshotCard: { minHeight: 134, borderRadius: 24, borderWidth: 1, overflow: "hidden", marginBottom: 12 },
   dashboardSnapshotItem: { flex: 1, minWidth: 0, paddingVertical: 15, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" },
   dashboardSnapshotItemBorder: { borderLeftWidth: 1 },
   dashboardSnapshotIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", marginBottom: 7 },

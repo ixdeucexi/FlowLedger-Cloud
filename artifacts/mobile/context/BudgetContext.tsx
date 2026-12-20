@@ -7096,6 +7096,7 @@ function DashboardFinancialSnapshotController({
     getMonthlyBills,
     getMonthlyIncome,
     getPaidAmount,
+    getDebtSourceCommitment,
     getRemainingDebtPlanForMonth,
     getTransactionsForMonth,
     goals,
@@ -7458,6 +7459,7 @@ function DashboardFinancialSnapshotController({
           postedIncome: preparedPostedIncome ?? 0,
           recentActivity: preparedRecentActivity,
           getCashFlow,
+          getDebtSourceCommitment,
           getRemainingDebtPlanForMonth,
         });
         retryDelayRef.current = 2000;
@@ -7522,6 +7524,7 @@ function DashboardFinancialSnapshotController({
     getMonthlyBills,
     getMonthlyIncome,
     getPaidAmount,
+    getDebtSourceCommitment,
     getRemainingDebtPlanForMonth,
     getTransactionsForMonth,
     goals,

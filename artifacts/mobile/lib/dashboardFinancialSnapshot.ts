@@ -1,5 +1,6 @@
 import { isActiveTransaction, isCheckingBalanceTransaction } from "./billMatching";
 import { isBillEligibleForUpcomingPlan } from "./billEligibility";
+import type { DebtSourceCommitment } from "./debtPlanDomain";
 import { isDebtPaymentPaused } from "./debtPaymentPause";
 import {
   buildDashboardFinancialModel,
@@ -45,6 +46,8 @@ export interface DashboardFinancialSnapshot {
   todayDecisions: TodayDecision[];
   desktopTodayDecisions: TodayDecision[];
   upcoming: DashboardUpcomingBill[];
+  upcomingBills: DashboardUpcomingBill[];
+  upcomingDebt: DashboardUpcomingBill[];
   recentActivity: DashboardTransaction[];
   postedIncome: number;
 }
@@ -115,6 +118,7 @@ export interface DashboardFinancialSnapshotBuildInput
   preparedCashFlow?: DashboardCashFlow;
   preparedCurrentMonthBalances?: DashboardFinancialModelInput["currentMonthBalances"];
   getCashFlow: (month: number, year: number) => DashboardCashFlow;
+  getDebtSourceCommitment?: (billId: string, date: string) => DebtSourceCommitment | undefined;
   getRemainingDebtPlanForMonth: (
     month: number,
     year: number,
@@ -206,7 +210,7 @@ export function errorDashboardFinancialSnapshot(
 export function buildDashboardUpcomingBills(
   input: DashboardFinancialSnapshotBuildInput,
   model: DashboardFinancialModel,
-): DashboardUpcomingBill[] {
+) {
   const candidates: DashboardUpcomingBill[] = [];
   const currentMonth = input.now.getMonth();
   const today = input.now.getDate();
@@ -243,10 +247,17 @@ export function buildDashboardUpcomingBills(
             ? Math.min(required, exactDebtOccurrence.paidAmount)
             : Math.min(required, Math.max(0, paidRemaining));
           paidRemaining = Math.max(0, paidRemaining - paid);
-          const remaining = exactDebtOccurrence?.remainingRequired
-            ?? Math.max(0, required - paid);
-          if (remaining <= 0.005 || day < minimumDay) return;
+          if (day < minimumDay) return;
           const occurrenceDate = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+          // Even when the planner is off, a paused minimum is not upcoming
+          // cash. Use Forecast's live commitment so a posted replacement
+          // takes precedence over a stale pending match.
+          const paused = bill.is_debt && isDebtPaymentPaused(bill, occurrenceDate);
+          const commitment = paused ? input.getDebtSourceCommitment?.(bill.id, occurrenceDate) : undefined;
+          const remaining = paused
+            ? (commitment?.state === "pending" ? commitment.amount : 0)
+            : exactDebtOccurrence?.remainingRequired ?? Math.max(0, required - paid);
+          if (remaining <= 0.005) return;
           candidates.push({
             key: `${bill.id}:${occurrenceDate}`,
             id: bill.id,
@@ -258,10 +269,8 @@ export function buildDashboardUpcomingBills(
             year,
             isDebt: bill.is_debt,
             frequency: bill.frequency,
-            pending: model.activePendingMatches.some(
-              (match) => match.target_id === bill.id
-                && match.occurrence_date === occurrenceDate,
-            ),
+            pending: paused || model.activePendingMatches.some(match =>
+              match.target_type === "bill" && match.target_id === bill.id && match.occurrence_date === occurrenceDate),
           });
         });
       });
@@ -300,18 +309,24 @@ export function buildDashboardUpcomingBills(
   };
 
   appendMonth(currentMonth, input.selectedYear, today);
-  if (candidates.length < 5) {
+  // Do not let several early payments of one kind crowd the other out.
+  const needsMore = (debt: boolean) => candidates.filter(row => row.isDebt === debt).length < 5
+    && input.allBills.some(bill => bill.is_debt === debt && isBillEligibleForUpcomingPlan(bill));
+  if (candidates.length < 5 || needsMore(false) || needsMore(true)) {
     const nextMonth = (currentMonth + 1) % 12;
     const nextYear = input.selectedYear + (currentMonth === 11 ? 1 : 0);
     appendMonth(nextMonth, nextYear, 1);
   }
-  return candidates
-    .sort(
-      (left, right) => left.year - right.year
-        || left.month - right.month
-        || left.day - right.day,
-    )
-    .slice(0, 5);
+  candidates.sort(
+    (left, right) => left.year - right.year
+      || left.month - right.month
+      || left.day - right.day,
+  );
+  return {
+    upcoming: candidates.slice(0, 5),
+    upcomingBills: candidates.filter(row => !row.isDebt).slice(0, 5),
+    upcomingDebt: candidates.filter(row => row.isDebt).slice(0, 5),
+  };
 }
 
 /**
@@ -331,6 +346,7 @@ export function buildDashboardFinancialSnapshot(
     preparedCashFlow,
     preparedCurrentMonthBalances,
     getCashFlow,
+    getDebtSourceCommitment,
     getRemainingDebtPlanForMonth,
     ...modelInput
   } = input;
@@ -347,7 +363,7 @@ export function buildDashboardFinancialSnapshot(
   });
   const reviewCenterCount = preparedReviewCenterCount
     ?? buildReviewQueue(allTransactions, model.todayIso).length;
-  const upcoming = buildDashboardUpcomingBills(input, model);
+  const { upcoming, upcomingBills, upcomingDebt } = buildDashboardUpcomingBills(input, model);
   const priorityBill = model.algorithmSuite.billPriority.nextBill;
   let priorityDate: Date | null = null;
   if (priorityBill) {
@@ -520,6 +536,8 @@ export function buildDashboardFinancialSnapshot(
       todayDecisions,
       desktopTodayDecisions,
       upcoming,
+      upcomingBills,
+      upcomingDebt,
       recentActivity,
       postedIncome,
     },

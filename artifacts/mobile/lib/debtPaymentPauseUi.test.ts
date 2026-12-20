@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
+import * as overdueDomain from "./overdueBills";
 import * as pauseDomain from "./debtPaymentPause";
 import * as dateLabels from "./dateLabels";
 import * as editPersistence from "./billEditPersistence";
@@ -41,10 +42,12 @@ function browserHistory() {
 }
 
 const compiled = new Map<string, string>();
-function harness(component: string, props: Record<string, any> = {}, options: { budget?: Record<string, any>; browser?: ReturnType<typeof browserHistory>; native?: boolean; today?: string; view?: string } = {}) {
+function harness(component: string, props: Record<string, any> = {}, options: { budget?: Record<string, any>; browser?: ReturnType<typeof browserHistory>; native?: boolean; today?: string; view?: string; desktop?: boolean; params?: Record<string, string | undefined> } = {}) {
   const states: any[] = [], effects: (() => void)[] = [], cleanups = new Map<number, () => void>();
   const budget: any = { plannedAccountTransfers: [], plannedTransfersReady: true, plannedTransfersError: null, retryBudgetLoad: () => {}, demoMode: false, bills: [{ ...debt }], categories: ["Other", "Debt"], settings: { debtPayoffEnabled: true }, householdTimeZone: "Pacific/Kiritimati", activeHousehold: { householdId: "home", budgetId: "budget", role: "owner" }, canEditHousehold: true, pauseDebtPayments: async () => {}, editDebtPaymentPause: async () => {}, resumeDebtPayments: async () => {}, getDebtMonthSettlements: () => new Map(), pendingPlanMatches: [], pendingBankTransactions: [], getMonthlyBills: () => budget.bills, getBillOccurrencesInMonth: () => [15], getBillMonthlyTotal: (bill: any) => bill.amount, getBillEffectiveMonthlyTotal: (bill: any) => bill.amount, getPaidAmount: () => 0, getExtraPayment: () => undefined, getDebtPlanForMonth: () => null, getRemainingDebtPlanForMonth: () => null, previewDebtSnowball: () => ({ safeMaximum: 0 }), ...options.budget };
   let cursor = 0, dirty = false, lastBack: (() => void) | undefined, lastDepth: boolean | number | undefined;
+  const params: Record<string, string | undefined> = options.params ?? { view: options.view ?? "debt" };
+  const router = { setParams(next: Record<string, string | undefined>) { Object.assign(params, next); dirty = true; }, push() {} };
   const zones: string[] = [];
   const react = { createElement: (type: any, elementProps: any, ...children: any[]) => ({ type, props: { ...elementProps, children } }) };
   const hooks = {
@@ -55,7 +58,7 @@ function harness(component: string, props: Record<string, any> = {}, options: { 
     useCallback(fn: any, deps?: any[]) { return hooks.useMemo(() => fn, deps); },
     useEffect(fn: () => any, deps?: any[]) { const i = cursor++; const prior = states[i]; if (!prior || !deps || deps.some((value, index) => !Object.is(value, prior[index]))) { states[i] = deps; effects.push(() => { cleanups.get(i)?.(); const cleanup = fn(); if (typeof cleanup === "function") cleanups.set(i, cleanup); }); } },
   };
-  const native = { ...Object.fromEntries(["Modal", "Pressable", "Text", "View", "ScrollView", "TextInput", "KeyboardAvoidingView", "Switch", "FlatList", "ActivityIndicator"].map(name => [name, name])), Keyboard: { dismiss() {} }, Platform: { OS: options.native ? "android" : "web" }, StyleSheet: { create: (styles: any) => styles, absoluteFillObject: {}, hairlineWidth: 1 } };
+  const native = { useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }), ...Object.fromEntries(["Modal", "Pressable", "Text", "View", "ScrollView", "TextInput", "KeyboardAvoidingView", "Switch", "FlatList", "ActivityIndicator"].map(name => [name, name])), Keyboard: { dismiss() {} }, Platform: { OS: options.native ? "android" : "web" }, StyleSheet: { create: (styles: any) => styles, absoluteFillObject: {}, hairlineWidth: 1 } };
   const hookModule: any = {};
   if (options.browser) {
     const source = transpileModule(readFileSync("hooks/useBackDismiss.ts", "utf8"), { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
@@ -68,14 +71,14 @@ function harness(component: string, props: Record<string, any> = {}, options: { 
     const privacy = revealedPrivacyModule(name); if (privacy) return privacy;
     if (name === "react") return hooks;
     if (name === "react-native") return native;
-    if (name === "expo-router") return { useLocalSearchParams: () => ({ view: options.view ?? "debt" }), useRouter: () => ({ setParams() {}, push() {} }) };
+    if (name === "expo-router") return { useLocalSearchParams: () => params, useRouter: () => router, useFocusEffect: (fn: () => void) => hooks.useEffect(fn, [fn]) };
     if (name === "react-native-safe-area-context") return { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) };
     const leaf = name.split("/").at(-1)!;
     if (leaf === "BudgetContext") return { useBudget: () => budget };
     if (leaf === "AuthContext") return { useAuth: () => ({ user: { id: "owner" } }) };
     if (leaf === "AppDiscoveryContext") return { useAppDiscovery: () => ({ dismissedNotificationIds: [], dismissNotification() {} }) };
     if (leaf === "useColors") return { useColors: () => new Proxy({}, { get: () => "#123456" }) };
-    if (leaf === "useDesktopExperience") return { useDesktopExperience: () => false };
+    if (leaf === "useDesktopExperience") return { useDesktopExperience: () => !!options.desktop };
     if (leaf === "useLocalDay") return { useLocalDay: () => options.today ?? "2026-01-31" };
     if (leaf === "useBackDismiss") return { useBackDismiss(active: boolean, back: () => void, blocks: boolean, depth: boolean | number) { lastBack = back; lastDepth = depth; if (options.browser) hookModule.useBackDismiss(active, back, blocks, depth); } };
     if (leaf === "dateLabels") return dateLabels;
@@ -89,7 +92,7 @@ function harness(component: string, props: Record<string, any> = {}, options: { 
     if (leaf === "snowball") return { effectiveDebtMinimum: (amount: number, boost: number) => amount + boost };
     if (leaf === "debtPaymentPlan") return { requiredDebtPlanTotal: (bill: any, count: number) => bill.amount * count };
     if (leaf === "debtPlanDomain") return { debtOccurrenceProgress: () => ({ label: "Scheduled", hasPartial: false }) };
-    if (leaf === "overdueBills") return { buildOverdueBillOccurrences: () => [], groupOverdueBills: () => [] };
+    if (leaf === "overdueBills") return overdueDomain;
     if (leaf === "pendingPlanMatches") return { activePendingPlanMatches: () => [], pendingOccurrenceKeySet: () => new Set() };
     if (leaf === "haptics") return { impactAsync() {}, ImpactFeedbackStyle: {} };
     if (leaf === "colors") return { __esModule: true, default: { radius: 12 } };
@@ -398,6 +401,71 @@ test("desktop debt list keeps a saved paused debt visible in the same rank and o
   const badges = flatten(rows()[0]).filter(node => node.type === "StatusBadge").map(node => node.props.label);
   assert.ok(badges.includes("Payments paused")); assert.ok(badges.includes("Smallest")); assert.match(copy(rows()[0]), /\$800.00/); assert.match(copy(rows()[0]), /\$0.00/);
   rows()[0].props.onPress(); assert.equal(opened[0], bills[0]); assert.equal(opened[0].balance, 800); assert.equal(opened[0].amount, 100); assert.equal(opened[0].include_in_snowball, true);
+});
+
+test("Bills and Debt stay separate across tab changes, refreshes, and links", () => {
+  const power = { ...debt, id: "power", name: "Electricity", is_debt: false, amount: 70, category: "Utilities" };
+  const params: Record<string, string | undefined> = { view: "bills" };
+  const h = harness("BillsScreen", {}, { params, budget: { bills: [power, debt] } });
+  const list = () => h.child("FlatList").props;
+  const header = () => list().ListHeaderComponent;
+  const press = (label: string) => flatten(header()).find(n => n.props?.accessibilityLabel === label).props.onPress();
+  const editor = () => h.child("AddBillModal").props;
+  assert.deepEqual(list().data.map((bill: any) => bill.id), ["power"]);
+  assert.match(copy(header()), /Past due bill/);
+  assert.doesNotMatch(copy(header()), /First card/);
+  press("Debt");
+  assert.equal(params.view, "debt");
+  h.budget.bills = [...h.budget.bills];
+  assert.deepEqual(list().data.map((bill: any) => bill.id), ["first"]);
+  assert.match(copy(header()), /Past due debt payment/);
+  assert.doesNotMatch(copy(header()), /Electricity/);
+  press("Add debt");
+  assert.equal(editor().visible, true);
+  assert.equal(editor().forceDebt, true);
+  assert.equal(editor().lockNewType, true);
+  params.view = "bills";
+  assert.equal(editor().visible, false);
+  press("Add bill or transfer");
+  assert.equal(editor().visible, true);
+  assert.equal(editor().forceDebt, false);
+  editor().onClose();
+  Object.assign(params, { view: "debt", debtId: "first", addSubscription: "1", subscriptionName: "TV", subscriptionAmount: "18" });
+  assert.equal(editor().initialValues.name, "TV");
+  assert.equal(editor().forceDebt, false);
+  assert.equal(params.view, "bills");
+  assert.equal(params.debtId, undefined);
+  assert.equal(params.addSubscription, undefined);
+  editor().onClose();
+  assert.equal(editor().visible, false);
+  const desktop = harness("BillsScreen", {}, { desktop: true, params: { debtId: "first" }, budget: { bills: [power, debt] } });
+  assert.equal(desktop.child("DesktopBillsDebtsPage").props.isDebt, true);
+  assert.equal(desktop.child("AddBillModal").props.editBill.id, "first");
+  desktop.child("AddBillModal").props.onClose();
+  desktop.budget.bills = [debt];
+  assert.equal(desktop.child("AddBillModal").props.visible, false);
+});
+
+test("generic overdue links open the right view and offer the other overdue group without mixing rows", () => {
+  const params: Record<string, string | undefined> = { attention: "overdue" };
+  const h = harness("BillsScreen", {}, { params, budget: { bills: [] } });
+  const header = () => h.child("FlatList").props.ListHeaderComponent;
+  header();
+  assert.equal(params.view, undefined);
+  h.budget.bills = [debt];
+  assert.match(copy(header()), /Past due debt payment/);
+  assert.equal(params.view, "debt");
+  const power = { ...debt, id: "power", name: "Electricity", is_debt: false };
+  const mixed = harness("BillsScreen", {}, { desktop: true, params: { attention: "overdue" }, budget: { bills: [power, debt] } });
+  const page = () => mixed.child("DesktopBillsDebtsPage").props;
+  assert.equal(page().isDebt, false);
+  assert.doesNotMatch(copy(page().overdueAlerts), /First card/);
+  const link = flatten(page().overdueAlerts).find(node => node.type === "Pressable" && copy(node).includes("past-due"));
+  assert.match(copy(link), /debt payment/);
+  link.props.onPress();
+  assert.equal(page().isDebt, true);
+  assert.match(copy(page().overdueAlerts), /First card/);
+  assert.doesNotMatch(copy(page().overdueAlerts), /Electricity/);
 });
 
 test("mobile debt hero renders canonical remaining cash for pause-only and no-recipient plans while keeping lender minimums and rank", () => {

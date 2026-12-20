@@ -26,9 +26,9 @@ export const APPEARANCE_STORAGE_KEY = "@flowledger_appearance_v1";
 export const LEGACY_THEME_STORAGE_KEY = "@app_theme_v1";
 export const DEFAULT_APPEARANCE: AppearancePreferences = {
   version: 1,
-  themeMode: "dark",
+  themeMode: "light",
   accent: "default",
-  backdrop: "ambient",
+  backdrop: "plain",
   contrast: "standard",
 };
 export const ACCENT_CHOICES: readonly {
@@ -37,7 +37,7 @@ export const ACCENT_CHOICES: readonly {
   color: string;
   darkColor: string;
 }[] = [
-  { id: "default", name: "Original", color: "#2f6fff", darkColor: "#9f5cff" },
+  { id: "default", name: "FlowLedger", color: "#006e61", darkColor: "#9f5cff" },
   { id: "blue", name: "Blue", color: "#2563eb", darkColor: "#4371d4" },
   { id: "teal", name: "Teal", color: "#0f766e", darkColor: "#178577" },
   { id: "rose", name: "Rose", color: "#be185d", darkColor: "#c44378" },
@@ -53,14 +53,14 @@ export const APPEARANCE_PRESETS: readonly {
   {
     id: "flowledger",
     name: "FlowLedger",
-    description: "The original violet glow",
+    description: "Lake green on a bright, clean canvas",
     preferences: DEFAULT_APPEARANCE,
   },
   {
     id: "ocean",
     name: "Ocean",
     description: "Deep blue, calm and focused",
-    preferences: { ...DEFAULT_APPEARANCE, accent: "blue" },
+    preferences: { ...DEFAULT_APPEARANCE, themeMode: "dark", accent: "blue", backdrop: "ambient" },
   },
   {
     id: "mint",
@@ -77,7 +77,7 @@ export const APPEARANCE_PRESETS: readonly {
     id: "sunset",
     name: "Sunset",
     description: "Warm rose after dark",
-    preferences: { ...DEFAULT_APPEARANCE, accent: "rose" },
+    preferences: { ...DEFAULT_APPEARANCE, themeMode: "dark", accent: "rose", backdrop: "ambient" },
   },
   {
     id: "paper",
@@ -100,7 +100,7 @@ export function normalizeAppearance(
 ): AppearancePreferences {
   const fallback: AppearancePreferences = {
     ...DEFAULT_APPEARANCE,
-    themeMode: isThemeMode(legacyTheme) ? legacyTheme : "dark",
+    themeMode: isThemeMode(legacyTheme) ? legacyTheme : DEFAULT_APPEARANCE.themeMode,
   };
   if (!value || typeof value !== "object" || Array.isArray(value))
     return fallback;
@@ -114,9 +114,9 @@ export function normalizeAppearance(
       ? (v.accent as AccentChoice)
       : normalizeHexColor(v.accent) ?? "default",
     backdrop:
-      v.backdrop === "subtle" || v.backdrop === "plain"
+      v.backdrop === "ambient" || v.backdrop === "subtle" || v.backdrop === "plain"
         ? v.backdrop
-        : "ambient",
+        : fallback.backdrop,
     contrast: v.contrast === "high" ? "high" : "standard",
     ...(calendarColors ? { calendarColors } : {}),
   };

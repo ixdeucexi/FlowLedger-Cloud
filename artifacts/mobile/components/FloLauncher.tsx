@@ -72,6 +72,10 @@ const CONTEXT_BY_PATH: Record<
   },
 };
 
+export function floContext(pathname: string) {
+  return CONTEXT_BY_PATH[pathname] ?? { label: "Ask Flo", entityType: "account" };
+}
+
 export function FloLauncher({ desktop }: { desktop: boolean }) {
   const c = useColors();
   const router = useRouter();
@@ -102,10 +106,11 @@ export function FloLauncher({ desktop }: { desktop: boolean }) {
     (!preference.enabled && !showUndo)
   )
     return null;
-  const context = CONTEXT_BY_PATH[pathname] ?? {
-    label: "Ask Flo",
-    entityType: "account",
-  };
+  const context = floContext(pathname);
+  // The top bar and sidebar already offer contextual help. Leave the chart
+  // and calendar unobstructed unless this household opted into a second shortcut.
+  if (!showUndo && !preference.explicitlyEnabled && !preference.error &&
+      ["dashboard", "transactions", "forecast", "bills"].includes(context.entityType)) return null;
   const saveVisibility = async (enabled: boolean) => {
     const scope = preference.scope;
     const saved = await preference.setEnabled(enabled);

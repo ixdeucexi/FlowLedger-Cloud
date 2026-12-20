@@ -43,7 +43,7 @@ interface ThemeContextValue {
   ready: boolean;
 }
 const ThemeContext = createContext<ThemeContextValue>({
-  themeMode: "dark",
+  themeMode: DEFAULT_APPEARANCE.themeMode,
   setThemeMode() {},
   appearance: DEFAULT_APPEARANCE,
   updateAppearance() {},

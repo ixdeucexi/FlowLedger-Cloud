@@ -830,3 +830,14 @@ test("custom calendar hex changes one category while keeping chip text legible",
       }
   }
 });
+
+test("the lake theme is the fresh default and respects saved and legacy appearance choices", () => {
+  assert.deepEqual(parseAppearance(null), DEFAULT_APPEARANCE);
+  assert.equal(DEFAULT_APPEARANCE.themeMode, "light");
+  assert.equal(DEFAULT_APPEARANCE.backdrop, "plain");
+  assert.equal(colors.light.primary, "#006e61");
+  assert.ok(contrastRatio(colors.light.primary, colors.light.card) >= 4.5);
+  assert.equal(parseAppearance(null, "dark").themeMode, "dark");
+  const saved = { ...DEFAULT_APPEARANCE, themeMode: "dark", backdrop: "ambient" };
+  assert.deepEqual(parseAppearance(JSON.stringify(saved)), saved);
+});

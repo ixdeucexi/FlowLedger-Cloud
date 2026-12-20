@@ -6,88 +6,95 @@ import Feather from "@expo/vector-icons/Feather";
 import React from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 
+// The web sidebar and panels share the mobile theme and its semantic colors.
+// Keep the existing CSS variable names for pages that use the desktop palette.
+const desktopLight = {
+  "--fl-desktop-canvas": colors.light.background,
+  "--fl-desktop-surface": colors.light.card,
+  "--fl-desktop-surface-muted": colors.light.background,
+  "--fl-desktop-border": colors.light.border,
+  "--fl-desktop-border-soft": colors.light.muted,
+  "--fl-desktop-text": colors.light.foreground,
+  "--fl-desktop-text-secondary": "#4f636b",
+  "--fl-desktop-muted": colors.light.mutedForeground,
+  "--fl-desktop-faint": "#647981",
+  "--fl-desktop-purple": colors.light.primary,
+  "--fl-desktop-primary-foreground": colors.light.primaryForeground,
+  "--fl-desktop-purple-strong": colors.light.primary,
+  "--fl-desktop-purple-soft": colors.light.secondary,
+  "--fl-desktop-green": colors.light.success,
+  "--fl-desktop-green-soft": "#e0f6ec",
+  "--fl-desktop-red": colors.light.destructive,
+  "--fl-desktop-red-soft": "#fff0f0",
+  "--fl-desktop-amber": colors.light.warning,
+  "--fl-desktop-amber-soft": "#fff5df",
+  "--fl-desktop-blue": "#1860a0",
+  "--fl-desktop-blue-soft": "#eaf4ff",
+};
+
+const desktopDark: Record<keyof typeof desktopLight, string> = {
+  "--fl-desktop-canvas": "#03040b",
+  "--fl-desktop-surface": "#0b0e17",
+  "--fl-desktop-surface-muted": "#101522",
+  "--fl-desktop-border": "#252b3a",
+  "--fl-desktop-border-soft": "#1a2030",
+  "--fl-desktop-text": "#f8fafc",
+  "--fl-desktop-text-secondary": "#d0d5dd",
+  "--fl-desktop-muted": "#98a2b3",
+  "--fl-desktop-faint": "#667085",
+  "--fl-desktop-purple": "#9f5cff",
+  "--fl-desktop-purple-strong": "#c4b5fd",
+  "--fl-desktop-purple-soft": "#211638",
+  "--fl-desktop-green": "#34d399",
+  "--fl-desktop-green-soft": "#0b2c24",
+  "--fl-desktop-red": "#fb7185",
+  "--fl-desktop-red-soft": "#35141c",
+  "--fl-desktop-amber": "#fbbf24",
+  "--fl-desktop-amber-soft": "#33260a",
+  "--fl-desktop-blue": "#60a5fa",
+  "--fl-desktop-blue-soft": "#10264b",
+  "--fl-desktop-primary-foreground": colors.dark.primaryForeground,
+};
+
+function desktopToken(name: keyof typeof desktopLight) {
+  return `var(${name}, ${desktopLight[name]})`;
+}
+
 export const desktopPalette = {
-  canvas: "var(--fl-desktop-canvas, #ffffff)",
-  surface: "var(--fl-desktop-surface, #ffffff)",
-  surfaceMuted: "var(--fl-desktop-surface-muted, #f9fafb)",
-  border: "var(--fl-desktop-border, #e4e7ec)",
-  borderSoft: "var(--fl-desktop-border-soft, #eef0f3)",
-  text: "var(--fl-desktop-text, #101828)",
-  textSecondary: "var(--fl-desktop-text-secondary, #475467)",
-  muted: "var(--fl-desktop-muted, #667085)",
-  faint: "var(--fl-desktop-faint, #98a2b3)",
-  purple: "var(--fl-desktop-purple, #6d3bea)",
-  primaryForeground: "var(--fl-desktop-primary-foreground, #ffffff)",
-  purpleDark: "var(--fl-desktop-purple-strong, #5b2fc7)",
-  purpleSoft: "var(--fl-desktop-purple-soft, #f1edff)",
-  green: "var(--fl-desktop-green, #039855)",
-  greenSoft: "var(--fl-desktop-green-soft, #ecfdf3)",
-  red: "var(--fl-desktop-red, #d92d20)",
-  redSoft: "var(--fl-desktop-red-soft, #fef3f2)",
-  amber: "var(--fl-desktop-amber, #dc6803)",
-  amberSoft: "var(--fl-desktop-amber-soft, #fffaeb)",
-  blue: "var(--fl-desktop-blue, #1570ef)",
-  blueSoft: "var(--fl-desktop-blue-soft, #eff8ff)",
+  canvas: desktopToken("--fl-desktop-canvas"),
+  surface: desktopToken("--fl-desktop-surface"),
+  surfaceMuted: desktopToken("--fl-desktop-surface-muted"),
+  border: desktopToken("--fl-desktop-border"),
+  borderSoft: desktopToken("--fl-desktop-border-soft"),
+  text: desktopToken("--fl-desktop-text"),
+  textSecondary: desktopToken("--fl-desktop-text-secondary"),
+  muted: desktopToken("--fl-desktop-muted"),
+  faint: desktopToken("--fl-desktop-faint"),
+  purple: desktopToken("--fl-desktop-purple"),
+  primaryForeground: desktopToken("--fl-desktop-primary-foreground"),
+  purpleDark: desktopToken("--fl-desktop-purple-strong"),
+  purpleSoft: desktopToken("--fl-desktop-purple-soft"),
+  green: desktopToken("--fl-desktop-green"),
+  greenSoft: desktopToken("--fl-desktop-green-soft"),
+  red: desktopToken("--fl-desktop-red"),
+  redSoft: desktopToken("--fl-desktop-red-soft"),
+  amber: desktopToken("--fl-desktop-amber"),
+  amberSoft: desktopToken("--fl-desktop-amber-soft"),
+  blue: desktopToken("--fl-desktop-blue"),
+  blueSoft: desktopToken("--fl-desktop-blue-soft"),
 };
 
 export function desktopThemeVariables(isDark: boolean, appearance: AppearancePreferences = DEFAULT_APPEARANCE) {
-  const variables = (
-    isDark
-      ? {
-          "--fl-desktop-canvas": "#03040b",
-          "--fl-desktop-surface": "#0b0e17",
-          "--fl-desktop-surface-muted": "#101522",
-          "--fl-desktop-border": "#252b3a",
-          "--fl-desktop-border-soft": "#1a2030",
-          "--fl-desktop-text": "#f8fafc",
-          "--fl-desktop-text-secondary": "#d0d5dd",
-          "--fl-desktop-muted": "#98a2b3",
-          "--fl-desktop-faint": "#667085",
-          "--fl-desktop-purple": "#9f5cff",
-          "--fl-desktop-purple-strong": "#c4b5fd",
-          "--fl-desktop-purple-soft": "#211638",
-          "--fl-desktop-green": "#34d399",
-          "--fl-desktop-green-soft": "#0b2c24",
-          "--fl-desktop-red": "#fb7185",
-          "--fl-desktop-red-soft": "#35141c",
-          "--fl-desktop-amber": "#fbbf24",
-          "--fl-desktop-amber-soft": "#33260a",
-          "--fl-desktop-blue": "#60a5fa",
-          "--fl-desktop-blue-soft": "#10264b",
-        }
-      : {
-          "--fl-desktop-canvas": "#ffffff",
-          "--fl-desktop-surface": "#ffffff",
-          "--fl-desktop-surface-muted": "#f9fafb",
-          "--fl-desktop-border": "#e4e7ec",
-          "--fl-desktop-border-soft": "#eef0f3",
-          "--fl-desktop-text": "#101828",
-          "--fl-desktop-text-secondary": "#475467",
-          "--fl-desktop-muted": "#667085",
-          "--fl-desktop-faint": "#98a2b3",
-          "--fl-desktop-purple": "#6d3bea",
-          "--fl-desktop-purple-strong": "#5b2fc7",
-          "--fl-desktop-purple-soft": "#f1edff",
-          "--fl-desktop-green": "#039855",
-          "--fl-desktop-green-soft": "#ecfdf3",
-          "--fl-desktop-red": "#d92d20",
-          "--fl-desktop-red-soft": "#fef3f2",
-          "--fl-desktop-amber": "#dc6803",
-          "--fl-desktop-amber-soft": "#fffaeb",
-          "--fl-desktop-blue": "#1570ef",
-          "--fl-desktop-blue-soft": "#eff8ff",
-        }
-  );
+  const variables = isDark ? desktopDark : desktopLight;
   const c = appearancePalette(isDark ? "dark" : "light", appearance, colors[isDark ? "dark" : "light"]);
   const customized = appearance.accent !== "default" || appearance.contrast === "high";
   return {
     ...variables,
-    "--fl-desktop-primary-foreground": customized ? c.primaryForeground : "#ffffff",
     "--fl-desktop-backdrop": appearance.backdrop === "plain" ? "none" : `radial-gradient(ellipse at 90% 0%, ${c.primary}${appearance.backdrop === "subtle" ? "07" : "14"}, transparent 65%)`,
     ...(customized ? {
       "--fl-desktop-canvas": c.background,
+      "--fl-desktop-primary-foreground": c.primaryForeground,
       "--fl-desktop-surface": isDark ? appearance.contrast === "high" ? "#080c14" : "#0b0e17" : "#ffffff",
-      "--fl-desktop-surface-muted": isDark ? "#101522" : "#f9fafb",
       "--fl-desktop-border": appearance.contrast === "high" ? c.border : variables["--fl-desktop-border"],
       "--fl-desktop-border-soft": appearance.contrast === "high" ? c.border : variables["--fl-desktop-border-soft"],
       "--fl-desktop-text": c.foreground,
@@ -486,10 +493,10 @@ const styles = StyleSheet.create({
   pageHeaderCopy: { flex: 1 },
   pageTitle: {
     color: desktopPalette.text,
-    fontSize: 27,
-    lineHeight: 33,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.7,
+    fontSize: 30,
+    lineHeight: 36,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -1.1,
   },
   pageDescription: {
     color: desktopPalette.muted,
@@ -500,8 +507,8 @@ const styles = StyleSheet.create({
   },
   pageActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   primaryButton: {
-    minHeight: 38,
-    borderRadius: 7,
+    minHeight: 42,
+    borderRadius: 12,
     backgroundColor: desktopPalette.purple,
     paddingHorizontal: 15,
     flexDirection: "row",
@@ -515,8 +522,8 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   secondaryButton: {
-    minHeight: 38,
-    borderRadius: 7,
+    minHeight: 42,
+    borderRadius: 12,
     backgroundColor: desktopPalette.surface,
     borderWidth: 1,
     borderColor: desktopPalette.border,
@@ -534,7 +541,7 @@ const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 10,
+    borderRadius: 18,
     backgroundColor: desktopPalette.surface,
   },
   metricCard: {
@@ -543,7 +550,7 @@ const styles = StyleSheet.create({
     minHeight: 106,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 10,
+    borderRadius: 18,
     backgroundColor: desktopPalette.surface,
     padding: 15,
     flexDirection: "row",
@@ -589,7 +596,8 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     color: desktopPalette.text,
-    fontSize: 15,
+    fontSize: 17,
+    letterSpacing: -0.45,
     fontFamily: "Inter_700Bold",
   },
   badge: {
@@ -611,7 +619,7 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 7,
+    borderRadius: 12,
     backgroundColor: desktopPalette.surface,
     paddingHorizontal: 11,
   },
@@ -627,7 +635,7 @@ const styles = StyleSheet.create({
     minWidth: 118,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 7,
+    borderRadius: 12,
     backgroundColor: desktopPalette.surface,
     paddingHorizontal: 11,
     flexDirection: "row",
@@ -636,7 +644,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   filterButtonActive: {
-    borderColor: "#c7b9ff",
+    borderColor: desktopPalette.purple,
     backgroundColor: desktopPalette.purpleSoft,
   },
   filterButtonText: {

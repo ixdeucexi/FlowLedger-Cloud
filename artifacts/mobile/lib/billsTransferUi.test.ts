@@ -112,6 +112,20 @@ test("held old-household conversion cannot close or save a new household editor"
   assert.equal(h.find("Change to transfer").props.disabled, true); assert.match(h.text(), /household changed/);
 });
 
+test("new bill and debt forms stay in their chosen type and existing bills can still be corrected", () => {
+  for (const forceDebt of [false, true]) {
+    const h = harness({ forceDebt, lockNewType: true }, undefined, "AddBillModal");
+    h.find(forceDebt ? "Debt name" : "Bill name");
+    h.find(forceDebt ? "Required minimum payment" : "Payment amount");
+    h.find(forceDebt ? "Add Debt" : "Add Bill");
+    h.find("More bill settings").props.onPress(); h.render();
+    assert.doesNotMatch(h.text(), /This is a Debt/);
+  }
+  const saved = harness({ editBill: sourceBill, forceDebt: false, lockNewType: true }, undefined, "AddBillModal");
+  saved.find("More bill settings").props.onPress(); saved.render();
+  assert.match(saved.text(), /This is a Debt/);
+});
+
 test("actual Bill chooser suspends one modal and returns to its untouched draft without a write", () => {
   const h = harness({}, undefined, "AddBillModal");
   h.find("Bill name").props.onChangeText("Trip money"); h.find("Payment amount").props.onChangeText("125.50"); h.render();

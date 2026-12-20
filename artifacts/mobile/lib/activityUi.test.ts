@@ -13,7 +13,7 @@ const transactionModal = readFileSync(
 );
 
 test("Activity uses the competitive money-movement hierarchy on phone and desktop", () => {
-  assert.match(mobileActivity, /MONEY MOVEMENT/);
+  assert.match(mobileActivity, /<MobileBrandHeader \/>[\s\S]*?<PlanViewSelector textStyle=\{styles\.title\}/);
   assert.match(mobileActivity, /NET FLOW/);
   assert.match(mobileActivity, /Inflows/);
   assert.match(mobileActivity, /Outflows/);

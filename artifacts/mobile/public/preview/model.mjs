@@ -102,6 +102,14 @@ export function upcoming(plan) {
   return plan.events.filter((row) => row.date >= today).sort(byDate);
 }
 
+// Spending room considers both kinds, but each list and total has one owner.
+export function paymentTotals(rows) {
+  return {
+    billsLeft: -net(rows.filter((row) => row.kind === "bill")) / 100 || 0,
+    debtDue: -net(rows.filter((row) => row.kind === "debt")) / 100 || 0,
+  };
+}
+
 export function summary(plan) {
   const { checking, savings, floor } = plan;
   const rows = upcoming(plan);
@@ -115,7 +123,7 @@ export function summary(plan) {
     checking,
     savings,
     safe: Math.max(0, cents(checking) - cents(floor) + net(beforePay)) / 100,
-    billsLeft: -net(thisMonth) / 100 || 0,
+    ...paymentTotals(thisMonth),
     nextPayday: pay?.date ?? "",
     nextPay: pay?.amount ?? 0,
   };

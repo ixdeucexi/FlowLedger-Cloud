@@ -18,7 +18,8 @@ test("the sample session starts over with the same checking, spendable amount an
     checking: 4826.5,
     savings: 8650,
     safe: 3280.91,
-    billsLeft: 1927.08,
+    billsLeft: 1117.08,
+    debtDue: 810,
     nextPayday: "2026-06-19",
     nextPay: 2560,
   });
@@ -74,7 +75,8 @@ test("one moved bill changes dates and totals, leaving its later months intact",
     ["2026-07-04", "2026-07-16", "2026-08-16", "2026-09-16"],
   );
   assert.equal(summary(plan).safe, 3423.51);
-  assert.equal(summary(plan).billsLeft, 1784.48);
+  assert.equal(summary(plan).billsLeft, 974.48);
+  assert.equal(summary(plan).debtDue, 810);
   assert.equal(planDays(plan, "2026-06-16", 1)[0].balance, plan.checking);
   assert.equal(planDays(plan, "2026-07-04", 1)[0].balance, 6094.43);
 });
@@ -174,4 +176,27 @@ test("invalid entries cannot damage a plan", () => {
     );
   }
   assert.deepEqual(plan, createPlan());
+});
+
+test("debt and bill totals are independent while both affect checking and spendable money", () => {
+  const plan = createPlan();
+  const car = "car-2026-06-18";
+  assert.equal(move(plan, car, "2026-07-02"), true);
+  assert.equal(summary(plan).billsLeft, 1117.08);
+  assert.equal(summary(plan).debtDue, 425);
+  assert.equal(summary(plan).safe, 3665.91);
+  const change = add(plan, {
+    name: "Electricity",
+    amount: -23.45,
+    date: today,
+    kind: "debt",
+  });
+  assert.equal(summary(plan).debtDue, 448.45);
+  assert.equal(summary(plan).billsLeft, 1117.08);
+  assert.equal(summary(plan).safe, 3642.46);
+  const close = planDays(plan, today, 1)[0].balance;
+  assert.equal(post(plan, change.id), true);
+  assert.equal(summary(plan).debtDue, 425);
+  assert.equal(summary(plan).safe, 3642.46);
+  assert.equal(planDays(plan, today, 1)[0].balance, close);
 });

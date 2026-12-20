@@ -36,6 +36,7 @@ import {
   type DebtPaymentAppliedDetail,
 } from "@/components/DebtPaymentAppliedModal";
 import { DesktopActivityPage } from "@/components/desktop/DesktopActivityPage";
+import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
 import { FullPaymentPromptModal } from "@/components/FullPaymentPromptModal";
@@ -3048,16 +3049,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
 
   const renderListHeader = () => (
     <>
-      <View
-        style={[
-          styles.header,
-          { paddingTop: activityTopInset + 12 + webTopPad },
-        ]}
-      >
+      <View style={{ paddingTop: activityTopInset + 12 + webTopPad, paddingHorizontal: 16 }}>
+        <MobileBrandHeader />
+      </View>
+      <View style={styles.header}>
         <View style={styles.headerCopy}>
-          <Text style={[styles.headerEyebrow, { color: c.primary }]}>
-            MONEY MOVEMENT
-          </Text>
           <PlanViewSelector textStyle={styles.title} />
           <Text style={[styles.subtitle, { color: c.mutedForeground }]}>
             {activeDateRange.label} · {feedOrderLabel}
@@ -3099,7 +3095,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         </View>
       </View>
       <DataFreshnessLabel inset compact />
-      <View style={{ marginHorizontal: 20, marginTop: 8, marginBottom: 10 }}>{renderTransferPlanActions()}</View>
+      <View style={{ marginHorizontal: 16, marginTop: 6, marginBottom: 12 }}>{renderTransferPlanActions()}</View>
 
       {activityReviewCount > 0 || pendingActivityCount > 0 ? (
         <View style={styles.attentionStack}>
@@ -3251,12 +3247,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             style={[
               styles.monthlySummaryStat,
               {
-                backgroundColor: c.isDark
-                  ? "rgba(15,23,42,0.42)"
-                  : "rgba(248,250,252,0.96)",
-                borderColor: c.isDark
-                  ? "rgba(148,163,184,0.10)"
-                  : "rgba(15,23,42,0.08)",
+                backgroundColor: c.background,
+                borderColor: c.border,
               },
             ]}
           >
@@ -3278,12 +3270,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             style={[
               styles.monthlySummaryStat,
               {
-                backgroundColor: c.isDark
-                  ? "rgba(15,23,42,0.42)"
-                  : "rgba(248,250,252,0.96)",
-                borderColor: c.isDark
-                  ? "rgba(148,163,184,0.10)"
-                  : "rgba(15,23,42,0.08)",
+                backgroundColor: c.background,
+                borderColor: c.border,
               },
             ]}
           >
@@ -3356,7 +3344,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             style={({ pressed }) => [
               styles.quickFilterChip,
               {
-                backgroundColor: chip.active ? c.primary : c.card,
+                backgroundColor: chip.active ? c.secondary : c.card,
                 borderColor: chip.active ? c.primary : c.border,
                 opacity: pressed ? 0.78 : 1,
               },
@@ -3366,7 +3354,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               style={[
                 styles.quickFilterText,
                 {
-                  color: chip.active ? c.primaryForeground : c.mutedForeground,
+                  color: chip.active ? c.secondaryForeground : c.mutedForeground,
                 },
               ]}
             >
@@ -3376,7 +3364,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         ))}
       </ScrollView>
 
-      <View style={{ marginBottom: 12 }}>{renderAccountFilter()}</View>
+      <View style={{ marginHorizontal: 16, marginBottom: 12 }}>{renderAccountFilter()}</View>
       <View style={[styles.searchWrap, { marginBottom: 8 }]}>
         <View
           style={[
@@ -3610,7 +3598,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   styles.txRow,
                   {
                     backgroundColor: c.card,
-                    borderRadius: colors.radius,
+                    borderRadius: 16,
+                    borderColor: c.border,
                     opacity: pressed ? 0.85 : 1,
                     marginBottom: isLast ? 10 : 7,
                   },
@@ -5072,17 +5061,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingBottom: 10,
   },
   headerCopy: { flex: 1, minWidth: 0, paddingRight: 8 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  headerEyebrow: {
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 1.35,
-    marginBottom: 3,
-  },
   exportButton: {
     width: 44,
     height: 44,
@@ -5097,23 +5080,17 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#7c3aed",
-    shadowOffset: { width: 0, height: 7 },
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    elevation: 4,
   },
   title: {
-    fontSize: 30,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.9,
+    fontSize: 25,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.8,
   },
   subtitle: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-    lineHeight: 17,
-    letterSpacing: 0.1,
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    marginTop: 3,
+    lineHeight: 18,
   },
   attentionCard: {
     minHeight: 86,
@@ -5222,8 +5199,8 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     marginBottom: 17,
     borderWidth: 1,
-    borderRadius: 26,
-    padding: 17,
+    borderRadius: 19,
+    padding: 16,
   },
   monthlySummaryHeader: {
     flexDirection: "row",
@@ -5238,27 +5215,24 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   activityNetValue: {
-    fontSize: 26,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -1.5,
-    marginBottom: 15,
+    fontSize: 30,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.9,
+    marginBottom: 12,
   },
   monthlySummaryStats: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 12 },
   monthlySummaryStat: {
     flex: 1,
-    minWidth: 180,
-    borderRadius: 16,
-    backgroundColor: "rgba(15,23,42,0.42)",
+    minWidth: 126,
+    borderRadius: 11,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 11,
   },
   monthlySummaryValue: { fontSize: 16, fontFamily: "Inter_800ExtraBold" },
   monthlySummaryLabel: {
-    fontSize: 10,
-    fontFamily: "Inter_700Bold",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
     marginTop: 2,
   },
   loadedTotalsNote: {
@@ -5332,8 +5306,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 24,
     padding: 16,
-    shadowColor: "#7c3aed",
-    shadowOpacity: 0.22,
+    shadowColor: "#142e36",
+    shadowOpacity: 0.14,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 12 },
     elevation: 8,
@@ -5701,19 +5675,18 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     gap: 8,
     borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.10)",
     overflow: "hidden",
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 2,
+    shadowColor: "#142e36",
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   rowAccent: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3 },
   sourceIcon: {
     width: 38,
     height: 38,
-    borderRadius: 12,
+    borderRadius: 19,
     flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",

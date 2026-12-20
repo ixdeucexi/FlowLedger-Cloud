@@ -1,5 +1,6 @@
 export type FloLauncherPreferenceState = {
   enabled: boolean;
+  explicitlyEnabled: boolean;
   ready: boolean;
   saving: boolean;
   error: string | null;
@@ -73,6 +74,7 @@ export function createFloLauncherPreferenceStore(
 ) {
   let state: FloLauncherPreferenceState = {
     enabled: true,
+    explicitlyEnabled: false,
     ready: false,
     saving: false,
     error: null,
@@ -99,6 +101,7 @@ export function createFloLauncherPreferenceStore(
         .then((preferences) => {
           publish({
             enabled: preferences.floLauncherEnabled !== false,
+            explicitlyEnabled: preferences.floLauncherEnabled === true,
             ready: true,
           });
         })
@@ -117,7 +120,7 @@ export function createFloLauncherPreferenceStore(
       publish({ saving: true, error: null });
       try {
         await write(enabled);
-        publish({ enabled, saving: false });
+        publish({ enabled, explicitlyEnabled: enabled, saving: false });
         return true;
       } catch {
         publish({

@@ -3,6 +3,7 @@ import test from "node:test";
 import golden from "./financialProjection.golden.json";
 import { editDebtPaymentPauseHistory, normalizeDebtPaymentPauses, isDebtPaymentPaused, resumeDebtPaymentPause, type DebtPaymentPause } from "./debtPaymentPause";
 import { normalizeBillRow } from "./financialProjectionInput";
+import { dashboardPaymentsDue } from "./dashboardFinancialModel";
 import { createFinancialProjection } from "./financialProjection";
 import { buildSnowballPlannerRows } from "./snowballPlanner";
 import type { FinancialProjectionSnapshot } from "./financialProjectionTypes";
@@ -84,6 +85,7 @@ test("paused debts retain order, lender truth and interest while dated cash redi
   const settlements = projection.getDebtMonthSettlements(9, 2026);
   assert.equal(settlements.get("donor")?.remainingRequired, 100);
   assert.equal(projection.getCashFlow(9, 2026).totalBillsDue, 150);
+  assert.deepEqual(dashboardPaymentsDue(projection.getDailyBalances(9, 2026)), { bills: 0, debt: 150 });
   assert.equal(projection.getDailyBalances(9, 2026).at(-1)?.balance, 9850);
   const events = projection.getDailyBalances(9, 2026).flatMap(day => day.events ?? []);
   assert.equal(events.filter(event => event.debtPauseRedirect).length, 1);
@@ -194,6 +196,7 @@ test("turning the plan off keeps pauses effective, protects pending and emits no
     const projection = project(snapshot);
     assert.equal(projection.getDebtPlanForMonth(9, 2026), null);
     assert.equal(projection.getCashFlow(9, 2026).totalBillsDue, 50 + protectedAmount);
+    assert.deepEqual(dashboardPaymentsDue(projection.getDailyBalances(9, 2026)), { bills: 0, debt: 50 + protectedAmount });
     assert.equal(projection.getDailyBalances(9, 2026).at(-1)?.balance, 9950 - protectedAmount);
     assert.equal(projection.getDailyBalances(9, 2026).flatMap(day => day.events ?? []).some(event => event.debtPauseRedirect), false);
   }
@@ -208,6 +211,7 @@ test("redirect-off pauses preserve paid history and income without introducing p
   assert.equal(projection.getCashFlow(9, 2026).monthlyIncome, 300);
   assert.equal(projection.getCashFlow(9, 2026).totalPaid, 40);
   assert.equal(projection.getCashFlow(9, 2026).totalBillsDue, 50);
+  assert.deepEqual(dashboardPaymentsDue(projection.getDailyBalances(9, 2026)), { bills: 0, debt: 50 });
   assert.equal(projection.getDailyBalances(9, 2026).at(-1)?.balance, 10_210);
   assert.equal(projection.getDebtMonthSettlements(9, 2026).get("donor")?.remainingRequired, 60);
 });

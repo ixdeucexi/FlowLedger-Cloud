@@ -23,6 +23,7 @@ import { PlannedTransferModal } from "@/components/PlannedTransferModal";
 import { PlannedTransferOccurrenceModal } from "@/components/PlannedTransferOccurrenceModal";
 import type { PlannedAccountTransfer } from "@/lib/plannedAccountTransfers";
 import { AccountForecastPanel } from "@/components/AccountForecastPanel";
+import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
 import { FullPaymentPromptModal } from "@/components/FullPaymentPromptModal";
@@ -146,7 +147,7 @@ function PayStatus({
   pendingLabel?: string;
 }) {
   const c = useColors();
-  if (pendingLabel) return <View style={[ps.badge, { backgroundColor: "#3b82f625" }]}><Text style={[ps.text, { color: "#60a5fa" }]}>{pendingLabel}</Text></View>;
+  if (pendingLabel) return <View style={[ps.badge, { backgroundColor: c.secondary }]}><Text style={[ps.text, { color: c.secondaryForeground }]}>{pendingLabel}</Text></View>;
   if (paid) return <View style={[ps.badge, { backgroundColor: c.success + "25" }]}><Text style={[ps.text, { color: c.success }]}>PAID</Text></View>;
   if (overdue) return <View style={[ps.badge, { backgroundColor: c.destructive + "25" }]}><Text style={[ps.text, { color: c.destructive }]}>OVERDUE</Text></View>;
   if (partial) return <View style={[ps.badge, { backgroundColor: c.warning + "25" }]}><Text style={[ps.text, { color: c.warning }]}>PARTIAL</Text></View>;
@@ -249,7 +250,7 @@ function CalendarDebtPaymentCard({
 
   return (
     <View
-      style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: "#3b82f640" }]}
+      style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "40" }]}
     >
       <View style={styles.dayBillTop}>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -268,8 +269,8 @@ function CalendarDebtPaymentCard({
               <Feather name="info" size={16} color={c.primary} />
             </Pressable>
           ) : null}
-          <View style={[styles.dayTransactionBadge, { backgroundColor: "#3b82f620" }]}>
-            <Text style={[styles.dayTransactionBadgeText, { color: "#3b82f6" }]}>{statusLabel.toUpperCase()}</Text>
+          <View style={[styles.dayTransactionBadge, { backgroundColor: c.secondary }]}>
+            <Text style={[styles.dayTransactionBadgeText, { color: c.secondaryForeground }]}>{statusLabel.toUpperCase()}</Text>
           </View>
         </View>
       </View>
@@ -436,9 +437,10 @@ export default function MonthlyScreen() {
 
   const c = useColors();
   const isDesktop = useDesktopExperience();
-  const { width: viewportWidth, fontScale } = useWindowDimensions();
+  const { width: viewportWidth, height: viewportHeight, fontScale } = useWindowDimensions();
   const isNarrowForecastLayout = !isDesktop && viewportWidth <= 390;
   const stackForecastHeader = isNarrowForecastLayout && fontScale > 1.35;
+  const compactSimulator = viewportWidth / fontScale < 350;
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isFeatureLocked } = useMembership();
@@ -1926,16 +1928,13 @@ export default function MonthlyScreen() {
         />
       ) : (
         <>
-      <View style={[
-        styles.header,
-        isDesktop && styles.desktopHeader,
-        isNarrowForecastLayout && styles.narrowHeader,
-        stackForecastHeader && styles.stackedHeader,
-        { paddingTop: insets.top + 12 + webTopPad },
-      ]}>
+      <View style={{ paddingTop: insets.top + 12 + webTopPad, paddingHorizontal: 16 }}>
+        {viewportHeight >= 720 && fontScale <= 1.35 ? <MobileBrandHeader /> : null}
+      </View>
+      <View style={[styles.header, stackForecastHeader && styles.stackedHeader]}>
         <View style={[styles.headerCopy, stackForecastHeader && styles.stackedHeaderCopy]}>
-          <Text numberOfLines={1} style={[styles.calendarBrand, { color: c.primary }]}>FLOWLEDGER ALGO</Text>
           <Text
+            accessibilityRole="header"
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.8}
@@ -1943,7 +1942,9 @@ export default function MonthlyScreen() {
           >
             Forecast
           </Text>
-          {isFuture && <Text style={[styles.forecastTag, { color: c.primary }]}>Forecast Mode</Text>}
+          <Text style={[styles.forecastTag, { color: c.mutedForeground }]}>
+            {isFuture ? "Projected daily balances" : "Daily balances"}
+          </Text>
         </View>
         <View style={[
           styles.headerActions,
@@ -1957,12 +1958,12 @@ export default function MonthlyScreen() {
             accessibilityLabel={`${isFeatureLocked("plan_simulator") ? "Locked Pro " : ""}Plan Simulator`}
             style={({ pressed }) => [
               styles.simulatorButton,
-              isNarrowForecastLayout && styles.narrowSimulatorButton,
-              { borderColor: c.primary + "55", backgroundColor: c.primary + "14", opacity: pressed ? 0.72 : 1 },
+              compactSimulator && styles.narrowSimulatorButton,
+              { borderColor: c.secondary, backgroundColor: c.secondary, opacity: pressed ? 0.72 : 1 },
             ]}
           >
-            <Feather name={isFeatureLocked("plan_simulator") ? "lock" : "sliders"} size={15} color={c.primary} />
-            {!isNarrowForecastLayout ? <Text style={[styles.simulatorButtonText, { color: c.primary }]}>Simulator</Text> : null}
+            <Feather name={isFeatureLocked("plan_simulator") ? "lock" : "sliders"} size={15} color={c.secondaryForeground} />
+            {!compactSimulator ? <Text style={[styles.simulatorButtonText, { color: c.secondaryForeground }]}>Simulator</Text> : null}
           </Pressable>
           <Pressable
             onPress={jumpToToday}
@@ -1970,7 +1971,6 @@ export default function MonthlyScreen() {
             accessibilityLabel="Jump to today"
             style={({ pressed }) => [
               styles.todayChip,
-              isNarrowForecastLayout && styles.narrowTodayChip,
               {
                 borderColor: isCurrentMonth ? c.primary : c.border,
                 backgroundColor: isCurrentMonth ? c.primary : c.card,
@@ -1984,7 +1984,7 @@ export default function MonthlyScreen() {
           </Pressable>
         </View>
       </View>
-      <View style={[styles.forecastControls, isNarrowForecastLayout && styles.narrowForecastControls]}>
+      <View style={styles.forecastControls}>
         <View style={styles.forecastAccount}>
           <AccountForecastPicker label="Forecast account" compact includeHousehold visibleOnly allowUnassigned={false} value={selectedForecastAccountRef} onChange={setSelectedForecastAccountRef} />
         </View>
@@ -2033,7 +2033,7 @@ export default function MonthlyScreen() {
           accessibilityLabel={`Search months. Current month is ${MONTH_FULL[month]} ${selectedYear}`}
           style={({ pressed }) => [styles.monthCenterLabel, pressed && styles.monthCenterPressed]}
         >
-          <Text style={[styles.monthShortTitle, { color: c.foreground }]}>{MONTH_FULL[month].toUpperCase()} {selectedYear}</Text>
+          <Text style={[styles.monthShortTitle, { color: c.foreground }]}>{MONTH_FULL[month]} {selectedYear}</Text>
         </Pressable>
         <Pressable
           onPress={() => changeMonth(1)}
@@ -2572,7 +2572,7 @@ export default function MonthlyScreen() {
                               borderColor: isPaid
                                 ? c.success + "40"
                                 : pendingMatch
-                                  ? "#3b82f660"
+                                  ? c.primary + "60"
                                   : overdueOccurrence
                                     ? c.destructive + "70"
                                     : isPartial
@@ -2890,10 +2890,10 @@ export default function MonthlyScreen() {
                       <View style={[styles.dayOverlaySection, { backgroundColor: c.card, borderColor: c.border }]}>
                         <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Plans & goals</Text>
                         {displayedGoalsForSelectedDay.map(goal => (
-                          <View key={`overlay-goal-${goal.id}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: "#3b82f666" }]}>
+                          <View key={`overlay-goal-${goal.id}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "66" }]}>
                             <View style={styles.dayOverlayRow}>
                               <Text numberOfLines={1} style={[styles.dayOverlayRowName, { color: c.foreground }]}>★ {goal.name}</Text>
-                              <Text style={[styles.dayOverlayAmount, { color: "#3b82f6" }]}>-${goal.amount.toFixed(2)}</Text>
+                              <Text style={[styles.dayOverlayAmount, { color: c.primary }]}>-${goal.amount.toFixed(2)}</Text>
                             </View>
                             <View style={styles.dayBillActions}>
                               <Pressable
@@ -2923,7 +2923,7 @@ export default function MonthlyScreen() {
                             <View key={`overlay-plan-${plan.id}`} style={styles.dayOverlayRow}>
                               <Pressable onPress={() => openEditPlan(plan)} style={styles.dayOverlayRowMain}>
                                 <Text numberOfLines={1} style={[styles.dayOverlayRowName, { color: c.foreground }]}>◆ {plan.name}</Text>
-                                <Text style={[styles.dayOverlayAmount, { color: amount >= 0 ? c.success : "#3b82f6" }]}>{amount >= 0 ? "+" : "-"}${Math.abs(amount).toFixed(2)}</Text>
+                                <Text style={[styles.dayOverlayAmount, { color: amount >= 0 ? c.success : c.primary }]}>{amount >= 0 ? "+" : "-"}${Math.abs(amount).toFixed(2)}</Text>
                               </Pressable>
                               <Pressable
                                 onPress={() => handleDeletePlan(plan)}
@@ -2948,7 +2948,7 @@ export default function MonthlyScreen() {
                           return (
                             <View
                               key={`overlay-bucket-${group.key}`}
-                              style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: "#3b82f666" }]}
+                              style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "66" }]}
                             >
                               <View style={styles.dayBillTop}>
                                 <View style={{ flex: 1 }}>
@@ -3529,26 +3529,21 @@ export default function MonthlyScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10, paddingHorizontal: 22, paddingBottom: 14 },
-  desktopHeader: { width: "96%", maxWidth: 1440, alignSelf: "center" },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
   headerCopy: { flex: 1, minWidth: 0 },
-  narrowHeader: { gap: 8, paddingHorizontal: 14 },
   stackedHeader: { flexDirection: "column", alignItems: "stretch", gap: 10 },
   stackedHeaderCopy: { width: "100%" },
-  calendarBrand: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 2.2, marginBottom: 3, textTransform: "uppercase" },
-  calendarScreenLabel: { fontSize: 30, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.9 },
-  forecastTag: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginTop: 1 },
+  calendarScreenLabel: { fontSize: 25, fontFamily: "Inter_700Bold", letterSpacing: -0.8 },
+  forecastTag: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18, marginTop: 3 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 10 },
   narrowHeaderActions: { gap: 6 },
   stackedHeaderActions: { alignSelf: "flex-end" },
-  simulatorButton: { minHeight: 46, borderWidth: 1, borderRadius: 16, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+  simulatorButton: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   narrowSimulatorButton: { width: 44, height: 44, minHeight: 44, borderRadius: 15, paddingHorizontal: 0 },
-  simulatorButtonText: { fontSize: 11, fontFamily: "Inter_800ExtraBold" },
-  todayChip: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center", borderWidth: 2 },
-  narrowTodayChip: { width: 44, height: 44, borderRadius: 14 },
+  simulatorButtonText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  todayChip: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 2 },
   todayChipText: { fontSize: 17, fontFamily: "Inter_800ExtraBold", lineHeight: 20 },
-  forecastControls: { flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 20, marginBottom: 8 },
-  narrowForecastControls: { marginHorizontal: 14 },
+  forecastControls: { flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 16, marginBottom: 8 },
   forecastAccount: { flex: 1, minWidth: 0 },
   desktopForecastAccount: { maxWidth: 580, minWidth: 320, marginBottom: 14, flexDirection: "row", alignItems: "stretch", gap: 8 },
   budgetMonthButton: { minWidth: 60, minHeight: 60, borderWidth: 1, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 8, alignItems: "center", justifyContent: "center", gap: 5 },
@@ -3559,10 +3554,10 @@ const styles = StyleSheet.create({
   monthArrowBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },
   monthCenterLabel: { flex: 1, minWidth: 0, minHeight: 44, alignItems: "center", justifyContent: "center" },
   monthCenterPressed: { opacity: 0.72, transform: [{ scale: 0.985 }] },
-  monthShortTitle: { fontSize: 18, fontFamily: "Inter_800ExtraBold", letterSpacing: .8, textAlign: "center" },
+  monthShortTitle: { fontSize: 18, fontFamily: "Inter_700Bold", letterSpacing: -0.4, textAlign: "center" },
   monthSwipeHint: { fontSize: 10, fontFamily: "Inter_500Medium", marginTop: 1 },
   monthSearchBackdrop: { flex: 1, backgroundColor: "rgba(2,6,23,0.72)", justifyContent: "center", paddingHorizontal: 22 },
-  monthSearchSheet: { borderWidth: 1, borderRadius: 28, padding: 18, shadowColor: "#8b5cf6", shadowOpacity: 0.32, shadowRadius: 26, shadowOffset: { width: 0, height: 12 }, elevation: 18 },
+  monthSearchSheet: { borderWidth: 1, borderRadius: 20, padding: 18, shadowColor: "#142e36", shadowOpacity: 0.14, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 18 },
   monthSearchHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 14, marginBottom: 14 },
   monthSearchEyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.7, textTransform: "uppercase", marginBottom: 4 },
   monthSearchTitle: { fontSize: 25, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.5 },
@@ -3623,7 +3618,7 @@ const styles = StyleSheet.create({
   debtNoteText: { fontSize: 11, fontFamily: "Inter_400Regular" },
   dueDayRow: { flexDirection: "row", alignItems: "center", marginHorizontal: 12, marginBottom: 10 },
   dueDayInput: { width: 42, height: 30, borderRadius: 6, textAlign: "center", fontSize: 14, fontFamily: "Inter_600SemiBold", borderWidth: 1 },
-  calFixed: { flex: 1, paddingTop: 8 },
+  calFixed: { flex: 1 },
   calScrollContent: { flexGrow: 1 },
   calInner: { paddingHorizontal: 12 },
   desktopCalFixed: { paddingTop: 0 },
@@ -3636,11 +3631,11 @@ const styles = StyleSheet.create({
     maxWidth: 560,
     alignSelf: "center",
     borderWidth: 1,
-    borderRadius: 30,
+    borderRadius: 20,
     padding: 18,
     maxHeight: "82%",
-    shadowColor: "#8b5cf6",
-    shadowOpacity: 0.38,
+    shadowColor: "#142e36",
+    shadowOpacity: 0.16,
     shadowRadius: 28,
     shadowOffset: { width: 0, height: 16 },
     elevation: 12,

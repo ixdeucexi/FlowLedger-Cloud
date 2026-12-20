@@ -134,12 +134,35 @@ export interface DashboardCashFlow {
 }
 
 export interface DashboardDailyBalance {
+  events?: readonly import("./forecast").FinancialEvent[];
   day: number;
   income: number;
   expense: number;
   bills: number;
   net: number;
   balance: number;
+}
+
+/** Use the month’s original calendar dates. Bank anchoring can move an older
+ * obligation into today's projection, and a finalized payment is actual cash
+ * but no longer due. The debt planner may emit multiple distinct allocations. */
+export function dashboardPaymentsDue(days: readonly Pick<DashboardDailyBalance, "events">[]) {
+  let bills = 0;
+  let debt = 0;
+  const counted = new Set<string>();
+  for (const day of days) {
+    for (const event of day.events ?? []) {
+      if (event.kind !== "bill" && event.kind !== "debt_payment") continue;
+      if (event.status !== "planned" && event.status !== "pending" && event.status !== "scheduled") continue;
+      if (!(event.amount < 0) || counted.has(event.id)) continue;
+      counted.add(event.id);
+      const cents = Math.round(-event.amount * 100);
+      // A loan remains a debt even with the payoff planner switched off.
+      if (event.kind === "debt_payment" || event.debtTargetBillId) debt += cents;
+      else bills += cents;
+    }
+  }
+  return { bills: bills / 100, debt: debt / 100 };
 }
 
 export interface DashboardFinancialModelInput {
@@ -552,6 +575,7 @@ export function buildDashboardFinancialModel(input: DashboardFinancialModelInput
     algorithmSuite,
     goalTotals,
     goalPercent,
+    paymentsDue: dashboardPaymentsDue(currentMonthBalances),
     unpaidTotal,
     unpaidCount,
     monthlyIncome: getMonthlyIncome(currentMonth, selectedYear),

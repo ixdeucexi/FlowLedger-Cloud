@@ -64,7 +64,7 @@ export function CalendarView({
   const isDesktop = useDesktopExperience();
   const { height: viewportHeight } = useWindowDimensions();
   const calendarTheme = {
-    surface: c.background, cell: "transparent", selectedBorder: c.primary, line: c.border,
+    surface: c.card, cell: c.background, selectedBorder: c.primary, line: c.border,
     text: c.foreground, muted: c.mutedForeground, faded: c.mutedForeground,
     today: c.primary, green: c.success,
   };
@@ -131,6 +131,7 @@ export function CalendarView({
         styles.container,
         {
           backgroundColor: calendarTheme.surface,
+          borderColor: calendarTheme.line,
         },
       ]}
     >
@@ -143,7 +144,7 @@ export function CalendarView({
       <>
         <View style={[styles.grid, { backgroundColor: calendarTheme.surface }]}>
           {cells.map((day, i) => {
-          if (!day) return <View key={`empty-${i}`} style={[styles.cellOuter, styles.emptyCell, { borderColor: calendarTheme.line }]}><View style={styles.cellInner}><View style={styles.dayTopRow}><View style={styles.todayCircle}><Text style={[styles.dayNum, { color: c.mutedForeground }]}>{new Date(year, month, i - firstDay + 1).getDate()}</Text></View></View></View></View>;
+          if (!day) return <View key={`empty-${i}`} style={[styles.cellOuter, styles.emptyCell]}><View style={styles.cellInner}><View style={styles.dayTopRow}><View style={styles.todayCircle}><Text style={[styles.dayNum, { color: c.mutedForeground }]}>{new Date(year, month, i - firstDay + 1).getDate()}</Text></View></View></View></View>;
           const ds = dateStr(day);
           const isBeforeStart = Boolean(startDate && ds < startDate);
           const isToday = ds === todayStr;
@@ -236,7 +237,6 @@ export function CalendarView({
               style={({ pressed }) => [
                 styles.cellOuter,
                 isDesktop && { minHeight: desktopCellHeight },
-                { borderColor: calendarTheme.line },
                 { opacity: isBeforeStart ? 0.58 : pressed ? 0.72 : 1 },
               ]}
             >
@@ -244,7 +244,7 @@ export function CalendarView({
                 style={[
                   styles.cellInner,
                   isDesktop && styles.desktopCellInner,
-                  { backgroundColor: calendarTheme.cell },
+                  { backgroundColor: isActive ? c.secondary : calendarTheme.cell },
                 ]}
               >
                 <View style={[styles.dayTopRow, isDesktop && styles.desktopDayTopRow]}>
@@ -315,53 +315,55 @@ export function CalendarView({
 const styles = StyleSheet.create({
   container: {
     marginBottom: 10,
-    padding: 0,
+    paddingHorizontal: 3,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderRadius: 18,
   },
   dayNames: {
     flexDirection: "row",
     paddingTop: 5,
-    paddingBottom: 12,
+    paddingBottom: 10,
     borderBottomWidth: 1,
+    marginBottom: 4,
   },
   dayName: { flex: 1, textAlign: "center", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.1 },
   grid: { flexDirection: "row", flexWrap: "wrap" },
   cellOuter: {
     width: "14.285714%",
-    minHeight: 112,
-    padding: 0,
-    borderBottomWidth: 1,
+    minHeight: 76,
+    padding: 1.5,
   },
   cellInner: {
     flex: 1,
-    borderRadius: 0,
-    borderWidth: 0,
-    paddingTop: 8,
-    paddingHorizontal: 2,
-    paddingBottom: 8,
+    borderRadius: 8,
+    paddingTop: 5,
+    paddingHorizontal: 1,
+    paddingBottom: 5,
   },
   desktopCellInner: { paddingTop: 10, paddingHorizontal: 8, paddingBottom: 10 },
   emptyCell: { opacity: 0.35 },
   dayTopRow: { alignItems: "center", gap: 3, minHeight: 45 },
   desktopDayTopRow: { alignItems: "center", gap: 4 },
   todayCircle: { minWidth: 26, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: 5 },
-  dayNum: { fontSize: 16 },
+  dayNum: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   balanceRow: { width: "100%", minWidth: 0, minHeight: 17, flexDirection: "row", alignItems: "center", gap: 1 },
   safetyBalance: { borderRadius: 6, paddingHorizontal: 1, paddingVertical: 2 },
   balanceAmount: { flex: 1, width: "auto" },
-  balanceText: { fontSize: 9, fontFamily: "Inter_800ExtraBold" },
+  balanceText: { fontSize: 10, fontFamily: "Inter_600SemiBold", letterSpacing: -0.2 },
   desktopBalanceText: { fontSize: 10 },
   eventStack: { marginTop: 6, gap: 3 },
   eventChip: {
     minHeight: 16,
     justifyContent: "center",
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
     paddingVertical: 1,
-    borderRadius: 3,
+    borderRadius: 4,
     borderWidth: 1,
-    borderLeftWidth: 4,
+    borderLeftWidth: 3,
     overflow: "hidden",
   },
-  eventChipText: { flex: 1, fontSize: 8, fontFamily: "Inter_800ExtraBold", lineHeight: 11 },
+  eventChipText: { flex: 1, fontSize: 9, fontFamily: "Inter_600SemiBold", lineHeight: 12 },
   desktopEventChipText: { fontSize: 9, lineHeight: 12 },
   moreText: { fontSize: 8, fontFamily: "Inter_600SemiBold", textAlign: "center" },
   legendRow: {
@@ -376,5 +378,5 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 18 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { fontSize: 10, fontFamily: "Inter_700Bold" },
-  activeOutline: { borderWidth: 2, borderRadius: 12 },
+  activeOutline: { borderWidth: 2, borderRadius: 10 },
 });

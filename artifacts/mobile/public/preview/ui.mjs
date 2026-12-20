@@ -4,6 +4,7 @@ import {
   shift,
   planDays,
   summary,
+  paymentTotals,
   upcoming,
   post,
   add,
@@ -21,7 +22,7 @@ let page = "dashboard",
 let hidden = false,
   bucketsOpen = false,
   activityFilter = "all",
-  billFilter = "all";
+  paymentMonth = today.slice(0, 7);
 let query = "",
   read = false,
   toastTimer;
@@ -83,6 +84,7 @@ const empty = (text) => `<p class="empty">${text}</p>`;
 const mainPages = [
   ["dashboard", "layout-dashboard", "Dashboard"],
   ["bills", "receipt-text", "Bills"],
+  ["debt", "credit-card", "Debt"],
   ["activity", "arrow-left-right", "Activity"],
   ["forecast", "calendar-days", "Forecast"],
 ];
@@ -126,14 +128,15 @@ function topBar() {
       : ([...mainPages, ...tools].find((x) => x[0] === page)?.[2] ??
         "Upcoming");
   const sub = {
-    bills: "Your remaining bills and debt payments",
+    bills: "Your scheduled bills",
+    debt: "Your scheduled debt payments",
     activity: "Money in and out of checking",
     savings: "Your goals and available savings",
     forecast: "Projected daily closing balances",
     simulator: "Try a change to your sample plan",
     upcoming: "Planned payments and deposits",
   };
-  return `<div class="mobile-brand">${button("nav:dashboard", "FlowLedger home", mark, "brand-link")}<span class="push"></span>${button("flo", "Ask Flo", flo, "mobile-flo")}${bell}${button("profile", "Open profile and tools", avatar, "avatar-link")}</div>
+  return `<div class="mobile-brand">${button("nav:dashboard", "FlowLedger home", mark, "brand-link")}<span class="push"></span><button class="debt-link" data-do="nav:debt" ${page === "debt" ? 'aria-current="page"' : ""}>Debt</button>${button("flo", "Ask Flo", flo, "mobile-flo")}${bell}${button("profile", "Open profile and tools", avatar, "avatar-link")}</div>
     <header><div><h1 tabindex="-1">${title}</h1><p>${sub[page] || longDate(today) + ", 2026"}</p></div>
       <div class="actions">${sample}<div class="desktop-actions">${bell}${primary("add", "Add new", "plus")}</div></div>
     </header>`;
@@ -141,7 +144,7 @@ function topBar() {
 function bottomBar() {
   return `<nav aria-label="Mobile" class="bottom">${mainPages.slice(0, 2).map(navItem).join("")}
     ${button("add", "Add new", icon("plus", 29), "add-button")}
-    ${mainPages.slice(2).map(navItem).join("")}</nav>`;
+    ${mainPages.slice(3).map(navItem).join("")}</nav>`;
 }
 function balanceCard() {
   const s = summary(plan),
@@ -151,6 +154,7 @@ function balanceCard() {
     ? [
         ["Safe to spend", amount(s.safe), "safe"],
         ["Bills left", amount(s.billsLeft), "nav:bills"],
+        ["Debt due", amount(s.debtDue), "nav:debt"],
         [
           "Next payday",
           s.nextPayday ? dateText(s.nextPayday) : "None",
@@ -169,7 +173,7 @@ function balanceCard() {
       ${button("privacy", hidden ? "Show balances" : "Hide balances", icon(hidden ? "eye-off" : "eye", 20), "privacy")}
     </div>
     <div class="hero-amount">${main[0]}${main[1] ? `<span>.${main[1]}</span>` : ""}</div>
-    <div class="stats">${stats.map(([name, val, action], i) => button(action, name + " " + val, `<span>${name}${i === 0 && checking ? icon("info", 14) : ""}</span><strong>${val}</strong>`, "stat")).join("")}</div>
+    <div class="stats${checking ? " checking-stats" : ""}">${stats.map(([name, val, action], i) => button(action, name + " " + val, `<span>${name}${i === 0 && checking ? icon("info", 14) : ""}</span><strong>${val}</strong>`, "stat")).join("")}</div>
   </section>`;
 }
 const rowIcons = {
@@ -479,24 +483,21 @@ function simulationResults() {
     <p>Uses your sample checking account. Extra income arrives on the 15th. Your main forecast stays the same.</p>
     ${link("reset-sim", "Reset scenario")}`;
 }
-function bills() {
+function payments(kind) {
+  const bills = kind === "bill";
   const data = upcoming(plan).filter(
-    (e) => e.kind !== "income" && e.date.slice(0, 7) === "2026-06",
+    (e) => e.kind === kind && e.date.startsWith(paymentMonth),
   );
-  const filtered = data.filter(
-    (e) => billFilter === "all" || e.kind === billFilter,
-  );
-  return `<section class="panel"><p>Remaining in June</p><div class="large">${amount(summary(plan).billsLeft)}</div>
-    <div class="head with-wrap">${segments(
-      "bill-filter",
-      [
-        ["all", "All bills"],
-        ["bill", "Bills"],
-        ["debt", "Debt"],
-      ],
-      billFilter,
-    )}${link("nav:upcoming", "All dates")}</div>
-    ${rows(filtered)}</section>${floCard()}`;
+  const totals = paymentTotals(data);
+  const months = [6, 7, 8, 9].map((n) => {
+    const key = "2026-0" + n;
+    return [key, dateText(key + "-01", { month: "long" })];
+  });
+  return `<section class="panel">
+    ${cardHead(bills ? "Bills left" : "Debt due", choice("payment-month", months, paymentMonth, "Payment month"))}
+    <div class="large">${amount(bills ? totals.billsLeft : totals.debtDue)}</div>
+    ${link("create:" + kind, bills ? "Add bill" : "Add debt payment")}
+    ${rows(data)}</section>${floCard()}`;
 }
 function activityRows() {
   return rows(
@@ -528,7 +529,8 @@ function render(top = false) {
   observer.disconnect();
   const content = {
     dashboard,
-    bills,
+    bills: () => payments("bill"),
+    debt: () => payments("debt"),
     activity,
     forecast,
     simulator,
@@ -560,7 +562,7 @@ function navigate(to, push = true) {
   page = to === "simulator" && hidden ? "dashboard" : to;
   account = to === "savings" ? "savings" : "checking";
   bucketsOpen = false;
-  if (to === "bills") billFilter = "all";
+  if (to === "bills" || to === "debt") paymentMonth = today.slice(0, 7);
   if (to === "activity") {
     activityFilter = "all";
     query = "";
@@ -730,13 +732,14 @@ function openPanel(action, id) {
       );
     }
     case "safe": {
-      const due = upcoming(plan)
-        .filter((r) => r.amount < 0 && (!s.nextPayday || r.date < s.nextPayday))
-        .reduce((total, e) => total - e.amount, 0);
+      const { billsLeft, debtDue } = paymentTotals(
+        upcoming(plan).filter((r) => !s.nextPayday || r.date < s.nextPayday),
+      );
+      const due = billsLeft + debtDue;
       return modal(
         "Safe to spend",
-        `<div class="large">${amount(s.safe)}</div><p>${s.nextPayday ? "Before your " + dateText(s.nextPayday) + " deposit." : "After your remaining scheduled bills."} Pending activity is already included in checking.</p>
-        ${line("Checking balance", amount(s.checking))}${line("Scheduled bills", amount(-due))}${line("Safety floor", amount(-plan.floor))}
+        `<div class="large">${amount(s.safe)}</div><p>${s.nextPayday ? "Before your " + dateText(s.nextPayday) + " deposit." : "After your remaining scheduled payments."} Pending activity is already included in checking.</p>
+        ${line("Checking balance", amount(s.checking))}${line("Scheduled bills", amount(-billsLeft))}${line("Debt payments", amount(-debtDue))}${line("Safety floor", amount(-plan.floor))}
         ${s.checking - due - plan.floor < -0.005 ? `<p class="risk">${amount(due + plan.floor - s.checking)} short of your floor.</p>` : ""}
         ${primary("nav:forecast", "See forecast")}`,
       );
@@ -886,9 +889,6 @@ function openPanel(action, id) {
     case "activity-filter":
       activityFilter = id;
       return render();
-    case "bill-filter":
-      billFilter = id;
-      return render();
     case "results": {
       const results = document.querySelector("#results");
       results.focus({ preventScroll: true });
@@ -933,6 +933,10 @@ function refreshSimulation() {
 document.addEventListener("change", ({ target }) => {
   if (target.dataset.field === "period") {
     period = Number(target.value);
+    render();
+  }
+  if (target.dataset.field === "payment-month") {
+    paymentMonth = target.value;
     render();
   }
   if (target.dataset.field === "account") {
@@ -1014,7 +1018,15 @@ sheet.addEventListener("submit", (event) => {
         ...(id === "activity" ? { status: "posted" } : { kind: id }),
       });
       if (!item) return fail("Check your dates and amount.");
-      navigate(id === "activity" ? "activity" : "upcoming");
+      navigate(
+        {
+          activity: "activity",
+          bill: "bills",
+          debt: "debt",
+          income: "upcoming",
+        }[id],
+      );
+      if (id === "bill" || id === "debt") paymentMonth = item.date.slice(0, 7);
     }
   }
   done("Sample plan updated");
@@ -1025,6 +1037,7 @@ function restore() {
     [
       "dashboard",
       "bills",
+      "debt",
       "activity",
       "forecast",
       "savings",

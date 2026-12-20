@@ -1166,8 +1166,21 @@ dialog .primary {
   .mobile-brand {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 8px;
     margin-bottom: 24px;
+  }
+  .debt-link {
+    min-height: 37px;
+    padding: 0 11px;
+    border-radius: 12px;
+    font-weight: 650;
+    font-size: 13px;
+    background: var(--soft);
+    color: var(--primary);
+  }
+  .debt-link[aria-current] {
+    background: var(--primary);
+    color: white;
   }
   .mobile-brand .avatar,
   .mobile-brand .bell {
@@ -1258,6 +1271,24 @@ dialog .primary {
   }
   .stat span .icon {
     width: 12px;
+  }
+  .checking-stats .stat + .stat {
+    padding-left: 2.6%;
+  }
+  .checking-stats .stat:last-child {
+    flex: 1.03;
+  }
+  .checking-stats .stat strong {
+    font-size: clamp(11px, 3.75vw, 19px);
+  }
+  .checking-stats .stat span {
+    font-size: clamp(9.5px, 2.9vw, 14px);
+  }
+  .checking-stats .stat .icon {
+    display: none;
+  }
+  .stats {
+    min-height: 45px;
   }
   .panel {
     padding: 16px var(--pad);
@@ -1425,6 +1456,15 @@ dialog .primary {
     padding: 22px 22px calc(25px + env(safe-area-inset-bottom));
   }
 }
+@media (max-width: 450px) {
+  .mobile-brand {
+    gap: 6px;
+  }
+  .brand {
+    font-size: 20px;
+    gap: 4px;
+  }
+}
 @media (max-width: 390px) {
   :root {
     --pad: 15px;
@@ -1522,10 +1562,19 @@ dialog .primary {
 }
 @media (max-width: 359px) {
   .mobile-brand {
-    gap: 7px;
+    gap: 5px;
   }
   .brand {
-    font-size: 20px;
+    font-size: 16px;
+    gap: 3px;
+  }
+  .brand img {
+    width: 25px;
+    height: 25px;
+  }
+  .debt-link {
+    min-height: 34px;
+    padding: 0 7px;
   }
   .mobile-brand .avatar,
   .mobile-brand .bell,

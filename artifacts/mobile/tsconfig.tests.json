@@ -33,6 +33,7 @@
     "lib/subscriptionDetector.js",
     "lib/moneyPrivacy.test.ts",
     "lib/appearance.test.ts",
+    "lib/balancePlot.test.ts",
     "lib/customColors.test.ts",
     "lib/calendarPresentation.test.ts",
     "lib/bucketAppearance.test.ts",

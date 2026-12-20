@@ -1,6 +1,5 @@
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
-import { LinearGradient } from "expo-linear-gradient";
 import * as Speech from "expo-speech";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AccountModal } from "@/components/AccountModal";
 import { AddBillModal } from "@/components/AddBillModal";
 import { AppLoadingIntro } from "@/components/AppLoadingIntro";
-import { FloLogo } from "@/components/FloLogo";
+import { FlowWordmark } from "@/components/FlowWordmark";
 import { GoalModal } from "@/components/GoalModal";
 import { IncomeModal } from "@/components/IncomeModal";
 import { PlaidLinkButton } from "@/components/PlaidLinkButton";
@@ -104,7 +103,7 @@ function SetupWizard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
-  const colors = useColors();
+  const { colors, styles } = useSetupTheme();
   const isDesktop = useDesktopExperience();
   const reduceMotion = useReducedMotion();
   const {
@@ -453,7 +452,7 @@ function SetupWizard() {
     <>
       <SectionCard title="Bring in your money" subtitle="Connect a bank to bring in balances and checking activity, or enter a starting account yourself. Your place is saved as you go.">
         <View style={styles.importCallout}>
-          <View style={styles.importCalloutIcon}><Feather name="zap" size={18} color="#c4b5fd" /></View>
+          <View style={styles.importCalloutIcon}><Feather name="zap" size={18} color={colors.secondaryForeground} /></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.importCalloutTitle}>Choose how to bring in your money</Text>
             <Text style={styles.importCalloutText}>Paid plans can securely connect a bank through Plaid. Every plan can enter balances manually or import a statement.</Text>
@@ -464,7 +463,7 @@ function SetupWizard() {
         </PlanFeatureGate>
         {connectedAccountCount > 0 ? (
           <View style={styles.connectedNotice}>
-            <Feather name="check-circle" size={16} color="#86efac" />
+            <Feather name="check-circle" size={16} color={colors.success} />
             <Text style={styles.connectedNoticeText}>{connectedAccountCount} connected account{connectedAccountCount === 1 ? "" : "s"} available. Confirm your everyday account below.</Text>
           </View>
         ) : null}
@@ -480,7 +479,7 @@ function SetupWizard() {
           onPress={() => router.push({ pathname: "/(tabs)/more", params: { section: "backup" } } as never)}
           style={styles.importLink}
         >
-          <Feather name="upload" size={16} color="#c4b5fd" />
+          <Feather name="upload" size={16} color={colors.secondaryForeground} />
           <Text style={styles.importLinkText}>Have a CSV? Import a bank statement instead</Text>
         </Pressable>
       </SectionCard>
@@ -557,11 +556,11 @@ function SetupWizard() {
         <View style={[styles.fieldRow, !isDesktop && styles.fieldRowMobile]}>
           <View style={styles.fieldWrap}>
             <Text style={styles.fieldLabel}>Safety cushion</Text>
-            <TextInput sensitive accessibilityLabel="Safety cushion" value={safetyFloorText} onChangeText={setSafetyFloorText} keyboardType="decimal-pad" style={styles.input} placeholder="200" placeholderTextColor="#64748b" />
+            <TextInput sensitive accessibilityLabel="Safety cushion" value={safetyFloorText} onChangeText={setSafetyFloorText} keyboardType="decimal-pad" style={styles.input} placeholder="200" placeholderTextColor={colors.mutedForeground} />
           </View>
           <View style={styles.fieldWrap}>
             <Text style={styles.fieldLabel}>Forecast months</Text>
-            <TextInput accessibilityLabel="Forecast months" value={horizonText} onChangeText={setHorizonText} keyboardType="number-pad" style={styles.input} placeholder="6" placeholderTextColor="#64748b" />
+            <TextInput accessibilityLabel="Forecast months" value={horizonText} onChangeText={setHorizonText} keyboardType="number-pad" style={styles.input} placeholder="6" placeholderTextColor={colors.mutedForeground} />
           </View>
         </View>
       </SectionCard>
@@ -586,7 +585,7 @@ function SetupWizard() {
           }}
         />
         <Pressable accessibilityRole="button" onPress={() => setShowInvite(value => !value)} style={styles.secondaryLink}>
-          <Feather name="users" size={17} color="#c4b5fd" />
+          <Feather name="users" size={17} color={colors.secondaryForeground} />
           <Text style={styles.secondaryLinkText}>{showInvite ? "Hide household invite" : "Invite a household member"}</Text>
         </Pressable>
         {showInvite ? (
@@ -618,12 +617,12 @@ function SetupWizard() {
   }
 
   return (
-    <LinearGradient colors={colors.isDark ? ["#050711", "#0a0d1a", "#111827"] : ["#f8fafc", "#eef2ff", "#f8fafc"]} style={styles.root}>
-      <PremiumBackdrop variant="purple" />
+    <View style={styles.root}>
+      <PremiumBackdrop variant="green" />
       <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
         <View style={styles.topBarInner}>
           <View style={styles.topIdentity}>
-            <FloLogo size={36} />
+            <FlowWordmark iconOnly />
             <View>
               <Text style={styles.topEyebrow}>FLOWLEDGER SETUP</Text>
               <Text style={styles.topTitle}>Stage {stageIndex + 1} of {SETUP_STAGE_ORDER.length}</Text>
@@ -638,7 +637,7 @@ function SetupWizard() {
 
       <View style={[styles.shell, isDesktop && styles.shellDesktop]}>
         {isDesktop ? (
-          <View style={styles.sidebar}>
+          <ScrollView style={styles.sidebar} contentContainerStyle={styles.sidebarContent}>
             <Text style={styles.sidebarTitle}>Your setup path</Text>
             <Text style={styles.sidebarText}>Five stages. Your place is saved for this household.</Text>
             {readiness.stages.map((item, itemIndex) => {
@@ -652,7 +651,7 @@ function SetupWizard() {
                   style={[styles.stageNav, active && styles.stageNavActive]}
                 >
                   <View style={[styles.stageNumber, item.complete && styles.stageNumberDone]}>
-                    {item.complete ? <Feather name="check" size={15} color="#bbf7d0" /> : <Text style={styles.stageNumberText}>{itemIndex + 1}</Text>}
+                    {item.complete ? <Feather name="check" size={15} color={colors.success} /> : <Text style={styles.stageNumberText}>{itemIndex + 1}</Text>}
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.stageNavTitle, active && styles.stageNavTitleActive]}>{item.shortLabel}</Text>
@@ -661,26 +660,26 @@ function SetupWizard() {
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         ) : null}
 
         <ScrollView
           ref={scrollRef}
           style={[styles.scroll, isDesktop && styles.scrollDesktop]}
-          contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop, { paddingBottom: insets.bottom + 150 }]}
+          contentContainerStyle={[styles.content, isDesktop && styles.contentDesktop]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           <Animated.View style={{ opacity: stageOpacity, transform: [{ translateY: stageTranslate }] }}>
             <View style={[styles.hero, isDesktop && styles.heroDesktop]}>
-              <View style={styles.heroIcon}><Feather name={STAGE_ICON[stage]} size={26} color="#c4b5fd" /></View>
+              <View style={styles.heroIcon}><Feather name={STAGE_ICON[stage]} size={26} color={colors.secondaryForeground} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.heroEyebrow}>{stageStatus.shortLabel}</Text>
                 <Text style={[styles.heroTitle, isDesktop && styles.heroTitleDesktop]}>{stageStatus.label}</Text>
                 <Text style={styles.heroText}>{stageStatus.detail}</Text>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={speaking ? "Stop Flo speaking" : "Hear Flo explain this stage"} onPress={() => void toggleVoice()} style={styles.voiceButton}>
-                <Feather name={speaking ? "volume-x" : "volume-2"} size={20} color="#c084fc" />
+                <Feather name={speaking ? "volume-x" : "volume-2"} size={20} color={colors.secondaryForeground} />
               </Pressable>
             </View>
             <View style={styles.stageBody}>{renderStage()}</View>
@@ -691,12 +690,12 @@ function SetupWizard() {
       <View style={[styles.footer, isDesktop && styles.footerDesktop, { paddingBottom: insets.bottom + 14 }]}>
         <View style={[styles.footerInner, isDesktop && styles.footerInnerDesktop]}>
           <Pressable accessibilityRole="button" disabled={stageIndex === 0 || saveState === "saving"} onPress={() => setStage(SETUP_STAGE_ORDER[Math.max(0, stageIndex - 1)] ?? "priorities")} style={[styles.backButton, (stageIndex === 0 || saveState === "saving") && styles.disabled]}>
-            <Feather name="arrow-left" size={18} color="#cbd5e1" />
+            <Feather name="arrow-left" size={18} color={colors.foreground} />
             <Text style={styles.backText}>Back</Text>
           </Pressable>
           <Pressable accessibilityRole="button" disabled={primaryDisabled} onPress={() => void primaryAction()} style={[styles.primaryButton, primaryDisabled && styles.disabled]}>
-            {saveState === "saving" ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>{primaryLabel}</Text>}
-            {saveState !== "saving" ? <Feather name={stage === "review" ? "home" : "arrow-right"} size={18} color="#fff" /> : null}
+            {saveState === "saving" ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={styles.primaryText}>{primaryLabel}</Text>}
+            {saveState !== "saving" ? <Feather name={stage === "review" ? "home" : "arrow-right"} size={18} color={colors.primaryForeground} /> : null}
           </Pressable>
           <Pressable accessibilityRole="button" onPress={leaveSetup} disabled={saveState === "saving"} style={styles.leaveButton}>
             <Text style={styles.leaveText}>Save & leave</Text>
@@ -732,6 +731,7 @@ function SetupWizard() {
         }}
       />
       <AddBillModal
+        lockNewType
         visible={billModalVisible}
         editBill={editBill}
         onClose={() => { setBillModalVisible(false); setEditBill(null); }}
@@ -767,11 +767,12 @@ function SetupWizard() {
           if (hasSetupConfirmation(progress, "goals_none")) await setConfirmation("goals_none", false);
         }}
       />
-    </LinearGradient>
+    </View>
   );
 }
 
 function SectionCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
+  const { styles } = useSetupTheme();
   return (
     <View style={styles.sectionCard}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -782,28 +783,31 @@ function SectionCard({ title, subtitle, children }: { title: string; subtitle: s
 }
 
 function OptionCard({ icon, label, description, selected, onPress }: { icon: React.ComponentProps<typeof Feather>["name"]; label: string; description: string; selected: boolean; onPress: () => void }) {
+  const { colors, styles } = useSetupTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.optionCard, selected && styles.optionCardSelected]}>
-      <View style={[styles.optionIcon, selected && styles.optionIconSelected]}><Feather name={icon} size={18} color={selected ? "#fff" : "#94a3b8"} /></View>
+      <View style={[styles.optionIcon, selected && styles.optionIconSelected]}><Feather name={icon} size={18} color={selected ? colors.primaryForeground : colors.mutedForeground} /></View>
       <View style={{ flex: 1 }}><Text style={styles.optionTitle}>{label}</Text><Text style={styles.optionDescription}>{description}</Text></View>
-      <Feather name={selected ? "check-circle" : "circle"} size={20} color={selected ? "#c4b5fd" : "#475569"} />
+      <Feather name={selected ? "check-circle" : "circle"} size={20} color={selected ? colors.secondaryForeground : colors.mutedForeground} />
     </Pressable>
   );
 }
 
 function ChoiceChip({ icon, label, selected, onPress }: { icon?: React.ComponentProps<typeof Feather>["name"]; label: string; selected: boolean; onPress: () => void }) {
+  const { colors, styles } = useSetupTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[styles.choiceChip, selected && styles.choiceChipSelected]}>
-      {icon ? <Feather name={icon} size={15} color={selected ? "#fff" : "#94a3b8"} /> : null}
+      {icon ? <Feather name={icon} size={15} color={selected ? colors.primaryForeground : colors.mutedForeground} /> : null}
       <Text style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}>{label}</Text>
     </Pressable>
   );
 }
 
 function DataRow({ icon, title, detail, value, action, onPress }: { icon: React.ComponentProps<typeof Feather>["name"]; title: string; detail: string; value?: string; action?: string; onPress?: () => void }) {
+  const { colors, styles } = useSetupTheme();
   const content = (
     <>
-      <View style={styles.dataIcon}><Feather name={icon} size={17} color="#c084fc" /></View>
+      <View style={styles.dataIcon}><Feather name={icon} size={17} color={colors.secondaryForeground} /></View>
       <View style={{ flex: 1 }}><Text style={styles.dataTitle}>{title}</Text><Text style={styles.dataDetail}>{detail}</Text></View>
       {value ? <Text style={styles.dataValue}>{value}</Text> : null}
       {action ? <Text style={styles.dataAction}>{action}</Text> : null}
@@ -813,144 +817,168 @@ function DataRow({ icon, title, detail, value, action, onPress }: { icon: React.
 }
 
 function EmptyState({ icon, text }: { icon: React.ComponentProps<typeof Feather>["name"]; text: string }) {
-  return <View style={styles.emptyState}><Feather name={icon} size={19} color="#64748b" /><Text style={styles.emptyText}>{text}</Text></View>;
+  const { colors, styles } = useSetupTheme();
+  return <View style={styles.emptyState}><Feather name={icon} size={19} color={colors.mutedForeground} /><Text style={styles.emptyText}>{text}</Text></View>;
 }
 
 function ActionButton({ icon, label, onPress, compact, disabled }: { icon: React.ComponentProps<typeof Feather>["name"]; label: string; onPress: () => void; compact?: boolean; disabled?: boolean }) {
+  const { colors, styles } = useSetupTheme();
   return (
     <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.actionButton, compact && styles.actionButtonCompact, disabled && styles.disabled]}>
-      <Feather name={icon} size={17} color="#fff" /><Text style={styles.actionButtonText}>{label}</Text>
+      <Feather name={icon} size={17} color={colors.primaryForeground} /><Text style={styles.actionButtonText}>{label}</Text>
     </Pressable>
   );
 }
 
 function NoneButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const { colors, styles } = useSetupTheme();
   return (
     <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={onPress} style={[styles.noneButton, selected && styles.noneButtonSelected]}>
-      <Feather name={selected ? "check-square" : "square"} size={16} color={selected ? "#86efac" : "#94a3b8"} /><Text style={[styles.noneText, selected && styles.noneTextSelected]}>{label}</Text>
+      <Feather name={selected ? "check-square" : "square"} size={16} color={selected ? colors.success : colors.mutedForeground} /><Text style={[styles.noneText, selected && styles.noneTextSelected]}>{label}</Text>
     </Pressable>
   );
 }
 
 function ReviewRow({ label, value, complete }: { label: string; value: string; complete: boolean }) {
-  return <View style={styles.reviewRow}><Feather name={complete ? "check-circle" : "alert-circle"} size={18} color={complete ? "#22c55e" : "#f59e0b"} /><Text style={styles.reviewLabel}>{label}</Text><Text style={styles.reviewValue}>{value}</Text></View>;
+  const { colors, styles } = useSetupTheme();
+  return <View style={styles.reviewRow}><Feather name={complete ? "check-circle" : "alert-circle"} size={18} color={complete ? colors.success : colors.warning} /><Text style={styles.reviewLabel}>{label}</Text><Text style={styles.reviewValue}>{value}</Text></View>;
 }
 
 function SaveIndicator({ state, message }: { state: SaveState; message: string }) {
+  const { colors, styles } = useSetupTheme();
   if (state === "idle" && !message) return null;
   const icon = state === "saving" ? "loader" : state === "error" ? "alert-circle" : "check-circle";
-  const color = state === "error" ? "#fca5a5" : state === "saved" ? "#86efac" : "#cbd5e1";
+  const color = state === "error" ? colors.destructive : state === "saved" ? colors.success : colors.mutedForeground;
   return <View style={styles.saveIndicator}><Feather name={icon} size={14} color={color} /><Text numberOfLines={2} style={[styles.saveIndicatorText, { color }]}>{message}</Text></View>;
 }
 
 export default function SetupScreen() {
-  return <SetupWizard />;
+  const colors = useColors();
+  return (
+    <SetupThemeContext.Provider value={{ colors, styles: createSetupStyles(colors) }}>
+      <SetupWizard />
+    </SetupThemeContext.Provider>
+  );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#050711" },
-  topBar: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 30, backgroundColor: "rgba(5,7,17,0.97)", borderBottomWidth: 1, borderBottomColor: "rgba(148,163,184,0.14)", paddingHorizontal: 18, paddingBottom: 10 },
+// Build one palette for the whole wizard, outside of the editable step state.
+type SetupColors = ReturnType<typeof useColors>;
+const SetupThemeContext = React.createContext<{
+  colors: SetupColors;
+  styles: ReturnType<typeof createSetupStyles>;
+} | null>(null);
+
+function useSetupTheme() {
+  const theme = React.useContext(SetupThemeContext);
+  if (!theme) throw new Error("Setup theme is unavailable.");
+  return theme;
+}
+
+const createSetupStyles = (colors: SetupColors) => StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
+  topBar: { backgroundColor: colors.card, borderBottomWidth: 1, borderBottomColor: colors.border, paddingHorizontal: 18, paddingBottom: 10 },
   topBarInner: { width: "100%", maxWidth: 1120, alignSelf: "center", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14 },
   topIdentity: { flexDirection: "row", alignItems: "center", gap: 10 },
-  topEyebrow: { color: "#a78bfa", fontSize: 9, letterSpacing: 1.2, fontFamily: "Inter_800ExtraBold" },
-  topTitle: { color: "#f8fafc", fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 2 },
-  saveIndicator: { maxWidth: 210, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6 },
-  saveIndicatorText: { textAlign: "right", fontSize: 11, lineHeight: 15, fontFamily: "Inter_700Bold" },
-  progressTrack: { height: 4, marginTop: 10, borderRadius: 99, backgroundColor: "rgba(148,163,184,0.18)", overflow: "hidden" },
-  progressFill: { height: "100%", borderRadius: 99, backgroundColor: "#8b5cf6" },
-  shell: { flex: 1, paddingTop: 88 },
-  shellDesktop: { width: "100%", maxWidth: 1120, alignSelf: "center", flexDirection: "row", gap: 22, paddingHorizontal: 22, paddingTop: 92 },
+  topEyebrow: { color: colors.secondaryForeground, fontSize: 9, letterSpacing: 1.2, fontFamily: "Inter_700Bold" },
+  topTitle: { color: colors.foreground, fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 2 },
+  saveIndicator: { maxWidth: 210, flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6 },
+  saveIndicatorText: { flexShrink: 1, textAlign: "right", fontSize: 12, lineHeight: 15, fontFamily: "Inter_700Bold" },
+  progressTrack: { height: 4, marginTop: 10, borderRadius: 99, backgroundColor: colors.muted, overflow: "hidden" },
+  progressFill: { height: "100%", borderRadius: 99, backgroundColor: colors.primary },
+  shell: { flex: 1, minHeight: 0 },
+  shellDesktop: { width: "100%", maxWidth: 1120, alignSelf: "center", flexDirection: "row", gap: 22, paddingHorizontal: 22, paddingTop: 22 },
   scroll: { flex: 1 },
   scrollDesktop: { minWidth: 0 },
-  sidebar: { width: 300, alignSelf: "stretch", borderWidth: 1, borderColor: "rgba(148,163,184,0.16)", borderRadius: 24, backgroundColor: "rgba(15,23,42,0.82)", padding: 18, marginBottom: 112 },
-  sidebarTitle: { color: "#f8fafc", fontSize: 20, fontFamily: "Inter_800ExtraBold" },
-  sidebarText: { color: "#94a3b8", fontSize: 12, lineHeight: 18, marginTop: 5, marginBottom: 14, fontFamily: "Inter_500Medium" },
+  sidebar: { width: 300, alignSelf: "stretch", flexGrow: 0, flexShrink: 0, borderWidth: 1, borderColor: colors.border, borderRadius: 24, backgroundColor: colors.card, marginBottom: 22 },
+  sidebarContent: { padding: 18 },
+  sidebarTitle: { color: colors.foreground, fontSize: 20, fontFamily: "Inter_700Bold" },
+  sidebarText: { color: colors.mutedForeground, fontSize: 12, lineHeight: 18, marginTop: 5, marginBottom: 14, fontFamily: "Inter_500Medium" },
   stageNav: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 16, marginTop: 6 },
-  stageNavActive: { backgroundColor: "rgba(139,92,246,0.16)", borderWidth: 1, borderColor: "rgba(139,92,246,0.32)" },
-  stageNumber: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(148,163,184,0.12)" },
+  stageNavActive: { backgroundColor: colors.secondary, borderWidth: 1, borderColor: colors.border },
+  stageNumber: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: colors.muted },
   stageNumberDone: { backgroundColor: "rgba(34,197,94,0.15)" },
-  stageNumberText: { color: "#94a3b8", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
-  stageNavTitle: { color: "#cbd5e1", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  stageNavTitleActive: { color: "#ede9fe" },
-  stageNavDetail: { color: "#64748b", fontSize: 10, lineHeight: 14, marginTop: 2, fontFamily: "Inter_500Medium" },
-  content: { paddingHorizontal: 18, paddingTop: 22 },
+  stageNumberText: { color: colors.mutedForeground, fontSize: 12, fontFamily: "Inter_700Bold" },
+  stageNavTitle: { color: colors.foreground, fontSize: 13, fontFamily: "Inter_700Bold" },
+  stageNavTitleActive: { color: colors.secondaryForeground },
+  stageNavDetail: { color: colors.mutedForeground, fontSize: 12, lineHeight: 17, marginTop: 2, fontFamily: "Inter_500Medium" },
+  content: { paddingHorizontal: 16, paddingVertical: 22 },
   contentDesktop: { flexGrow: 1, width: "100%", paddingHorizontal: 0, paddingTop: 0 },
   hero: { flexDirection: "row", alignItems: "flex-start", gap: 13, marginBottom: 18 },
-  heroDesktop: { borderWidth: 1, borderColor: "rgba(139,92,246,0.2)", backgroundColor: "rgba(15,23,42,0.68)", borderRadius: 24, padding: 20 },
-  heroIcon: { width: 52, height: 52, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(139,92,246,0.16)" },
-  heroEyebrow: { color: "#a78bfa", fontSize: 10, letterSpacing: 1, textTransform: "uppercase", fontFamily: "Inter_800ExtraBold" },
-  heroTitle: { color: "#f8fafc", fontSize: 27, lineHeight: 33, fontFamily: "Inter_800ExtraBold", marginTop: 4 },
+  heroDesktop: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 24, padding: 20 },
+  heroIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
+  heroEyebrow: { color: colors.secondaryForeground, fontSize: 10, letterSpacing: 1, textTransform: "uppercase", fontFamily: "Inter_700Bold" },
+  heroTitle: { color: colors.foreground, fontSize: 23, lineHeight: 28, letterSpacing: -0.55, fontFamily: "Inter_700Bold", marginTop: 4 },
   heroTitleDesktop: { fontSize: 32, lineHeight: 39 },
-  heroText: { color: "#94a3b8", fontSize: 14, lineHeight: 20, fontFamily: "Inter_500Medium", marginTop: 5 },
-  voiceButton: { minWidth: 44, minHeight: 44, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(192,132,252,0.12)" },
+  heroText: { color: colors.mutedForeground, fontSize: 14, lineHeight: 20, fontFamily: "Inter_500Medium", marginTop: 5 },
+  voiceButton: { minWidth: 44, minHeight: 44, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
   stageBody: { gap: 14 },
-  sectionCard: { borderWidth: 1, borderColor: "rgba(148,163,184,0.17)", borderRadius: 22, backgroundColor: "rgba(15,23,42,0.82)", padding: 16 },
-  sectionTitle: { color: "#f8fafc", fontSize: 18, fontFamily: "Inter_800ExtraBold" },
-  sectionSubtitle: { color: "#94a3b8", fontSize: 13, lineHeight: 19, marginTop: 4, fontFamily: "Inter_500Medium" },
+  sectionCard: { borderWidth: 1, borderColor: colors.border, borderRadius: 22, backgroundColor: colors.card, padding: 16 },
+  sectionTitle: { color: colors.foreground, fontSize: 18, fontFamily: "Inter_700Bold" },
+  sectionSubtitle: { color: colors.mutedForeground, fontSize: 13, lineHeight: 19, marginTop: 4, fontFamily: "Inter_500Medium" },
   sectionContent: { gap: 10, marginTop: 14 },
-  importCallout: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: "rgba(139,92,246,0.28)", backgroundColor: "rgba(88,28,135,0.16)" },
-  importCalloutIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(139,92,246,0.22)" },
-  importCalloutTitle: { color: "#ede9fe", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  importCalloutText: { color: "#cbd5e1", fontSize: 11, lineHeight: 16, marginTop: 3, fontFamily: "Inter_500Medium" },
+  importCallout: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.secondary },
+  importCalloutIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
+  importCalloutTitle: { color: colors.secondaryForeground, fontSize: 13, fontFamily: "Inter_700Bold" },
+  importCalloutText: { color: colors.foreground, fontSize: 12, lineHeight: 17, marginTop: 3, fontFamily: "Inter_500Medium" },
   connectedNotice: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 3 },
-  connectedNoticeText: { flex: 1, color: "#bbf7d0", fontSize: 11, lineHeight: 16, fontFamily: "Inter_700Bold" },
+  connectedNoticeText: { flex: 1, color: colors.success, fontSize: 12, lineHeight: 17, fontFamily: "Inter_700Bold" },
   importDivider: { flexDirection: "row", alignItems: "center", gap: 9, marginVertical: 2 },
-  importDividerLine: { flex: 1, height: 1, backgroundColor: "rgba(148,163,184,0.18)" },
-  importDividerText: { color: "#64748b", fontSize: 9, letterSpacing: 1, fontFamily: "Inter_800ExtraBold" },
+  importDividerLine: { flex: 1, height: 1, backgroundColor: colors.muted },
+  importDividerText: { color: colors.mutedForeground, fontSize: 9, letterSpacing: 1, fontFamily: "Inter_700Bold" },
   importLink: { minHeight: 42, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 8 },
-  importLinkText: { color: "#c4b5fd", fontSize: 12, fontFamily: "Inter_700Bold", textAlign: "center" },
-  optionCard: { minHeight: 68, borderWidth: 1, borderColor: "rgba(148,163,184,0.16)", borderRadius: 17, backgroundColor: "rgba(2,6,23,0.38)", flexDirection: "row", alignItems: "center", gap: 11, padding: 12 },
-  optionCardSelected: { borderColor: "rgba(139,92,246,0.7)", backgroundColor: "rgba(88,28,135,0.34)" },
-  optionIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: "rgba(148,163,184,0.10)", alignItems: "center", justifyContent: "center" },
-  optionIconSelected: { backgroundColor: "rgba(139,92,246,0.72)" },
-  optionTitle: { color: "#f8fafc", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  optionDescription: { color: "#94a3b8", fontSize: 11, lineHeight: 16, marginTop: 2, fontFamily: "Inter_500Medium" },
+  importLinkText: { flexShrink: 1, color: colors.secondaryForeground, fontSize: 12, fontFamily: "Inter_700Bold", textAlign: "center" },
+  optionCard: { minHeight: 68, borderWidth: 1, borderColor: colors.border, borderRadius: 17, backgroundColor: colors.background, flexDirection: "row", alignItems: "center", gap: 11, padding: 12 },
+  optionCardSelected: { borderColor: colors.primary, backgroundColor: colors.secondary },
+  optionIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: colors.muted, alignItems: "center", justifyContent: "center" },
+  optionIconSelected: { backgroundColor: colors.primary },
+  optionTitle: { color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
+  optionDescription: { color: colors.mutedForeground, fontSize: 12, lineHeight: 17, marginTop: 2, fontFamily: "Inter_500Medium" },
   chipGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
-  choiceChip: { minHeight: 44, borderRadius: 15, borderWidth: 1, borderColor: "rgba(148,163,184,0.19)", backgroundColor: "rgba(2,6,23,0.38)", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 13, paddingVertical: 9 },
-  choiceChipSelected: { backgroundColor: "#7c3aed", borderColor: "#c4b5fd" },
-  choiceChipText: { color: "#cbd5e1", fontSize: 12, fontFamily: "Inter_700Bold" },
-  choiceChipTextSelected: { color: "#fff" },
-  subChoiceWrap: { borderTopWidth: 1, borderTopColor: "rgba(148,163,184,0.14)", marginTop: 4, paddingTop: 13 },
-  subChoiceLabel: { color: "#cbd5e1", fontSize: 12, fontFamily: "Inter_800ExtraBold", marginBottom: 9 },
-  dataRow: { minHeight: 60, borderWidth: 1, borderColor: "rgba(148,163,184,0.14)", borderRadius: 16, backgroundColor: "rgba(2,6,23,0.34)", flexDirection: "row", alignItems: "center", gap: 10, padding: 10 },
-  dataIcon: { width: 36, height: 36, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(192,132,252,0.12)" },
-  dataTitle: { color: "#f8fafc", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  dataDetail: { color: "#94a3b8", fontSize: 11, marginTop: 2, textTransform: "capitalize", fontFamily: "Inter_500Medium" },
-  dataValue: { color: "#f8fafc", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  dataAction: { color: "#c4b5fd", fontSize: 11, fontFamily: "Inter_800ExtraBold" },
-  emptyState: { minHeight: 60, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(148,163,184,0.2)", flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
-  emptyText: { flex: 1, color: "#94a3b8", fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
+  choiceChip: { minHeight: 44, borderRadius: 15, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 13, paddingVertical: 9 },
+  choiceChipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  choiceChipText: { color: colors.foreground, fontSize: 12, fontFamily: "Inter_700Bold" },
+  choiceChipTextSelected: { color: colors.primaryForeground },
+  subChoiceWrap: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 4, paddingTop: 13 },
+  subChoiceLabel: { color: colors.foreground, fontSize: 12, fontFamily: "Inter_700Bold", marginBottom: 9 },
+  dataRow: { minHeight: 60, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.background, flexDirection: "row", alignItems: "center", gap: 10, padding: 10 },
+  dataIcon: { width: 36, height: 36, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: colors.secondary },
+  dataTitle: { color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
+  dataDetail: { color: colors.mutedForeground, fontSize: 11, marginTop: 2, textTransform: "capitalize", fontFamily: "Inter_500Medium" },
+  dataValue: { maxWidth: "44%", textAlign: "right", color: colors.foreground, fontSize: 14, fontFamily: "Inter_700Bold" },
+  dataAction: { color: colors.secondaryForeground, fontSize: 11, fontFamily: "Inter_700Bold" },
+  emptyState: { minHeight: 60, borderRadius: 16, borderWidth: 1, borderStyle: "dashed", borderColor: colors.border, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
+  emptyText: { flex: 1, color: colors.mutedForeground, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
   inlineActions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 2 },
-  actionButton: { minHeight: 50, borderRadius: 16, backgroundColor: "#7c3aed", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
+  actionButton: { minHeight: 50, maxWidth: "100%", borderRadius: 16, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16 },
   actionButtonCompact: { minHeight: 44 },
-  actionButtonText: { color: "#fff", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  noneButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 7, borderRadius: 15, borderWidth: 1, borderColor: "rgba(148,163,184,0.18)", paddingHorizontal: 12 },
+  actionButtonText: { flexShrink: 1, textAlign: "center", color: colors.primaryForeground, fontSize: 13, fontFamily: "Inter_700Bold" },
+  noneButton: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 7, borderRadius: 15, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12 },
   noneButtonSelected: { borderColor: "rgba(34,197,94,0.35)", backgroundColor: "rgba(34,197,94,0.10)" },
-  noneText: { color: "#94a3b8", fontSize: 11, fontFamily: "Inter_700Bold" },
-  noneTextSelected: { color: "#bbf7d0" },
+  noneText: { flexShrink: 1, color: colors.mutedForeground, fontSize: 11, fontFamily: "Inter_700Bold" },
+  noneTextSelected: { color: colors.success },
   fieldRow: { flexDirection: "row", gap: 12 },
   fieldRowMobile: { flexDirection: "column" },
   fieldWrap: { flex: 1 },
-  fieldLabel: { color: "#94a3b8", fontSize: 10, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: "Inter_800ExtraBold", marginBottom: 6 },
-  input: { minHeight: 50, borderRadius: 14, borderWidth: 1, borderColor: "#1e293b", backgroundColor: "#020617", color: "#f8fafc", paddingHorizontal: 13, fontSize: 16, fontFamily: "Inter_700Bold" },
-  reviewRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: "rgba(148,163,184,0.10)" },
-  reviewLabel: { flex: 1, color: "#cbd5e1", fontSize: 12, fontFamily: "Inter_700Bold" },
-  reviewValue: { color: "#f8fafc", fontSize: 12, textAlign: "right", fontFamily: "Inter_800ExtraBold" },
-  secondaryLink: { minHeight: 44, borderRadius: 15, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderColor: "rgba(196,181,253,0.22)" },
-  secondaryLinkText: { color: "#c4b5fd", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
-  inviteBox: { borderRadius: 16, padding: 12, gap: 10, backgroundColor: "rgba(2,6,23,0.4)" },
-  inviteCopy: { color: "#94a3b8", fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
-  inviteCode: { color: "#bae6fd", fontSize: 21, letterSpacing: 3, textAlign: "center", fontFamily: "Inter_800ExtraBold" },
-  inviteMessage: { color: "#cbd5e1", fontSize: 11, lineHeight: 16, textAlign: "center", fontFamily: "Inter_600SemiBold" },
-  footer: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 40, borderTopWidth: 1, borderTopColor: "rgba(148,163,184,0.14)", backgroundColor: "rgba(5,7,17,0.97)", paddingHorizontal: 14, paddingTop: 12 },
+  fieldLabel: { color: colors.mutedForeground, fontSize: 10, letterSpacing: 0.6, textTransform: "uppercase", fontFamily: "Inter_700Bold", marginBottom: 6 },
+  input: { minHeight: 50, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background, color: colors.foreground, paddingHorizontal: 13, fontSize: 16, fontFamily: "Inter_700Bold" },
+  reviewRow: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 9, borderBottomWidth: 1, borderBottomColor: colors.border },
+  reviewLabel: { flex: 1, color: colors.foreground, fontSize: 12, fontFamily: "Inter_700Bold" },
+  reviewValue: { maxWidth: "56%", color: colors.foreground, fontSize: 12, textAlign: "right", fontFamily: "Inter_700Bold" },
+  secondaryLink: { minHeight: 44, borderRadius: 15, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderColor: colors.border },
+  secondaryLinkText: { color: colors.secondaryForeground, fontSize: 12, fontFamily: "Inter_700Bold" },
+  inviteBox: { borderRadius: 16, padding: 12, gap: 10, backgroundColor: colors.background },
+  inviteCopy: { color: colors.mutedForeground, fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
+  inviteCode: { color: colors.secondaryForeground, fontSize: 21, letterSpacing: 3, textAlign: "center", fontFamily: "Inter_700Bold" },
+  inviteMessage: { color: colors.foreground, fontSize: 12, lineHeight: 17, textAlign: "center", fontFamily: "Inter_600SemiBold" },
+  footer: { borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.card, paddingHorizontal: 14, paddingTop: 12 },
   footerDesktop: { paddingHorizontal: 22 },
   footerInner: { width: "100%", flexDirection: "row", alignItems: "center", gap: 9 },
   footerInnerDesktop: { maxWidth: 1120, alignSelf: "center", paddingLeft: 322 },
-  backButton: { minWidth: 88, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: "rgba(148,163,184,0.20)", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
-  backText: { color: "#cbd5e1", fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  primaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: "#8b5cf6", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  primaryText: { color: "#fff", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  leaveButton: { minHeight: 48, minWidth: 84, alignItems: "center", justifyContent: "center" },
-  leaveText: { color: "#38bdf8", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
+  backButton: { minWidth: 72, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: colors.border, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  backText: { color: colors.foreground, fontSize: 13, fontFamily: "Inter_700Bold" },
+  primaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  primaryText: { flexShrink: 1, textAlign: "center", color: colors.primaryForeground, fontSize: 14, fontFamily: "Inter_700Bold" },
+  leaveButton: { minHeight: 48, minWidth: 80, alignItems: "center", justifyContent: "center" },
+  leaveText: { textAlign: "center", color: colors.secondaryForeground, fontSize: 12, fontFamily: "Inter_700Bold" },
   disabled: { opacity: 0.42 },
 });

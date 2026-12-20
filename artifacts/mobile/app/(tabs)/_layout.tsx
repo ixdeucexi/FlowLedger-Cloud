@@ -1,7 +1,7 @@
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
 import { BlurView } from "expo-blur";
-import { Tabs, useRouter, useSegments } from "expo-router";
+import { Tabs, useGlobalSearchParams, useRouter, useSegments } from "expo-router";
 import React from "react";
 import { AccessibilityInfo, ActivityIndicator, Image, Platform, StyleSheet, useWindowDimensions, ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +16,7 @@ import { DecisionDueModal } from "@/components/DecisionDueModal";
 import { AppLoadingIntro } from "@/components/AppLoadingIntro";
 import { FloLogo } from "@/components/FloLogo";
 import { FloLauncher } from "@/components/FloLauncher";
+import { OverdueDebtCountContext } from "@/components/MobileBrandHeader";
 import { PlanPreviewBanner } from "@/components/PlanPreviewBanner";
 import { useColors } from "@/hooks/useColors";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
@@ -529,6 +530,8 @@ function TabContent() {
   const colors = useColors();
   const router = useRouter();
   const segments = useSegments();
+  const { view } = useGlobalSearchParams<{ view?: string }>();
+  const showingDebt = segments[segments.length - 1] === "bills" && view === "debt";
   const { user } = useAuth();
   const {
     loading,
@@ -575,7 +578,7 @@ function TabContent() {
     [pendingBankTransactions, pendingPlanMatches],
   );
   const activityAlertCount = activityReviewCount + pendingAlertCount;
-  const overdueBillCount = React.useMemo(() => {
+  const { overdueBillCount, overdueDebtCount } = React.useMemo(() => {
     const now = new Date();
     const month = now.getMonth();
     const year = now.getFullYear();
@@ -584,8 +587,9 @@ function TabContent() {
       pendingBankTransactions,
     );
     const debtSettlements = getDebtMonthSettlements(month, year);
+    const monthlyBills = getMonthlyBills(month, year);
     const occurrences = buildOverdueBillOccurrences(
-      getMonthlyBills(month, year).map((bill) => {
+      monthlyBills.map((bill) => {
         const occurrenceDays = getBillOccurrencesInMonth(bill, month, year);
         const debtSettlement = bill.is_debt
           ? debtSettlements.get(bill.id)
@@ -618,7 +622,11 @@ function TabContent() {
           `${occurrence.billId}:${occurrence.occurrenceDate}`,
         ),
     );
-    return groupOverdueBills(occurrences).length;
+    // Keep a single alert per overdue account, after settlement and pending-match exclusions.
+    const grouped = groupOverdueBills(occurrences);
+    const debtIds = new Set(monthlyBills.filter(bill => bill.is_debt).map(bill => bill.id));
+    const overdueDebtCount = grouped.filter(alert => debtIds.has(alert.billId)).length;
+    return { overdueBillCount: grouped.length - overdueDebtCount, overdueDebtCount };
   }, [
     getBillEffectiveMonthlyTotal,
     getBillOccurrencesInMonth,
@@ -631,6 +639,7 @@ function TabContent() {
   const notificationCount = appNotificationCount(
     activityAlertCount,
     overdueBillCount,
+    overdueDebtCount,
     newFeedbackCount,
   );
   const [workspaceMounted, setWorkspaceMounted] = React.useState(false);
@@ -776,6 +785,7 @@ function TabContent() {
             onLayout={() => setWorkspaceMounted(true)}
             style={styles.tabsFrame}
           >
+          <OverdueDebtCountContext.Provider value={overdueDebtCount}>
           <Tabs
             backBehavior="history"
             detachInactiveScreens
@@ -791,14 +801,14 @@ function TabContent() {
               sceneStyle: {
                 backgroundColor: colors.background,
               },
-              tabBarActiveTintColor: colors.primary,
+              tabBarActiveTintColor: showingDebt ? colors.mutedForeground : colors.primary,
               tabBarInactiveTintColor: colors.mutedForeground,
               headerShown: false,
               tabBarShowLabel: true,
               tabBarLabelPosition: isWeb ? "below-icon" : undefined,
               tabBarLabelStyle: {
                 fontFamily: "Inter_600SemiBold",
-                fontSize: tabBarLabelSize(viewportWidth),
+                fontSize: viewportWidth >= 390 ? 11 : tabBarLabelSize(viewportWidth),
                 marginTop: 1,
                 width: "100%",
                 textAlign: "center",
@@ -822,28 +832,14 @@ function TabContent() {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                borderTopLeftRadius: 28,
-                borderTopRightRadius: 28,
-                borderBottomLeftRadius: 0,
-                borderBottomRightRadius: 0,
-                backgroundColor: isIOS
-                  ? "transparent"
-                  : isDark
-                    ? "rgba(2,6,23,0.90)"
-                    : "rgba(255,255,255,0.96)",
-                borderWidth: 1,
+                backgroundColor: isIOS ? "transparent" : colors.card,
                 borderTopWidth: 1,
-                borderBottomWidth: 0,
-                borderLeftWidth: 0,
-                borderRightWidth: 0,
-                borderColor: isDark
-                  ? "rgba(148,163,184,0.18)"
-                  : "rgba(15,23,42,0.10)",
-                shadowColor: isDark ? colors.primary : "#94a3b8",
-                shadowOffset: { width: 0, height: 14 },
-                shadowOpacity: 0.22,
-                shadowRadius: 26,
-                elevation: 14,
+                borderTopColor: colors.border,
+                shadowColor: "#193e46",
+                shadowOffset: { width: 0, height: -4 },
+                shadowOpacity: 0.05,
+                shadowRadius: 16,
+                elevation: 5,
                 paddingHorizontal: 6,
                 overflow: "visible",
                 ...(isWeb
@@ -865,19 +861,6 @@ function TabContent() {
                     tint={isDark ? "dark" : "light"}
                     style={StyleSheet.absoluteFill}
                   />
-                ) : isWeb ? (
-                  <View
-                    style={[
-                      StyleSheet.absoluteFill,
-                      {
-                        backgroundColor: isDark
-                          ? "rgba(2,6,23,0.96)"
-                          : "rgba(255,255,255,0.96)",
-                        borderTopLeftRadius: 28,
-                        borderTopRightRadius: 28,
-                      },
-                    ]}
-                  />
                 ) : null,
             }}
           >
@@ -894,13 +877,21 @@ function TabContent() {
                 <Tabs.Screen
                   key={tab.name}
                   name={tab.name}
+                  listeners={isBills && !isDesktop ? {
+                    tabPress: event => {
+                      // Bills and Debt share a route. An already-focused Bills tab
+                      // must reset the view when tapped from Debt, too.
+                      event.preventDefault();
+                      router.navigate({ pathname: "/(tabs)/bills", params: { view: "bills" } });
+                    },
+                  } : undefined}
                   options={{
                     title: tab.title,
                     tabBarLabel: tabBarDisplayLabel(tab.title, viewportWidth),
                     tabBarIcon: isAdd
                       ? undefined
                       : ({ color }) => (
-                          <Feather name={tab.icon} size={22} color={color} />
+                          <Feather name={tab.name === "index" ? "grid" : tab.icon} size={22} color={color} />
                         ),
                     tabBarButton: isAdd
                       ? () => (
@@ -924,17 +915,16 @@ function TabContent() {
                                 styles.addTabButton,
                                 {
                                   backgroundColor: colors.primary,
-                                  borderColor: isDark ? colors.primary + "aa" : colors.primary,
                                   shadowColor: colors.primary,
-                                  shadowOffset: { width: 0, height: 12 },
-                                  shadowOpacity: 0.48,
-                                  shadowRadius: 20,
+                                  shadowOffset: { width: 0, height: 4 },
+                                  shadowOpacity: 0.17,
+                                  shadowRadius: 10,
                                 },
                               ]}
                             >
                               <Feather
                                 name="plus"
-                                size={32}
+                                size={27}
                                 color={colors.primaryForeground}
                               />
                             </View>
@@ -968,6 +958,7 @@ function TabContent() {
               options={{ href: null, tabBarStyle: { display: "none" } }}
             />
           </Tabs>
+          </OverdueDebtCountContext.Provider>
           {!loading ? <FloLauncher desktop={isDesktop} /> : null}
           </View>
         </ResponsiveDesktopChrome>
@@ -1054,19 +1045,17 @@ const styles = StyleSheet.create({
   addTabSlot: {
     flex: 1,
     flexBasis: 0,
-    minWidth: 64,
-    alignItems: "center",
-    justifyContent: "flex-start",
-  },
-  addTabButton: {
-    width: 66,
-    height: 66,
-    marginTop: -27,
-    borderRadius: 33,
-    borderWidth: 1,
+    minWidth: 50,
     alignItems: "center",
     justifyContent: "center",
-    elevation: 18,
+  },
+  addTabButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 4,
   },
   loadingScreen: {
     flex: 1,

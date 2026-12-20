@@ -10,9 +10,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
+import { FlowWordmark } from "@/components/FlowWordmark";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
 import { useAuth } from "@/context/AuthContext";
 import { useColors } from "@/hooks/useColors";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { clearStoredSetupStep } from "@/lib/setupProgress";
 import { accountTipRoute } from "@/lib/accountTips";
 import { clearAccountTipReturnIntent, saveAccountTipReturnIntent } from "@/lib/accountTipReturnIntent";
@@ -36,6 +38,9 @@ export default function LoginScreen() {
   const searchParams = useGlobalSearchParams<{ accountTip?: string | string[] }>();
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  const desktop = useDesktopExperience();
+  const errorColor = colors.isDark ? "#fca5a5" : "#a12632";
+  const noticeColor = colors.isDark ? "#a7f3d0" : "#00634f";
   const appleAuthEnabled = process.env.EXPO_PUBLIC_APPLE_AUTH_ENABLED === "true";
   const socialAuthEnabled = Platform.OS !== "ios" || appleAuthEnabled;
 
@@ -128,222 +133,243 @@ export default function LoginScreen() {
   };
 
   return (
-    <LinearGradient colors={colors.isDark ? ["#0a0e1a", "#0f172a"] : ["#f8fafc", "#eef2ff"]} style={{ flex: 1 }}>
-      <PremiumBackdrop variant="purple" />
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <PremiumBackdrop variant="green" />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
-          contentContainerStyle={[styles.container, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }]}
+          contentContainerStyle={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Logo / hero */}
-          <View style={styles.hero}>
-            <View style={styles.logoRing}>
+          <View style={[
+            styles.card,
+            desktop && styles.desktopCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}>
+            <View style={[styles.hero, desktop && styles.desktopHero]}>
               <Image
-                source={require("../assets/images/startup_f_transparent.png")}
-                style={styles.logoImage}
-                resizeMode="contain"
+                accessible={false}
+                source={require("@/assets/images/lake.webp")}
+                style={styles.lake}
+                resizeMode="cover"
               />
-            </View>
-            <Text style={[styles.appName, { color: colors.foreground }]}>FlowLedger Algo</Text>
-            <Text style={[styles.tagline, { color: colors.mutedForeground }]}>Your money, clearly.</Text>
-          </View>
-
-          {/* Card */}
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            {/* Tab switcher */}
-            <View style={[styles.tabs, { backgroundColor: colors.muted }]}>
-              {(["signin", "signup"] as const).map(m => (
-                <Pressable
-                  key={m}
-                  accessibilityRole="tab"
-                  accessibilityLabel={m === "signin" ? "Sign in" : "Create account"}
-                  accessibilityState={{ selected: mode === m }}
-                  style={[styles.tab, mode === m && { backgroundColor: colors.isDark ? "#1e293b" : "#ffffff" }]}
-                  onPress={() => { setMode(m); setError(null); }}
-                >
-                  <Text style={[styles.tabText, { color: colors.mutedForeground }, mode === m && { color: colors.foreground, fontFamily: "Inter_600SemiBold" }]}>
-                    {m === "signin" ? "Sign In" : "Create Account"}
-                  </Text>
-                </Pressable>
-              ))}
+              <LinearGradient
+                colors={["rgba(0,38,52,0)", "rgba(0,38,52,0.82)"]}
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+              />
+              <Text style={[styles.tagline, desktop && styles.desktopTagline]}>Your money, clearly.</Text>
             </View>
 
-            {/* Email */}
-            <View style={styles.fieldWrap}>
-              <Text style={[styles.label, { color: colors.mutedForeground }]}>Email</Text>
-              <View style={[styles.inputRow, { backgroundColor: colors.isDark ? "#0f172a" : "#f8fafc", borderColor: colors.border }]}>
-                <Feather name="mail" size={16} color="#64748b" style={styles.inputIcon} />
-                <TextInput
-                  accessibilityLabel="Email"
-                  style={[styles.input, { color: colors.foreground }]}
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="you@example.com"
-                  placeholderTextColor="#475569"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="email"
-                  textContentType="emailAddress"
-                />
+            <View style={[styles.form, desktop && styles.desktopForm]}>
+              <View style={styles.brand}>
+                <FlowWordmark iconOnly />
+                <Text accessibilityRole="header" style={[styles.appName, { color: colors.foreground }]}>FlowLedger Algo</Text>
               </View>
-              {mode === "signin" ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset password"
-                  disabled={loading}
-                  onPress={handleForgotPassword}
-                  style={styles.forgotPassword}
-                >
-                  <Text style={[styles.forgotPasswordText, { color: colors.primary }]}>Forgot password?</Text>
-                </Pressable>
-              ) : null}
-            </View>
-
-            {/* Password */}
-            <View style={styles.fieldWrap}>
-              <Text style={[styles.label, { color: colors.mutedForeground }]}>Password</Text>
-              <View style={[styles.inputRow, { backgroundColor: colors.isDark ? "#0f172a" : "#f8fafc", borderColor: colors.border }]}>
-                <Feather name="lock" size={16} color="#64748b" style={styles.inputIcon} />
-                <TextInput
-                  accessibilityLabel="Password"
-                  style={[styles.input, { flex: 1, color: colors.foreground }]}
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="••••••••"
-                  placeholderTextColor="#475569"
-                  secureTextEntry={!showPass}
-                  autoCapitalize="none"
-                  autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                  textContentType={mode === "signin" ? "password" : "newPassword"}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={showPass ? "Hide password" : "Show password"}
-                  onPress={() => setShowPass(v => !v)}
-                  style={styles.eyeBtn}
-                >
-                  <Feather name={showPass ? "eye-off" : "eye"} size={16} color="#64748b" />
-                </Pressable>
+              {/* Tab switcher */}
+              <View style={[styles.tabs, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                {(["signin", "signup"] as const).map(m => (
+                  <Pressable
+                    key={m}
+                    accessibilityRole="tab"
+                    accessibilityLabel={m === "signin" ? "Sign in" : "Create account"}
+                    accessibilityState={{ selected: mode === m }}
+                    style={[styles.tab, mode === m && { backgroundColor: colors.card, borderColor: colors.border }]}
+                    onPress={() => { setMode(m); setError(null); }}
+                  >
+                    <Text style={[styles.tabText, { color: colors.mutedForeground }, mode === m && { color: colors.primary, fontFamily: "Inter_700Bold" }]}>
+                      {m === "signin" ? "Sign In" : "Create Account"}
+                    </Text>
+                  </Pressable>
+                ))}
               </View>
-            </View>
 
-            {/* Confirm password (signup only) */}
-            {mode === "signup" && (
+              {/* Email */}
               <View style={styles.fieldWrap}>
-                <Text style={[styles.label, { color: colors.mutedForeground }]}>Confirm Password</Text>
-                <View style={[styles.inputRow, { backgroundColor: colors.isDark ? "#0f172a" : "#f8fafc", borderColor: colors.border }]}>
-                  <Feather name="lock" size={16} color="#64748b" style={styles.inputIcon} />
+                <Text style={[styles.label, { color: colors.foreground }]}>Email</Text>
+                <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Feather name="mail" size={16} color={colors.mutedForeground} style={styles.inputIcon} />
                   <TextInput
-                    accessibilityLabel="Confirm password"
-                    style={[styles.input, { flex: 1, color: colors.foreground }]}
-                    value={confirm}
-                    onChangeText={setConfirm}
-                    placeholder="••••••••"
-                    placeholderTextColor="#475569"
-                    secureTextEntry={!showPass}
+                    accessibilityLabel="Email"
+                    style={[styles.input, { color: colors.foreground }]}
+                    value={email}
+                    onChangeText={setEmail}
+                    placeholder="you@example.com"
+                    placeholderTextColor={colors.mutedForeground}
+                    keyboardType="email-address"
                     autoCapitalize="none"
-                    autoComplete="new-password"
-                    textContentType="newPassword"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    textContentType="emailAddress"
                   />
                 </View>
               </View>
-            )}
 
-            {/* Error */}
-            {error && (
-              <View
-                accessibilityRole="alert"
-                accessibilityLiveRegion="assertive"
-                style={styles.errorBox}
-              >
-                <Feather name="alert-circle" size={14} color="#f87171" />
-                <Text style={styles.errorText}>{error}</Text>
+              {/* Password */}
+              <View style={styles.fieldWrap}>
+                <View style={styles.passwordHeading}>
+                  <Text style={[styles.label, { color: colors.foreground }]}>Password</Text>
+                  {mode === "signin" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Reset password"
+                      disabled={loading}
+                      onPress={handleForgotPassword}
+                      style={styles.forgotPassword}
+                    >
+                      <Text style={[styles.forgotPasswordText, { color: colors.primary }]}>Forgot password?</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Feather name="lock" size={16} color={colors.mutedForeground} style={styles.inputIcon} />
+                  <TextInput
+                    accessibilityLabel="Password"
+                    style={[styles.input, { flex: 1, color: colors.foreground }]}
+                    value={password}
+                    onChangeText={setPassword}
+                    placeholder="••••••••"
+                    placeholderTextColor={colors.mutedForeground}
+                    secureTextEntry={!showPass}
+                    autoCapitalize="none"
+                    autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                    textContentType={mode === "signin" ? "password" : "newPassword"}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={showPass ? "Hide password" : "Show password"}
+                    onPress={() => setShowPass(v => !v)}
+                    style={styles.eyeBtn}
+                  >
+                    <Feather name={showPass ? "eye-off" : "eye"} size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                </View>
               </View>
-            )}
-            {notice ? (
-              <View accessibilityLiveRegion="polite" style={styles.noticeBox}>
-                <Feather name="check-circle" size={14} color="#34d399" />
-                <Text style={styles.noticeText}>{notice}</Text>
-              </View>
-            ) : null}
 
-            {/* Submit */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={mode === "signin" ? "Sign in" : "Create account"}
-              accessibilityState={{ disabled: loading, busy: loading }}
-              style={({ pressed }) => [styles.btn, { opacity: pressed || loading ? 0.85 : 1 }]}
-              onPress={handleSubmit}
-              disabled={loading}
-            >
-              {loading
-                ? <ActivityIndicator color="#fff" />
-                : <Text style={styles.btnText}>{mode === "signin" ? "Sign In" : "Create Account"}</Text>
-              }
-            </Pressable>
+              {/* Confirm password (signup only) */}
+              {mode === "signup" && (
+                <View style={styles.fieldWrap}>
+                  <Text style={[styles.label, { color: colors.foreground }]}>Confirm Password</Text>
+                  <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Feather name="lock" size={16} color={colors.mutedForeground} style={styles.inputIcon} />
+                    <TextInput
+                      accessibilityLabel="Confirm password"
+                      style={[styles.input, { flex: 1, color: colors.foreground }]}
+                      value={confirm}
+                      onChangeText={setConfirm}
+                      placeholder="••••••••"
+                      placeholderTextColor={colors.mutedForeground}
+                      secureTextEntry={!showPass}
+                      autoCapitalize="none"
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                    />
+                  </View>
+                </View>
+              )}
 
-            {socialAuthEnabled ? (
+              {/* Error */}
+              {error && (
+                <View
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                  style={styles.errorBox}
+                >
+                  <Feather name="alert-circle" size={14} color={errorColor} />
+                  <Text style={[styles.errorText, { color: errorColor }]}>{error}</Text>
+                </View>
+              )}
+              {notice ? (
+                <View accessibilityLiveRegion="polite" style={styles.noticeBox}>
+                  <Feather name="check-circle" size={14} color={noticeColor} />
+                  <Text style={[styles.noticeText, { color: noticeColor }]}>{notice}</Text>
+                </View>
+              ) : null}
+
+              {/* Submit */}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Continue with Google"
+                accessibilityLabel={mode === "signin" ? "Sign in" : "Create account"}
                 accessibilityState={{ disabled: loading, busy: loading }}
-                style={({ pressed }) => [styles.googleBtn, { backgroundColor: colors.isDark ? "#0f172a" : "#ffffff", borderColor: colors.border, opacity: pressed || loading ? 0.85 : 1 }]}
-                onPress={handleGoogle}
+                style={({ pressed }) => [styles.btn, { backgroundColor: colors.primary, opacity: pressed || loading ? 0.85 : 1 }]}
+                onPress={handleSubmit}
                 disabled={loading}
               >
-                <GoogleMark />
-                <Text style={[styles.googleBtnText, { color: colors.foreground }]}>Continue with Google</Text>
+                {loading
+                  ? <ActivityIndicator color={colors.primaryForeground} />
+                  : <Text style={[styles.btnText, { color: colors.primaryForeground }]}>{mode === "signin" ? "Sign In" : "Create Account"}</Text>
+                }
               </Pressable>
-            ) : null}
 
-            {Platform.OS === "ios" && appleAuthEnabled ? (
-              <AppleAuthentication.AppleAuthenticationButton
-                buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
-                buttonStyle={colors.isDark ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                cornerRadius={12}
-                style={styles.appleButton}
-                onPress={() => void handleApple()}
-              />
-            ) : null}
+              {socialAuthEnabled ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue with Google"
+                  accessibilityState={{ disabled: loading, busy: loading }}
+                  style={({ pressed }) => [styles.googleBtn, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed || loading ? 0.85 : 1 }]}
+                  onPress={handleGoogle}
+                  disabled={loading}
+                >
+                  <GoogleMark />
+                  <Text style={[styles.googleBtnText, { color: colors.foreground }]}>Continue with Google</Text>
+                </Pressable>
+              ) : null}
 
+              {Platform.OS === "ios" && appleAuthEnabled ? (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={colors.isDark ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={12}
+                  style={styles.appleButton}
+                  onPress={() => void handleApple()}
+                />
+              ) : null}
+            </View>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-    </LinearGradient>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:     { flexGrow: 1, width: "100%", minHeight: "100%", paddingHorizontal: 24, justifyContent: "center", alignItems: "center" },
-  hero:          { width: "100%", maxWidth: 420, alignItems: "center", marginBottom: 32 },
-  logoRing:      { width: 76, height: 76, borderRadius: 24, backgroundColor: "rgba(2,6,23,0.72)", alignItems: "center", justifyContent: "center", marginBottom: 12, borderWidth: 1, borderColor: "rgba(56,189,248,0.22)", shadowColor: "#38bdf8", shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
-  logoImage:     { width: 70, height: 70 },
-  appName:       { fontSize: 32, fontFamily: "Inter_700Bold", color: "#f8fafc" },
-  tagline:       { fontSize: 14, fontFamily: "Inter_400Regular", color: "#64748b", marginTop: 4 },
-  card:          { width: "100%", maxWidth: 420, alignSelf: "center", backgroundColor: "#111827", borderRadius: 20, padding: 24, borderWidth: 1, borderColor: "#1e293b" },
-  tabs:          { flexDirection: "row", backgroundColor: "#0f172a", borderRadius: 10, padding: 3, marginBottom: 24 },
-  tab:           { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: "center" },
-  tabText:       { fontSize: 14, fontFamily: "Inter_500Medium", color: "#64748b" },
-  fieldWrap:     { marginBottom: 16 },
-  forgotPassword: { minHeight: 44, alignSelf: "flex-end", justifyContent: "center", paddingHorizontal: 2 },
-  forgotPasswordText: { fontSize: 13, fontFamily: "Inter_700Bold" },
+  container: { flexGrow: 1, width: "100%", minHeight: "100%", paddingHorizontal: 14, justifyContent: "center", alignItems: "center" },
+  card: {
+    width: "100%", maxWidth: 444, borderRadius: 22, overflow: "hidden", borderWidth: 1,
+    shadowColor: "#153336", shadowOpacity: 0.06, shadowRadius: 22, shadowOffset: { width: 0, height: 8 },
+  },
+  desktopCard: { flexDirection: "row", maxWidth: 960, borderRadius: 26 },
+  hero: { minHeight: 138, padding: 20, justifyContent: "flex-end", overflow: "hidden", backgroundColor: "#063a42" },
+  desktopHero: { width: "48%", padding: 34 },
+  lake: { ...StyleSheet.absoluteFillObject, width: "100%", height: "100%" },
+  tagline: { fontSize: 24, lineHeight: 31, letterSpacing: -0.7, fontFamily: "Inter_700Bold", color: "#ffffff" },
+  desktopTagline: { fontSize: 42, lineHeight: 48, letterSpacing: -1.6, maxWidth: 310 },
+  form: { padding: 20, paddingVertical: 24 },
+  desktopForm: { flex: 1, padding: 44, paddingVertical: 48, justifyContent: "center" },
+  brand: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", marginBottom: 22 },
+  appName: { fontSize: 21, letterSpacing: -0.7, fontFamily: "Inter_700Bold", flexShrink: 1 },
+  tabs: { flexDirection: "row", borderRadius: 14, padding: 3, marginBottom: 22, borderWidth: 1 },
+  tab: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent" },
+  tabText: { fontSize: 14, fontFamily: "Inter_500Medium", textAlign: "center" },
+  fieldWrap: { marginBottom: 16, gap: 7 },
+  passwordHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" },
+  forgotPassword: { minHeight: 44, marginTop: -10, marginBottom: -5, justifyContent: "center", paddingHorizontal: 2 },
+  forgotPasswordText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   noticeBox: { flexDirection: "row", alignItems: "flex-start", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(52,211,153,0.35)", backgroundColor: "rgba(16,185,129,0.10)", padding: 12, marginBottom: 14 },
-  noticeText: { flex: 1, color: "#a7f3d0", fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
-  label:         { fontSize: 12, fontFamily: "Inter_500Medium", color: "#94a3b8", marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.5 },
-  inputRow:      { flexDirection: "row", alignItems: "center", backgroundColor: "#0f172a", borderRadius: 10, borderWidth: 1, borderColor: "#1e293b", paddingHorizontal: 12 },
-  inputIcon:     { marginRight: 8 },
-  input:         { flex: 1, height: 46, fontSize: 15, fontFamily: "Inter_400Regular", color: "#f8fafc" },
-  eyeBtn:        { padding: 8 },
-  errorBox:      { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(239,68,68,0.1)", borderRadius: 8, padding: 10, marginBottom: 16 },
-  errorText:     { flex: 1, fontSize: 13, fontFamily: "Inter_400Regular", color: "#f87171" },
-  btn:           { backgroundColor: "#2563eb", borderRadius: 12, paddingVertical: 14, alignItems: "center", marginTop: 4 },
-  btnText:       { fontSize: 16, fontFamily: "Inter_600SemiBold", color: "#fff" },
-  googleBtn:     { marginTop: 12, borderRadius: 12, paddingVertical: 13, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, backgroundColor: "#0f172a", borderWidth: 1, borderColor: "#334155" },
-  appleButton:   { width: "100%", height: 50, marginTop: 12 },
-  googleMark:    { width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
-  googleBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold", color: "#f8fafc" },
+  noticeText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
+  label: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  inputRow: { flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, paddingHorizontal: 12 },
+  inputIcon: { marginRight: 9 },
+  input: { minWidth: 0, flex: 1, minHeight: 48, fontSize: 16, fontFamily: "Inter_400Regular" },
+  eyeBtn: { minWidth: 44, minHeight: 44, marginRight: -10, justifyContent: "center", alignItems: "center" },
+  errorBox: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(239,68,68,0.10)", borderRadius: 12, padding: 12, marginBottom: 14 },
+  errorText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
+  btn: { minHeight: 50, borderRadius: 12, paddingVertical: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
+  btnText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
+  googleBtn: { minHeight: 50, marginTop: 12, borderRadius: 12, paddingVertical: 13, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8, borderWidth: 1 },
+  appleButton: { width: "100%", height: 50, marginTop: 12 },
+  googleMark: { width: 22, height: 22, borderRadius: 11, backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
+  googleBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold", flexShrink: 1 },
 });

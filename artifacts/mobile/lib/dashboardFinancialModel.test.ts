@@ -6,6 +6,7 @@ import {
   DASHBOARD_DECISION_FORECAST_MONTHS,
   dashboardDecisionForecastMonthLimit,
   buildDashboardSavingsAccounts,
+  dashboardPaymentsDue,
   buildDashboardFinancialModel,
   type DashboardAccount as Account,
   type DashboardBill as Bill,
@@ -1231,9 +1232,71 @@ test("monthly plan card separates full plan from remaining arithmetic and handle
   const card = source.slice(source.indexOf('accessibilityLabel={`Open monthly plan.'), source.indexOf("<StabilityPathCard"));
   assert.match(card, />Planned income<\/AppText>[\s\S]*?formatDashboardCurrency\(dashboardModel.monthlyIncome\)/);
   assert.match(card, />Income still expected<\/AppText>[\s\S]*?formatDashboardCurrency\(cashFlow.monthlyIncome\)/);
-  assert.match(card, /Remaining bills and buckets/);
+  assert.match(card, /Remaining bills, debt and buckets/);
   assert.match(card, /dashboardModel.monthlyIncome <= 0 \? "No income planned" : dashboardNoMoreIncomeExpected \? "No more income expected"/);
   assert.match(card, /\{cashFlow.monthlyIncome > 0 \? \(/);
   assert.match(card, /% of income still expected committed/);
   assert.doesNotMatch(card, /All planned income received/);
+});
+
+test("Bills left and debt payments use separate open calendar events once each", () => {
+  const expense = { id: "a", sourceId: "a", sourceType: "bill", date: "2026-07-11", kind: "bill", name: "Same name", amount: -125.35, status: "planned" } as const;
+  const days: DailyBalance[] = [{
+    day: 11, income: 0, expense: 0, bills: 0, net: 0, balance: 3000,
+    events: [
+      expense, expense,
+      { ...expense, id: "b", amount: -6.19 },
+      { ...expense, id: "partial", debtTargetBillId: "car", amount: -32.87 },
+      { ...expense, id: "pending", kind: "debt_payment", status: "pending", amount: -45.91 },
+      { ...expense, id: "extra", kind: "debt_payment", status: "scheduled", amount: -10 },
+      { ...expense, id: "settled", status: "finalized" },
+      { ...expense, id: "paid", kind: "debt_payment", status: "applied" },
+      { ...expense, id: "actual", status: "actual" },
+      { ...expense, id: "goal", kind: "goal" },
+    ],
+  }];
+  assert.deepEqual(dashboardPaymentsDue(days), { bills: 131.54, debt: 88.78 });
+  assert.deepEqual(dashboardPaymentsDue([]), { bills: 0, debt: 0 });
+});
+
+test("five early bills cannot hide the next loan payment and vice versa", () => {
+  const source = dashboardSnapshotBuildInput();
+  const entries = Array.from({length: 12}, (_, index) => ({
+    ...bill, id: "test-" + index, name: "Test " + index, due_day: 11 + index,
+    is_debt: index >= 6, balance: index >= 6 ? 1000 : 0, amount: 50,
+  }));
+  const { value } = buildDashboardFinancialSnapshot(snapshotIdentity, {
+    ...source, allBills: entries, getMonthlyBills: () => entries,
+    getBillOccurrencesInMonth: item => [item.due_day],
+    getPaidAmount: () => 0, getBillMonthlyTotal: () => 50, getRemainingDebtPlanForMonth: () => null,
+  });
+  assert.deepEqual(value.upcomingBills.map(row => row.day), [11, 12, 13, 14, 15]);
+  assert.deepEqual(value.upcomingDebt.map(row => row.day), [17, 18, 19, 20, 21]);
+  assert.ok(value.upcomingBills.every(row => !row.isDebt));
+  assert.ok(value.upcomingDebt.every(row => row.isDebt));
+  assert.deepEqual(value.upcoming, value.upcomingBills);
+});
+
+test("a paused lender minimum stays out of upcoming debt while a protected bank hold stays visible", () => {
+  const paused = { ...bill, id: "loan", is_debt: true, balance: 2000,
+    debt_payment_pauses: [{id:"pause",start_date:"2026-07-01",resume_date:"2026-09-01",redirect_payment:false}] };
+  const base = dashboardSnapshotBuildInput();
+  for (const state of [undefined, "pending", "posted"] as const) {
+    const date = "2026-07-15";
+    const hold = Boolean(state);
+    const { value } = buildDashboardFinancialSnapshot(snapshotIdentity, {
+      ...base, allBills: [paused], getMonthlyBills: () => [paused],
+      getRemainingDebtPlanForMonth: () => null,
+      getDebtSourceCommitment: (sourceBillId, day) => sourceBillId === paused.id && day === date && state
+        ? { sourceBillId, date, amount: 40, state } : undefined,
+      pendingBankTransactions: hold ? [{ plaid_transaction_id: "hold", transaction_date: date, amount: -40, name: "Loan", category: "Debt" }] : [],
+      pendingPlanMatches: hold ? [{
+        id:"pending", pending_plaid_transaction_id:"hold", target_type:"bill", target_id:"loan",
+        target_name:"Loan", occurrence_date:date, planned_amount:1000, pending_amount:40,
+        pending_transaction_date:date, status:"active", created_at:date, updated_at:date,
+      }] : [],
+    });
+    assert.deepEqual(value.upcomingBills, []);
+    assert.deepEqual(value.upcomingDebt.map(entry => [entry.amount, entry.pending]), state === "pending" ? [[40, true]] : []);
+  }
 });
