@@ -23,6 +23,7 @@ import { useBudget } from "@/context/BudgetContext";
 import { useColors } from "@/hooks/useColors";
 import { useThemeMode } from "@/context/ThemeContext";
 import { isDashboardFinancialSnapshotReadyForScope } from "@/lib/dashboardFinancialSnapshot";
+import type { PendingCheckingSummary } from "@/lib/plaidActivity";
 import {
   availableRanges,
   balancePlot,
@@ -33,9 +34,11 @@ import {
 type BalanceProps = {
   checking: string;
   savings: string;
-  savingsCount?: number;
+  savingsCount: number;
   savingsOpen: boolean;
   onSwitch: () => void;
+  pending: PendingCheckingSummary | null;
+  onPending: () => void;
   safe: string | null;
   bills: string | null;
   debt: string | null;
@@ -54,6 +57,8 @@ export function LakeBalanceCard(props: BalanceProps) {
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const tight = width < 360;
+  const inset = wide ? 34 : tight ? 13 : 18;
+  const pending = props.pending && props.pending.pendingCount > 0 ? props.pending : null;
   const title = savingsOpen ? "Savings balance" : "Checking balance";
   const switchTo = savingsOpen ? "Show checking" : "Show savings";
   const balance = savingsOpen ? props.savings : props.checking;
@@ -73,18 +78,15 @@ export function LakeBalanceCard(props: BalanceProps) {
           (wide ? 575 : width - 76) / (0.6 * Math.max(1, balance.length)),
         ),
       );
-  return (
+  const body = (
     <View
-      style={[
-        s.hero,
-        {
-          minHeight: wide ? 238 : splitRows && stats.length ? 236 : 201,
-          paddingHorizontal: wide ? 34 : tight ? 13 : 18,
-          paddingVertical: wide ? 23 : 17,
-        },
-      ]}
+      style={{
+        minHeight: wide ? 238 : splitRows && stats.length ? 236 : 201,
+        paddingHorizontal: inset,
+        paddingVertical: wide ? 23 : 17,
+        justifyContent: "center",
+      }}
     >
-      <FlowBackdrop highContrast={appearance.contrast === "high"} />
       <View style={s.row}>
         <Pressable
           accessibilityRole="button"
@@ -198,6 +200,10 @@ export function LakeBalanceCard(props: BalanceProps) {
               </AppText>
             </Pressable>
           ))
+        ) : savingsOpen && pending ? (
+          <AppText style={s.sub}>
+            {savingsCount} savings {savingsCount === 1 ? "account" : "accounts"}
+          </AppText>
         ) : (
           <Pressable
             onPress={onSwitch}
@@ -216,10 +222,116 @@ export function LakeBalanceCard(props: BalanceProps) {
       </View>
     </View>
   );
+  return (
+    <View style={s.hero}>
+      <FlowBackdrop highContrast={appearance.contrast === "high"} />
+      {body}
+      {pending && (
+        <BalanceActivity
+          summary={pending}
+          inset={inset}
+          savingsOpen={savingsOpen}
+          onPress={savingsOpen ? onSwitch : props.onPending}
+        />
+      )}
+    </View>
+  );
 }
 
 const currency = (n: number) =>
   n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+/** The bank can include holds in available balance. Never subtract them again. */
+function BalanceActivity({
+  summary, inset, savingsOpen, onPress,
+}: {
+  summary: PendingCheckingSummary;
+  inset: number;
+  savingsOpen: boolean;
+  onPress: () => void;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const { hidden } = useMoneyPrivacy();
+  const { pendingCount, pendingOutflow, pendingInflow, availableBalance } = summary;
+  const wide = width >= 760;
+  const compact = width < 360;
+  const available = currency(availableBalance);
+  const outgoing = pendingOutflow > 0 ? `−${currency(pendingOutflow)}` : null;
+  const incoming = pendingInflow > 0 ? `+${currency(pendingInflow)}` : null;
+  const amounts = [outgoing, incoming].filter((value) => value !== null);
+  if (!amounts.length) amounts.push(currency(0));
+  const label = `${pendingCount} pending transaction${pendingCount === 1 ? "" : "s"}`;
+  const details = hidden ? "Amounts hidden" : `${amounts.join(", ")}. ${available} available`;
+  const textSize = wide ? 18 : compact ? 15 : 16;
+  const line = textSize + 4;
+  const valueStyle = { fontSize: textSize, lineHeight: line };
+  const labelStyle = [s.activityLabel, { fontSize: wide ? 14 : 12 }];
+  // Allow room for the sign and cents. Drop the decorative clock before
+  // stacking the metrics on small displays or with larger accessibility fonts.
+  const column = (width - 2 * inset - 28) / 2;
+  const amountWidth = (length: number) => Math.ceil(length * textSize * 0.65 * fontScale);
+  const longest = Math.max(...amounts.map((value) => value.length));
+  const stack = !wide && (fontScale > 1.2 || amountWidth(longest) > column - 8 ||
+    amountWidth(available.length) > column - 42);
+  const showClock = wide || stack || amountWidth(longest) <= column - 48;
+  // The savings shortcut occupies the same space as the checking activity.
+  const height = 22 + amounts.length * line + (stack ? 32 + line : 0);
+  const minHeight = 24 + Math.ceil(fontScale * height);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={savingsOpen ? "Show checking" : `${label}. ${details}. Open Activity`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        s.activity, { paddingHorizontal: inset, minHeight },
+        pressed && s.activityPressed,
+      ]}
+    >
+      {savingsOpen ? (
+        <View style={[s.row, { flex: 1, gap: 10 }]}>
+          <Feather name="credit-card" size={18} color="#defff7" />
+          <AppText style={s.sub}>Show checking</AppText>
+        </View>
+      ) : (
+        <View style={s.activityMetrics}>
+          {showClock && (
+            <View style={s.activityIcon}>
+              <Feather name="clock" size={18} color="#ffdc91" />
+            </View>
+          )}
+          <View style={[s.activityValues, stack && s.activityStack]}>
+            <View style={[s.activityMetric, !stack && { flex: 1 }]}>
+              <AppText style={labelStyle}>Pending ({pendingCount})</AppText>
+              {amounts.map((value) => (
+                <AppText
+                  key={value}
+                  sensitive
+                  style={[
+                    s.activityAmount,
+                    valueStyle,
+                    { color: value === outgoing ? "#ffdc91" : "#9df5d8" },
+                  ]}
+                >
+                  {value}
+                </AppText>
+              ))}
+            </View>
+            <View style={[
+              s.activityMetric,
+              !stack && { width: "50%", paddingLeft: showClock ? 6 : 28 },
+            ]}>
+              <AppText style={labelStyle}>Available</AppText>
+              <AppText sensitive style={[s.activityAmount, valueStyle]}>{available}</AppText>
+            </View>
+          </View>
+        </View>
+      )}
+      {wide && !savingsOpen && <AppText style={s.activityAction}>View activity</AppText>}
+      <Feather name="chevron-right" size={19} color="#d4f4ef" />
+    </Pressable>
+  );
+}
+
 const shortDate = (iso: string) =>
   new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", {
     timeZone: "UTC",
@@ -713,6 +825,23 @@ const s = StyleSheet.create({
   },
   stat: { minWidth: 0, minHeight: 44, justifyContent: "center", gap: 5 },
   sub: { fontWeight: "600", color: "#ffffff", fontSize: 14 },
+  activity: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingVertical: 9, backgroundColor: "rgba(0, 22, 33, 0.32)",
+    borderTopWidth: 1, borderTopColor: "rgba(212, 255, 245, 0.22)",
+  },
+  activityPressed: { backgroundColor: "rgba(0, 22, 33, 0.55)" },
+  activityIcon: {
+    width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center",
+    backgroundColor: "rgba(255, 212, 126, 0.13)",
+  },
+  activityMetrics: { flex: 1, maxWidth: 680, flexDirection: "row", alignItems: "center", gap: 10 },
+  activityValues: { flex: 1, minWidth: 0, flexDirection: "row" },
+  activityStack: { flexDirection: "column", gap: 10 },
+  activityMetric: { minWidth: 0, gap: 2 },
+  activityLabel: { color: "#d1ebe8", fontWeight: "500" },
+  activityAmount: { color: "#fff", fontWeight: "700", letterSpacing: -0.3, fontVariant: ["tabular-nums"] },
+  activityAction: { marginLeft: "auto", marginRight: 6, color: "#b1f6e4", fontSize: 14, fontWeight: "600" },
   panel: {
     width: "100%",
     minWidth: 0,

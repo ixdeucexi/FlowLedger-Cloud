@@ -875,6 +875,8 @@ function DesktopDashboardContent({
                 checking={checkingBalanceLabel}
                 savings={currency(dashboardModel.savingsAccountBalance, 2)}
                 savingsCount={dashboardModel.savingsAccounts.length}
+                pending={pendingCheckingSummary}
+                onPending={() => go("/(tabs)/transactions")}
                 savingsOpen={savingsOpen}
                 onSwitch={() => setSavingsOpen(open => !open)}
                 safe={groupSnapshot ? currency(available, 2) : null}
@@ -886,20 +888,6 @@ function DesktopDashboardContent({
                 onSafe={explainSafeToSpend}
                 onPayday={() => setReviewMode("payday")}
               />
-              {pendingCheckingSummary && pendingCheckingSummary.pendingCount > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => go("/(tabs)/transactions")}
-                  style={({ pressed }) => [styles.pendingStrip, pressed && styles.pressed]}
-                >
-                  <Feather name="clock" size={17} color={palette.amber} />
-                  <Text style={styles.pendingCopy}>
-                    {currency(pendingCheckingSummary.availableBalance, 2)} available in checking after{" "}
-                    {pendingCheckingSummary.pendingCount} pending
-                  </Text>
-                  <Feather name="arrow-right" size={16} color={palette.textSecondary} />
-                </Pressable>
-              ) : null}
               <View style={styles.primaryGrid}>
                 <View style={styles.primaryColumn}>
                   <BalanceForecast savingsOpen={savingsOpen} />
@@ -1481,11 +1469,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   overview: { gap: 22 },
-  pendingStrip: {
-    flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16,
-    paddingVertical: 12, backgroundColor: palette.amberSoft, borderRadius: 14,
-  },
-  pendingCopy: { flex: 1, color: palette.text, fontSize: 14, fontFamily: "Inter_600SemiBold" },
   primaryGrid: { flexDirection: "row", alignItems: "stretch", flexWrap: "wrap", gap: 22 },
   primaryColumn: { flexGrow: 1.65, flexBasis: 0, minWidth: 360 },
   sideColumn: { flexGrow: 1, flexBasis: 0, minWidth: 300 },

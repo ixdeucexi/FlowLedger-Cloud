@@ -1076,6 +1076,8 @@ overview: (<View style={styles.overview}>
           onDebt={openDebt}
           onSafe={() => setSafeCushionVisible(true)}
           onPayday={() => router.push({ pathname: "/(tabs)/more", params: { section: "money" } })}
+          pending={pendingCheckingSummary}
+          onPending={() => openPendingActivity(unplannedCheckingPending[0] ?? checkingPendingTransactions[0])}
           savingsOpen={flipped}
           onSwitch={doFlip}
         />
@@ -1096,25 +1098,6 @@ overview: (<View style={styles.overview}>
                 : { transform: [{ perspective: 1000 }, { rotateY: frontRotate }] },
             ]}
           >
-            {pendingCheckingSummary && pendingCheckingSummary.pendingCount > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${pendingCheckingSummary.pendingCount} pending bank transaction${pendingCheckingSummary.pendingCount === 1 ? "" : "s"}. ${formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available after pending activity.`}
-                onPress={() => openPendingActivity(unplannedCheckingPending[0] ?? checkingPendingTransactions[0])}
-                style={({ pressed }) => [styles.pendingBalanceStrip, { backgroundColor: c.warning + "12", borderColor: c.warning + "38", opacity: pressed ? 0.76 : 1 }]}
-              >
-                <Feather name="clock" size={12} color={c.warning} />
-                <AppText style={[styles.pendingBalancePrimary, { color: c.warning }]} >
-                  {pendingCheckingSummary.pendingOutflow > 0
-                    ? `−${formatDashboardCurrency(pendingCheckingSummary.pendingOutflow)} pending`
-                    : `+${formatDashboardCurrency(pendingCheckingSummary.pendingInflow)} pending`}
-                </AppText>
-                <View style={[styles.pendingBalanceDot, { backgroundColor: c.mutedForeground }]} />
-                <AppText style={[styles.pendingBalanceAvailable, { color: c.foreground }]} >
-                  {formatDashboardCurrency(pendingCheckingSummary.availableBalance)} available
-                </AppText>
-              </Pressable>
-            ) : null}
             <BalanceForecast compact />
             <Pressable
               nativeID="guided-tour-index"
@@ -2148,10 +2131,6 @@ const styles = StyleSheet.create({
   referenceSavingsFace: { ...StyleSheet.absoluteFillObject, minHeight: 0 },
   referenceSavingsScroll: { flex: 1, minHeight: 0 },
   referenceHeroFrontWide: { minHeight: 320, alignItems: "stretch" },
-  pendingBalanceStrip: { flexWrap: "wrap", alignSelf: "flex-start", maxWidth: "100%", minHeight: 27, borderRadius: 999, borderWidth: 1, paddingHorizontal: 8, marginTop: 3, flexDirection: "row", alignItems: "center", gap: 5 },
-  pendingBalancePrimary: { fontSize: 10, fontFamily: "Inter_800ExtraBold" },
-  pendingBalanceDot: { width: 3, height: 3, borderRadius: 2 },
-  pendingBalanceAvailable: { flexShrink: 1, fontSize: 10, fontFamily: "Inter_700Bold" },
   referenceSavingsList: { marginTop: 8, gap: 5 },
   referenceSavingsItem: { flexWrap: "wrap", minHeight: 31, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   referenceSavingsIdentity: { flex: 1, minWidth: 120, flexDirection: "row", alignItems: "center", gap: 6 },
