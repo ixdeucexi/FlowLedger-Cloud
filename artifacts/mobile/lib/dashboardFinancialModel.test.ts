@@ -1107,7 +1107,12 @@ test("the dashboard flip keeps Flow Score on the animated checking face", () => 
   assert.doesNotMatch(checkingMarkup, /referenceSavingsFace|referenceCommandHeroInactiveFace|absoluteFillObject/);
   assert.match(checkingMarkup, /aria-hidden=\{flipped\}/);
   assert.match(savingsMarkup, /styles\.referenceSavingsFace/);
-  assert.match(savingsMarkup, /<ScrollView style=\{styles\.referenceSavingsScroll\} nestedScrollEnabled>/);
+  assert.match(savingsMarkup, /<ScrollView\s+style=\{styles\.referenceSavingsScroll\}\s+contentContainerStyle=\{styles\.savingsContent\}\s+nestedScrollEnabled\s*>/);
+  // A short list should fill the frame through Ask Flo, without forcing
+  // expanded goals to fit a fixed-height content container.
+  assert.match(mobileDashboard, /savingsContent: \{ flexGrow: 1, gap: 15 \}/);
+  assert.match(mobileDashboard, /savingsPanel: \{ flexGrow: 1,/);
+  assert.match(mobileDashboard, /floLink: \{ flexGrow: 1,/);
   assert.match(mobileDashboard, /referenceSavingsFace:\s*\{\s*\.\.\.StyleSheet\.absoluteFillObject, minHeight: 0/);
   assert.match(mobileDashboard, /referenceSavingsScroll:\s*\{ flex: 1, minHeight: 0 \}/);
   assert.match(mobileDashboard, /referenceCommandHeroFlipShell:\s*\{ width: "100%", position: "relative", marginBottom: 6 \}/);

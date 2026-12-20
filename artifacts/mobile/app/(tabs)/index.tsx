@@ -244,8 +244,10 @@ function MobileDashboardContent({
 
   const c = useColors();
   const bucketPersonalization = useBucketPersonalization();
+  // Web hides the inactive face completely, so the dashboard backdrop can
+  // continue between panels. Native needs opaque faces during the 3D flip.
   const heroSurface = Platform.OS === "web"
-    ? c.background
+    ? "transparent"
     : c.isDark
       ? "#050816"
       : "#ffffff";
@@ -1141,7 +1143,11 @@ overview: (<View style={styles.overview}>
                 : { transform: [{ perspective: 1000 }, { rotateY: backRotate }] },
             ]}
           >
-            <ScrollView style={styles.referenceSavingsScroll} nestedScrollEnabled>
+            <ScrollView
+              style={styles.referenceSavingsScroll}
+              contentContainerStyle={styles.savingsContent}
+              nestedScrollEnabled
+            >
             <View style={[styles.savingsPanel, { backgroundColor: c.card, borderColor: c.border }]}>
             <View style={styles.referenceGoalsHeader}>
               <Pressable
@@ -1194,7 +1200,7 @@ overview: (<View style={styles.overview}>
             )}
             </> : null}
             </View>
-            <View style={[styles.savingsPanel, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View style={[styles.savingsPanel, styles.savingsAccountsPanel, { backgroundColor: c.card, borderColor: c.border }]}>
               <AppText style={[styles.panelTitle, { color: c.foreground }]}>Savings accounts</AppText>
             <View style={styles.referenceSavingsList}>
               {savingsAccounts.length > 0 ? savingsAccounts.map((account) => (
@@ -1222,7 +1228,7 @@ overview: (<View style={styles.overview}>
                         onPress={() => setSavingsAccountNameTarget(account)}
                         style={({ pressed }) => [styles.referenceSavingsEdit, { backgroundColor: c.secondary, borderColor: c.border, opacity: pressed ? 0.68 : 1 }]}
                       >
-                        <Feather name="edit-2" size={12} color={c.secondaryForeground} />
+                        <Feather name="edit-2" size={15} color={c.secondaryForeground} />
                       </Pressable>
                     ) : null}
                   </View>
@@ -2088,8 +2094,12 @@ const styles = StyleSheet.create({
   upcomingHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   upcomingRow: { flexDirection: "row", alignItems: "center", minHeight: 65, paddingVertical: 10, gap: 10 },
   allBills: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 5 },
-  savingsPanel: { padding: 15, borderRadius: 20, borderWidth: 1, marginBottom: 15 },
-  floLink: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, minHeight: 76, borderRadius: 20 },
+  // Fill the height set by Checking when buckets are collapsed. Longer lists
+  // keep their natural height and scroll within the same space.
+  savingsContent: { flexGrow: 1, gap: 15 },
+  savingsPanel: { flexGrow: 1, justifyContent: "center", padding: 15, borderRadius: 20, borderWidth: 1 },
+  savingsAccountsPanel: { flexGrow: 3 },
+  floLink: { flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 12, padding: 16, minHeight: 76, borderRadius: 20 },
   setupCard: { borderWidth: 1, borderRadius: 18, padding: 14, marginBottom: 12 },
   setupHeader: { flexDirection: "row", alignItems: "flex-start", marginBottom: 8 },
   setupTitle: { fontSize: 15, fontFamily: "Inter_700Bold" },
@@ -2133,15 +2143,15 @@ const styles = StyleSheet.create({
   referenceSavingsFace: { ...StyleSheet.absoluteFillObject, minHeight: 0 },
   referenceSavingsScroll: { flex: 1, minHeight: 0 },
   referenceHeroFrontWide: { minHeight: 320, alignItems: "stretch" },
-  referenceSavingsList: { marginTop: 8, gap: 5 },
-  referenceSavingsItem: { flexWrap: "wrap", minHeight: 31, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  referenceSavingsIdentity: { flex: 1, minWidth: 120, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
-  referenceSavingsName: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_700Bold" },
-  referenceSavingsMask: { fontSize: 9, fontFamily: "Inter_600SemiBold" },
+  referenceSavingsList: { flexGrow: 1, marginTop: 8, gap: 8 },
+  referenceSavingsItem: { flexGrow: 1, flexWrap: "wrap", alignContent: "center", minHeight: 31, borderRadius: 10, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 6, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  referenceSavingsIdentity: { flex: 1, minWidth: 110, gap: 4 },
+  referenceSavingsName: { flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
+  referenceSavingsMask: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
   referenceSavingsValue: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 6 },
-  referenceSavingsBalance: { flexShrink: 1, fontSize: 12, lineHeight: 16, fontFamily: "Inter_800ExtraBold" },
-  referenceSavingsEdit: { width: 28, height: 28, borderRadius: 9, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  referenceSavingsEmpty: { minHeight: 36, borderRadius: 10, borderWidth: 1, borderStyle: "dashed", alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
+  referenceSavingsBalance: { flexShrink: 1, fontSize: 14, lineHeight: 19, fontFamily: "Inter_800ExtraBold" },
+  referenceSavingsEdit: { width: 36, height: 36, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  referenceSavingsEmpty: { flexGrow: 1, minHeight: 36, borderRadius: 10, borderWidth: 1, borderStyle: "dashed", alignItems: "center", justifyContent: "center", paddingHorizontal: 9 },
   referenceSavingsEmptyText: { fontSize: 10, fontFamily: "Inter_600SemiBold" },
   referenceGoalsHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   referenceGoalsToggle: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingRight: 12 },

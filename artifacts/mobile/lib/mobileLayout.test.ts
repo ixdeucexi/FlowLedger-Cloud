@@ -68,10 +68,10 @@ test("native Activity and Flo overlays reserve Android system insets", () => {
   assert.match(flo, /contentContainerStyle=\{styles\.aiConsentContent\}/);
 });
 
-test("native dashboard gives the full balance card an opaque surface", () => {
+test("dashboard flip faces expose the web backdrop and stay opaque during native rotation", () => {
   const dashboard = readFileSync("app/(tabs)/index.tsx", "utf8");
 
-  assert.match(dashboard, /const heroSurface = Platform\.OS === "web"/);
+  assert.match(dashboard, /const heroSurface = Platform\.OS === "web"\s*\? "transparent"/);
   assert.match(dashboard, /c\.isDark\s*\? "#050816"/);
   assert.equal((dashboard.match(/backgroundColor: heroSurface/g) ?? []).length, 2);
 });
