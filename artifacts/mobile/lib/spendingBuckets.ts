@@ -1,3 +1,98 @@
+import type { PendingBankTransaction, Transaction } from "./financialProjectionTypes";
+import type { PendingPlanMatch } from "./pendingPlanMatches";
+import { isInferredPendingBankHold } from "./plaidActivity";
+
+type BucketReservation = {
+  id: string;
+  bucketId: string;
+  name: string;
+  date: string;
+  amount: number;
+  postedId?: string;
+};
+
+/** A link alone is never a charge. Derive the hold from the live debit, and
+ * only for as long as the exact replacement is waiting for review. */
+export function bucketReservations(
+  matches: readonly PendingPlanMatch[] = [],
+  pending: readonly PendingBankTransaction[] = [],
+  transactions: readonly Transaction[] = [],
+): BucketReservation[] {
+  if (!matches.some(m => m.target_type === "bucket" && (m.status === "active" || m.status === "ready_review"))) return [];
+  const live = matches.filter(m => m.status === "active" || m.status === "ready_review");
+  const seen = new Set<string>();
+  const duplicate = new Set<string>();
+  for (const m of live) {
+    if (seen.has(m.pending_plaid_transaction_id)) duplicate.add(m.pending_plaid_transaction_id);
+    seen.add(m.pending_plaid_transaction_id);
+  }
+  const charges = new Map(pending.map(p => [p.plaid_transaction_id, p]));
+  const review = live.filter(m => m.target_type === "bucket" && m.status === "ready_review");
+  const byId = new Map<string, Transaction>();
+  const byPlaid = new Map<string, Transaction>();
+  if (review.length) {
+    const ids = new Set(review.map(m => m.posted_transaction_id));
+    const providerIds = new Set(review.map(m => m.posted_plaid_transaction_id));
+    for (const t of transactions) {
+      if (ids.has(t.id)) byId.set(t.id, t);
+      if (t.plaid_transaction_id && providerIds.has(t.plaid_transaction_id)) byPlaid.set(t.plaid_transaction_id, t);
+    }
+  }
+  const usedPosted = new Set<string>();
+  const rows: BucketReservation[] = [];
+  for (const m of live) {
+    if (m.target_type !== "bucket" || duplicate.has(m.pending_plaid_transaction_id)) continue;
+    const row = { id: m.pending_plaid_transaction_id, bucketId: m.target_id };
+    if (m.status === "active") {
+      const p = charges.get(row.id);
+      if (!p || !Number.isFinite(p.amount) || p.amount >= -0.005 || isInferredPendingBankHold(p)
+        || (m.pending_account_id && p.plaid_account_id !== m.pending_account_id)) continue;
+      rows.push({ ...row, amount: Math.abs(p.amount), name: p.merchant_name || p.name, date: p.transaction_date });
+    } else {
+      // The pending account column is an internal UUID. A posted transaction
+      // carries the provider account ID instead. Use the exact transaction
+      // identities attached by sync, never a merchant or amount approximation.
+      const t = m.posted_transaction_id ? byId.get(m.posted_transaction_id) : byPlaid.get(m.posted_plaid_transaction_id ?? "");
+      if (!t || usedPosted.has(t.id) || (t.source && t.source !== "plaid") || t.review_status !== "needs_review" || t.pending || t.removed_at || t.deleted_at
+        || !Number.isFinite(t.amount) || t.amount >= -0.005 || !t.plaid_transaction_id
+        || (m.posted_plaid_transaction_id && t.plaid_transaction_id !== m.posted_plaid_transaction_id)) continue;
+      usedPosted.add(t.id);
+      rows.push({ ...row, amount: Math.abs(t.amount), name: t.merchant_name || t.note || t.category, date: t.date, postedId: t.id });
+    }
+  }
+  return rows;
+}
+
+export function sumBucketHolds(rows: readonly BucketReservation[], excludePendingPlaidId?: string): ReadonlyMap<string, number> {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    if (row.id === excludePendingPlaidId) continue;
+    const cents = Math.round((totals.get(row.bucketId) ?? 0) * 100) + Math.round(row.amount * 100);
+    totals.set(row.bucketId, cents / 100);
+  }
+  return totals;
+}
+
+export function bucketHolds(
+  matches: readonly PendingPlanMatch[],
+  pending: readonly PendingBankTransaction[],
+  transactions: readonly Transaction[],
+  excludePendingPlaidId?: string,
+): ReadonlyMap<string, number> {
+  return sumBucketHolds(bucketReservations(matches, pending, transactions), excludePendingPlaidId);
+}
+
+/** Keep gross unspent dollars separate from the amount free for new purchases. */
+export function bucketAvailability(
+  goal: SpendingBucketAmounts & { id: string; archived_at?: string | null },
+  holds: ReadonlyMap<string, number>,
+) {
+  const summary = spendingBucketSummary(goal);
+  const held = goal.archived_at || summary.closed ? 0 : holds.get(goal.id) ?? 0;
+  const available = Math.max(0, Math.round(summary.remaining * 100) - Math.round(held * 100)) / 100;
+  return { ...summary, held, available };
+}
+
 export interface SpendingBucketAmounts {
   target_amount: number;
   current_amount: number;

@@ -209,7 +209,7 @@ function suppressPendingMatchedOccurrences(overdue, pendingMatches, livePendingT
       `${transaction.household_id || ""}:${transaction.plaid_transaction_id || ""}`));
   const protectedKeys = new Set((pendingMatches || [])
     .filter(match =>
-      match.target_type !== "manual"
+      (match.target_type == null || match.target_type === "bill")
       && (match.status === "ready_review"
       || (
         match.status === "active"

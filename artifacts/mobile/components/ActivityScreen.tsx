@@ -12,7 +12,7 @@ import { pendingMatchesForKind, strongestPendingMatch, pendingMatchKindLabels, t
 import { parseMoneyInput } from "@/lib/moneyFormInput";
 
 import Feather from "@expo/vector-icons/Feather";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PendingBucketPicker } from "@/components/PendingBucketPicker";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
@@ -20,7 +20,6 @@ import React, {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { Modal, Platform, ScrollView, SectionList, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -100,7 +99,9 @@ import {
 import {
   isEligibleSpendingBucketMatch,
   spendingBucketMatch,
-  spendingBucketSummary,
+  bucketAvailability,
+  bucketReservations,
+  sumBucketHolds,
 } from "@/lib/spendingBuckets";
 import {
   buildForgottenBillDefaults,
@@ -142,9 +143,7 @@ import { exportActivityCsv } from "@/lib/activityCsv";
 import { BudgetMatchingPanel } from "@/components/BudgetMatchingPanel";
 import { ReviewCenter } from "@/components/ReviewCenter";
 import { pendingBucketCandidate, pendingBudgetMatchingRows, postedBudgetMatchingRows, type BudgetMatchingPeriod, type BudgetMatchingTab } from "@/lib/budgetMatching";
-import { activePendingBucketIds, createPendingBucketReminders, pendingBucketReminderKey } from "@/lib/pendingBucketReminders";
 
-const pendingBucketReminders = createPendingBucketReminders(AsyncStorage);
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -433,6 +432,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     getRemainingDebtPlanForMonth,
     matchTransactionToBill,
     unmatchTransactionFromBill,
+    matchPendingTransactionToBucket,
     matchPendingTransactionToBill,
     matchPendingTransactionToManual,
     createTransactionForPendingCharge,
@@ -445,7 +445,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     applyDebtSnowballPayment,
     removeDebtSnowballPayment,
     createSpendingBucketForTransaction,
-    addGoal,
     addBill,
     deleteBillMistake,
     activeHousehold,
@@ -606,7 +605,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const [pendingMatchKind, setPendingMatchKind] = useState<PendingMatchKind | null>(null);
   const [pendingMatchTx, setPendingMatchTxState] =
     useState<PendingBankTransaction | null>(null);
-  const setPendingMatchTx = useCallback((pending: PendingBankTransaction | null) => {
+  const [choosingBucket, setChoosingBucket] = useState(false);
+  const setPendingMatchTx = useCallback((pending: PendingBankTransaction | null, chooseBucket = false) => {
+    setChoosingBucket(Boolean(pending) && chooseBucket);
     setPendingMatchKind(null);
     setShowOtherPendingAccounts(false);
     setPendingMatchTxState(pending && !isInferredPendingBankHold(pending) ? pending : null);
@@ -634,23 +635,20 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const [editExtraPreview, setEditExtraPreview] =
     useState<SnowballProjectionResult | null>(null);
   const [savingExtraPayment, setSavingExtraPayment] = useState(false);
-  const [pendingBucketDraft, setPendingBucketDraft] = useState<{
-    transactionId?: string;
-    pendingId?: string;
+  const [postedBucketDraft, setPostedBucketDraft] = useState<{
+    transactionId: string;
     name: string;
     amount: number;
     date: string;
   } | null>(null);
-  const reminderKey = startupCoreReady ? pendingBucketReminderKey(user?.id, activeHousehold, demoMode) : null;
-  const reminderStore = pendingBucketReminders(reminderKey);
-  const reservedCharges = useSyncExternalStore(reminderStore.subscribe, reminderStore.getSnapshot, reminderStore.getSnapshot);
-  const reminderScope = useMemo(() => ({ store: reminderStore, canEditHousehold }), [reminderStore, canEditHousehold]);
-  const liveReminderScope = useRef<typeof reminderScope | null>(null);
+  const assigningBucket = useRef(false);
+  const assignmentScope = useMemo(() => ({ user: user?.id, household: activeHousehold?.householdId, budget: activeHousehold?.budgetId, demoMode, canEditHousehold }),
+    [user?.id, activeHousehold?.householdId, activeHousehold?.budgetId, demoMode, canEditHousehold]);
+  const liveAssignmentScope = useRef<typeof assignmentScope | null>(null);
   useEffect(() => {
-    liveReminderScope.current = reminderScope;
-    void reminderScope.store.load();
-    return () => { liveReminderScope.current = null; };
-  }, [reminderScope]);
+    liveAssignmentScope.current = assignmentScope;
+    return () => { liveAssignmentScope.current = null; };
+  }, [assignmentScope]);
   const bucketHandoff = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handledExtraPaymentRouteRef = useRef("");
   const handledPendingRouteRef = useRef("");
@@ -661,7 +659,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     setMatchTx(null);
     setPendingMatchTx(null);
     setPendingTransactionSource(null);
-    setPendingBucketDraft(null);
+    setPostedBucketDraft(null);
     setDetailItem(null);
     setEditTx(null);
     setEditModalVisible(false);
@@ -683,7 +681,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   useBackDismiss(filterModalVisible, () => setFilterModalVisible(false));
   useBackDismiss(weeklySummaryVisible, () => setWeeklySummaryVisible(false));
   useBackDismiss(!!matchTx, () => setMatchTx(null));
-  useBackDismiss(!!pendingMatchTx, () => setPendingMatchTx(null));
+  useBackDismiss(!!pendingMatchTx, () => { if (!assigningBucket.current) setPendingMatchTx(null); });
 
   useEffect(() => {
     if (matchTx || fullPaymentPrompt || !queuedFullPaymentPrompt) return;
@@ -738,49 +736,46 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     ? postedBudgetMatchingRows(transactions, { month: matchingMonth, year: matchingYear }, accountFilter, resolveTransactionAccountRef) : [],
   [accountFilter, matchingMonth, matchingOnly, matchingReady, matchingYear, resolveTransactionAccountRef, transactions]);
   const inlineLiveMatches = useMemo(() => activePendingPlanMatches(pendingPlanMatches, pendingBankTransactions), [pendingPlanMatches, pendingBankTransactions]);
-  const pendingBucketIds = useMemo(() => activePendingBucketIds(reservedCharges, pendingBankTransactions, goals),
-    [goals, pendingBankTransactions, reservedCharges]);
-  const reservedPendingIds = useMemo(() => {
-    const ids = new Set(pendingBucketIds);
-    for (const match of inlineLiveMatches) ids.add(match.pending_plaid_transaction_id);
-    return ids;
-  }, [inlineLiveMatches, pendingBucketIds]);
+  const canAssignBucket = matchingReady && canEditHousehold && !isFeatureLocked("transaction_matching");
   function pendingBucketFor(id: string) {
-    if (!reminderKey || !reservedCharges) return null;
-    const pending = pendingBankTransactions.find(row => row.plaid_transaction_id === id);
-    return pendingBucketCandidate(pending, localDay, canEditHousehold, reservedPendingIds.has(id));
+    const charge = pendingBankTransactions.find(row => row.plaid_transaction_id === id);
+    const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === id);
+    if (!charge || !transactionForecastAccountRef({ source: "plaid", plaid_account_id: charge.plaid_account_id }, forecastAccounts)) return null;
+    return pendingBucketCandidate(charge, canAssignBucket, match);
   }
   function openPendingBucket(id: string) {
     if (savingMatch || bucketHandoff.current !== null) return;
-    if (!reminderKey || !reservedCharges) {
-      privacyAlert("Budget unavailable", "Refresh your household plan before adding a bucket.");
+    const charge = pendingBankTransactions.find(row => row.plaid_transaction_id === id);
+    if (!charge || !pendingBucketFor(id)) {
+      privacyAlert("Charge unavailable", "Check the latest pending payment in Activity.");
       return;
     }
-    const draft = pendingBucketFor(id);
-    if (!draft) {
-      privacyAlert("Charge unavailable", "Check the latest pending payment in Activity before adding a bucket.");
+    if (pendingMatchTx) {
+      setChoosingBucket(true);
       return;
     }
-    if (!detailItem && !pendingMatchTx) {
-      setPendingBucketDraft(draft);
+    if (!detailItem) {
+      setPendingMatchTx(charge, true);
       return;
     }
     setDetailItem(null);
-    setPendingMatchTx(null);
     bucketHandoff.current = setTimeout(() => {
       bucketHandoff.current = null;
-      setPendingBucketDraft(draft);
+      if (liveAssignmentScope.current === assignmentScope) setPendingMatchTx(charge, true);
     }, MODAL_HANDOFF_DELAY_MS);
   }
   function renderPendingBucketAction(pending?: PendingBankTransaction | null) {
-    if (!pending || !pendingBucketFor(pending.plaid_transaction_id)) return null;
+    if (!pending) return null;
+    const candidate = pendingBucketFor(pending.plaid_transaction_id);
+    if (!candidate) return null;
+    const { name, assignment } = candidate;
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Add bucket for ${pending.merchant_name || pending.name}`}
-        accessibilityHint="Opens a spending bucket with the pending amount filled in"
+        accessibilityLabel={assignment ? `Change bucket for ${name}` : `Assign to bucket for ${name}`}
+        accessibilityHint="Choose an existing spending bucket"
         disabled={savingMatch}
-        onPress={() => openPendingBucket(pending.plaid_transaction_id)}
+        onPress={() => openPendingBucket(candidate.pendingId)}
         style={({ pressed }) => [
           styles.pendingCreateTransactionButton,
           {
@@ -794,9 +789,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           <Feather name="archive" size={18} color={c.primary} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.matchRowTitle, { color: c.foreground }]}>Add bucket</Text>
+          <Text style={[styles.matchRowTitle, { color: c.foreground }]}>{assignment ? "Change bucket" : "Assign to bucket"}</Text>
           <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>
-            Set money aside now. Match this charge when it posts.
+            {assignment ? `Assigned to ${assignment.target_name}` : "Choose an existing spending bucket."}
           </Text>
         </View>
         <Feather name="chevron-right" size={17} color={c.mutedForeground} />
@@ -874,10 +869,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         logoRef: pendingMatch?.target_type === "bill"
           ? activityBills.get(pendingMatch.target_id)?.merchant_logo_ref : null,
         pendingMatchLabel: pendingMatch
-          ? pendingMatchStatusLabel(pendingMatch)
+          ? pendingMatch.target_type === "bucket" ? `Bucket · ${pendingMatch.target_name}` : pendingMatchStatusLabel(pendingMatch)
           : undefined,
         detail: isInferredPendingBankHold(pending)
           ? "Estimated from your bank's balance difference. Transaction details are not available yet. Match the charge when it appears."
+          : pendingMatch?.target_type === "bucket"
+            ? `Assigned to ${pendingMatch.target_name}. Confirm the final amount after posting.`
           : pendingMatch
             ? `${pendingMatchStatusLabel(pendingMatch)} for ${pendingMatch.target_name}. It is not paid or counted until the bank posts it.`
             : "Pending at your bank. FlowLedger is showing this as a preview and will not count it until it posts.",
@@ -1503,7 +1500,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     "Confirm posted activity so your plan stays accurate.";
   const pendingAttentionTitle = `${pendingActivityCount} bank ${pendingActivityCount === 1 ? "payment is" : "payments are"} ready to match`;
   const pendingAttentionBody =
-    "Choose a bill, debt, or manual transaction it is expected to cover. It stays uncounted until it posts.";
+    "Assign a bucket or match a bill, debt, or manual entry. Confirm the final amount when it posts.";
   const openFirstUnmatchedPending = () => {
     const pending = unmatchedPendingActivity[0];
     if (!pending) return;
@@ -1680,10 +1677,10 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     const target = matchingTargetAccount(kind, id);
     return Boolean(source) && !target.unavailable && accountMatchEligibility(source, target.ref, allowOther);
   }, [matchingTargetAccount]);
-  const matchingAccountCopy = (source: ForecastAccountRef | null, kind: "bill" | "manual" | "bucket", id: string) => {
+  const matchingAccountCopy = useCallback((source: ForecastAccountRef | null, kind: "bill" | "manual" | "bucket", id: string) => {
     const target = matchingTargetAccount(kind, id);
     return target.unavailable ? "Account unavailable" : target.ref && target.ref !== source ? `Other account: ${accountLabel(target.ref)}` : accountLabel(target.ref);
-  };
+  }, [accountLabel, matchingTargetAccount]);
   const renderMatchingAccountContext = (source: ForecastAccountRef | null, includeOther: boolean, setIncludeOther: (value: boolean) => void) => <View style={{ borderWidth: 1, borderColor: c.border, backgroundColor: c.card, borderRadius: 12, padding: 12, gap: 8, marginBottom: 12 }}>
     <Text style={[styles.matchRowTitle, { color: c.foreground }]}>{source ? accountLabel(source) : "Account unavailable"}</Text>
     <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>{source ? includeOther ? "Other accounts are included. The bank payment keeps its original account." : "Showing this account and Unassigned plans." : "This payment’s account could not be verified. Refresh your accounts before matching."}</Text>
@@ -1813,15 +1810,40 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     () => strongestPendingMatch(pendingBillMatchOptions, pendingManualMatchOptions, bills),
     [pendingBillMatchOptions, pendingManualMatchOptions, bills],
   );
+  const bucketCandidate = pendingMatchTx ? pendingBucketFor(pendingMatchTx.plaid_transaction_id) : null;
+  const bucketPickerVisible = choosingBucket || selectedPendingPlanMatch?.target_type === "bucket";
+  const chargeIsCurrent = Boolean(bucketCandidate && pendingMatchTx &&
+    bucketCandidate.amount === Math.abs(pendingMatchTx.amount) &&
+    pendingBankTransactions.some(row => row.plaid_transaction_id === bucketCandidate.pendingId
+      && row.plaid_account_id === pendingMatchTx.plaid_account_id && row.transaction_date === pendingMatchTx.transaction_date));
+  const reservations = useMemo(() => bucketPickerVisible || matchTx
+    ? bucketReservations(pendingPlanMatches, pendingBankTransactions, transactions) : [],
+    [bucketPickerVisible, matchTx, pendingPlanMatches, pendingBankTransactions, transactions]);
+  const postedReservation = matchTx ? reservations.find(row => row.postedId === matchTx.id) : undefined;
+  const postedAssignment = postedReservation ? inlineLiveMatches.find(match =>
+    match.pending_plaid_transaction_id === postedReservation.id) : undefined;
+  const otherBucketHolds = useMemo(() => sumBucketHolds(reservations, pendingMatchTx?.plaid_transaction_id ?? postedReservation?.id),
+    [reservations, pendingMatchTx, postedReservation]);
+  const pendingBucketOptions = useMemo(() => {
+    if (!bucketPickerVisible || !chargeIsCurrent || !pendingSourceAccountRef) return [];
+    return goals.filter(isEligibleSpendingBucketMatch).flatMap(goal => {
+      if (!targetMatchesAccount(pendingSourceAccountRef, "bucket", goal.id, showOtherPendingAccounts)) return [];
+      const { available, held } = bucketAvailability(goal, otherBucketHolds);
+      if (available <= 0.005 && goal.id !== selectedPendingPlanMatch?.target_id) return [];
+      return [{ id: goal.id, name: goal.name, available, held, account: matchingAccountCopy(pendingSourceAccountRef, "bucket", goal.id) }];
+    });
+  }, [goals, bucketPickerVisible, chargeIsCurrent, pendingSourceAccountRef, otherBucketHolds, selectedPendingPlanMatch, showOtherPendingAccounts, targetMatchesAccount, matchingAccountCopy]);
   const bucketMatchOptions = useMemo(() => {
     if (!matchTx || matchTx.amount >= 0) return [];
     const candidates = goals
       .filter(isEligibleSpendingBucketMatch)
-      .map((goal) => ({
+      .map(goal => ({ goal, ...bucketAvailability(goal, otherBucketHolds) }))
+      .filter(({ held, available }) => held <= 0.005 || Math.abs(matchTx.amount) <= available + 0.005)
+      .map(({ goal, available }) => ({
         billId: goal.id,
         name: goal.name,
         category: "Planned spending",
-        plannedAmount: spendingBucketSummary(goal).remaining,
+        plannedAmount: available,
         occurrenceDates: [goal.target_date.slice(0, 10)],
       }));
     return rankBillMatches(
@@ -1833,7 +1855,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       },
       candidates,
     ).filter(option => targetMatchesAccount(matchedSourceAccountRef, "bucket", option.billId, showOtherMatchAccounts));
-  }, [goals, matchTx, matchedSourceAccountRef, showOtherMatchAccounts, targetMatchesAccount]);
+  }, [goals, matchTx, matchedSourceAccountRef, showOtherMatchAccounts, targetMatchesAccount, otherBucketHolds]);
+  const postedBucketOption = postedAssignment && bucketMatchOptions.find(option => option.billId === postedAssignment.target_id);
+  const postedBucketExtra = postedBucketOption && matchTx ? spendingBucketMatch(matchTx.amount, postedBucketOption.plannedAmount).extra : 0;
   const combinedMatchOptions = useMemo(
     () =>
       [
@@ -1844,6 +1868,10 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         ...bucketMatchOptions.map((option) => ({
           ...option,
           targetType: "bucket" as const,
+          ...(option.billId === postedAssignment?.target_id ? {
+            score: 100,
+            reasons: ["Assigned while pending", ...option.reasons],
+          } : {}),
         })),
         ...manualMatchOptions.map((option) => ({
           ...option,
@@ -1851,10 +1879,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         })),
       ].sort(
         (left, right) =>
+          Number(right.targetType === "bucket" && right.billId === postedAssignment?.target_id)
+          - Number(left.targetType === "bucket" && left.billId === postedAssignment?.target_id) ||
           right.score - left.score ||
           (left.daysApart ?? 999) - (right.daysApart ?? 999),
       ),
-    [billMatchOptions, bucketMatchOptions, manualMatchOptions],
+    [billMatchOptions, bucketMatchOptions, manualMatchOptions, postedAssignment],
   );
   const filteredMatchOptions = useMemo(
     () => activityTargetsForKind(combinedMatchOptions, matchTargetKind, bills),
@@ -2027,6 +2057,33 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     }
   };
 
+  const handleAssignPendingBucket = async (goalId: string) => {
+    if (savingMatch || assigningBucket.current || !canAssignBucket || !chargeIsCurrent
+      || !bucketCandidate || !pendingSourceAccountRef || !bucketPickerVisible
+      || liveAssignmentScope.current !== assignmentScope) return;
+    const option = pendingBucketOptions.find(item => item.id === goalId);
+    if (!option || option.available <= 0.005 || bucketCandidate.assignment?.target_id === goalId) return;
+    if (option.held > 0.005 && bucketCandidate.amount > option.available + 0.005) {
+      privacyAlert("Other charges are set aside", "Adjust the bucket amount or choose another bucket for this payment.");
+      return;
+    }
+    assigningBucket.current = true;
+    setSavingMatch(true);
+    try {
+      await matchPendingTransactionToBucket(bucketCandidate.pendingId, goalId);
+      if (liveAssignmentScope.current !== assignmentScope) return;
+      setPendingMatchTx(null);
+      privacyAlert("Bucket assigned", `Confirm the final amount in ${option.name} when this charge posts.`);
+    } catch (error) {
+      if (liveAssignmentScope.current === assignmentScope) {
+        privacyFormError("Could not assign bucket", error instanceof Error ? error.message : "Please try again.");
+      }
+    } finally {
+      assigningBucket.current = false;
+      setSavingMatch(false);
+    }
+  };
+
   const handleMatchPendingBill = async (billId: string) => {
     if (!pendingMatchTx || isInferredPendingBankHold(pendingMatchTx) || savingMatch || !canEditHousehold || !pendingSourceAccountRef) return;
     const option = pendingBillMatchOptions.find(
@@ -2104,17 +2161,22 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const transactionInitialValues = useMemo(() => pendingTransactionInitialValues ?? { forecast_account_ref: accountFilter && accountFilter !== "unassigned" ? accountFilter : null }, [accountFilter, pendingTransactionInitialValues]);
 
   const handleRemovePendingMatch = async () => {
-    if (!selectedPendingPlanMatch || savingMatch || !canEditHousehold) return;
+    if (!selectedPendingPlanMatch || savingMatch || assigningBucket.current || !canEditHousehold) return;
+    if (selectedPendingPlanMatch.target_type === "bucket"
+      && (!canAssignBucket || !chargeIsCurrent || liveAssignmentScope.current !== assignmentScope)) return;
+    assigningBucket.current = true;
     setSavingMatch(true);
     try {
       await removePendingPlanMatch(selectedPendingPlanMatch.id);
-      setPendingMatchTx(null);
+      if (liveAssignmentScope.current === assignmentScope) setPendingMatchTx(null);
     } catch (error) {
+      if (liveAssignmentScope.current !== assignmentScope) return;
       privacyAlert(
         "Could not remove pending match",
         error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
+      assigningBucket.current = false;
       setSavingMatch(false);
     }
   };
@@ -2155,7 +2217,16 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     const option = bucketMatchOptions.find((item) => item.billId === goalId);
     if (!option) return;
     const actual = Math.abs(matchTx.amount);
-    const match = spendingBucketMatch(actual, option.plannedAmount);
+    const goal = goals.find(item => item.id === goalId);
+    if (!goal || !isEligibleSpendingBucketMatch(goal)) return;
+    const { remaining, held, available } = bucketAvailability(goal, otherBucketHolds);
+    if (held > 0.005 && actual > available + 0.005) {
+      privacyAlert("Other charges are set aside", "This charge needs more than the available bucket amount. Adjust the bucket or choose another entry.");
+      return;
+    }
+    // The picker shows spendable funds. Settle against the full remaining
+    // balance so using the last free dollar never consumes another hold.
+    const match = spendingBucketMatch(actual, remaining);
     setSavingMatch(true);
     try {
       await reconcileTransaction({
@@ -2163,7 +2234,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         resolution: "goal",
         targetId: goalId,
         occurrenceDate: option.nearestOccurrenceDate ?? matchTx.date,
-        plannedAmount: option.plannedAmount,
+        plannedAmount: remaining,
         settlement: match.settlement,
         extraCategory:
           match.extra > 0.005 ? matchTx.category || "Other" : undefined,
@@ -2911,11 +2982,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 </Text>
               </View>
 
-              {detailItem.rawPending && pendingBucketIds.has(detailItem.rawPending.plaid_transaction_id) ? (
-                <Text style={[styles.matchIntro, { color: c.mutedForeground }]}>
-                  Bucket created. Match this charge to your bucket when it posts.
-                </Text>
-              ) : renderPendingBucketAction(detailItem.rawPending)}
+              {renderPendingBucketAction(detailItem.rawPending)}
 
               {/* Detail rows */}
               {[
@@ -3015,7 +3082,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 </Text>
               </View>
 
-              {detailItem.pending && isExpense && !isBalanceHold ? (
+              {detailItem.pending && isExpense && !isBalanceHold && !inlineLiveMatches.some(match =>
+                match.pending_plaid_transaction_id === detailItem.rawPending?.plaid_transaction_id && match.target_type === "bucket") ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Match pending ${detailItem.label} to a bill or manual Activity entry`}
@@ -3486,16 +3554,17 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         <BudgetMatchingPanel
           tab={matchingTab}
           onTabChange={setMatchingTab}
-          ready={matchingReady && (matchingTab !== "pending" || reservedCharges !== null)}
+          ready={matchingReady}
+          canAssignBucket={canAssignBucket}
           canEdit={canEditHousehold}
           accountPicker={renderAccountFilter()}
           pending={inlinePendingRows.map(row => {
             const ref = transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts);
             const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === row.plaid_transaction_id);
-            return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, reserved: reservedPendingIds.has(row.plaid_transaction_id), status: match ? pendingMatchStatusLabel(match) : undefined };
+            return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, bucket: match?.target_type === "bucket" && match.status === "active" ? match.target_name : undefined, status: match ? pendingMatchStatusLabel(match) : undefined };
           })}
           postedCount={inlinePostedRows.length}
-          onAddBucket={id => {
+          onAssignBucket={id => {
             if (!matchingReady || !inlinePendingRows.some(row => row.plaid_transaction_id === id)) return;
             openPendingBucket(id);
           }}
@@ -3741,11 +3810,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         visible={!!pendingMatchTx}
         transparent
         animationType={isDesktop ? "fade" : "slide"}
-        onRequestClose={() => setPendingMatchTx(null)}
+        onRequestClose={() => { if (!assigningBucket.current) setPendingMatchTx(null); }}
       >
         <Pressable
           style={[styles.matchOverlay, isDesktop && DESKTOP_MODAL_OVERLAY]}
-          onPress={() => setPendingMatchTx(null)}
+          onPress={() => { if (!assigningBucket.current) setPendingMatchTx(null); }}
         >
           <Pressable
             style={[
@@ -3764,6 +3833,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               ]}
             />
             <ScrollView
+              key={bucketPickerVisible ? "bucket" : "matches"}
               style={{ flexShrink: 1 }}
               contentContainerStyle={{ paddingBottom: 8 }}
               keyboardShouldPersistTaps="handled"
@@ -3785,14 +3855,31 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Close pending matching"
-                  onPress={() => setPendingMatchTx(null)}
+                  onPress={() => { if (!assigningBucket.current) setPendingMatchTx(null); }}
                   style={styles.modalCloseButton}
                 >
                   <Feather name="x" size={22} color={c.mutedForeground} />
                 </Pressable>
               </View>
 
-              {selectedPendingPlanMatch ? (
+              {bucketPickerVisible ? (
+                chargeIsCurrent && bucketCandidate && pendingSourceAccountRef ? <>
+                  {renderMatchingAccountContext(pendingSourceAccountRef, showOtherPendingAccounts, setShowOtherPendingAccounts)}
+                  <PendingBucketPicker
+                    key={bucketCandidate.pendingId + ":" + (bucketCandidate.assignment?.target_id ?? "")}
+                    amount={bucketCandidate.amount}
+                    options={pendingBucketOptions}
+                    assignment={bucketCandidate.assignment}
+                    saving={savingMatch}
+                    onAssign={id => void handleAssignPendingBucket(id)}
+                    onRemove={() => void handleRemovePendingMatch()}
+                  />
+                </> : (
+                  <Text accessibilityRole="alert" style={[styles.matchIntro, { color: c.warning }]}>
+                    This charge or your access changed. Close this screen and check Activity again.
+                  </Text>
+                )
+              ) : selectedPendingPlanMatch ? (
               <View style={styles.matchBody}>
                 <View
                   style={[
@@ -3845,10 +3932,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               ) : (
               <>
                 <Text style={[styles.matchIntro, { color: c.mutedForeground }]}>
-                  {pendingMatchTx && reservedPendingIds.has(pendingMatchTx.plaid_transaction_id)
-                    ? "You’ve set money aside for this charge. Match it to your bucket once it posts."
-                    : "Set money aside in a bucket, create a transaction, or match this payment to an existing plan."}
+                  Assign this payment to an existing bucket, match a planned entry, or create a transaction.
                 </Text>
+                {renderPendingBucketAction(pendingMatchTx)}
                 {renderMatchingAccountContext(pendingSourceAccountRef, showOtherPendingAccounts, setShowOtherPendingAccounts)}
                 <Pressable
                   accessibilityRole="button"
@@ -3879,7 +3965,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   </View>
                   <Feather name="chevron-right" size={17} color={c.mutedForeground} />
                 </Pressable>
-                {renderPendingBucketAction(pendingMatchTx)}
                 {/* Pending suggestion stays outside the type-filtered list. */}
                 {pendingMatchSuggestion ? (
                   <Pressable
@@ -4185,6 +4270,18 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     {matchSuggestion ? "Use Flo’s suggestion, or choose a type to browse other entries." : "Choose a match type, then select the entry this payment covered."}
                   </Text>
                   {renderMatchingAccountContext(matchedSourceAccountRef, showOtherMatchAccounts, setShowOtherMatchAccounts)}
+                  {postedAssignment && matchTx ? (
+                    <Text style={[styles.matchIntro, { color: c.foreground }]}>
+                      {postedAssignment.target_name} was assigned while pending. The bank posted ${Math.abs(matchTx.amount).toFixed(2)}.
+                      {postedBucketOption
+                        ? postedBucketExtra > 0.005
+                          ? ` Confirm to use $${postedBucketOption.plannedAmount.toFixed(2)} from the bucket and record $${postedBucketExtra.toFixed(2)} separately under ${matchTx.category || "Other"}.`
+                          : " Confirm the bucket below or choose a different entry."
+                        : otherBucketHolds.has(postedAssignment.target_id)
+                          ? " Other charges are using this bucket. Check the remaining amount or choose another entry."
+                          : " That bucket isn’t in this list. Check the account or choose another entry."}
+                    </Text>
+                  ) : null}
                   {matchSuggestion ? (
                     <Pressable
                       accessibilityRole="button"
@@ -4318,7 +4415,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                                 : matchTargetKind === "debt" ? "Debt payment" : "Bill"}{" "}
                             · ${option.plannedAmount.toFixed(2)}
                             {option.targetType === "bucket"
-                              ? " left"
+                              ? " available"
                               : ""} ·{" "}
                             {option.daysApart === 0
                               ? "same day"
@@ -4384,7 +4481,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   setMatchTx(null);
                   setTimeout(
                     () =>
-                      setPendingBucketDraft({
+                      setPostedBucketDraft({
                         transactionId: transaction.id,
                         name: transactionName(transaction),
                         amount: Math.abs(transaction.amount),
@@ -5041,63 +5138,35 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         onRemove={removeEditedExtraPayment}
       />
       <GoalModal
-        visible={Boolean(pendingBucketDraft)}
-        onClose={() => setPendingBucketDraft(null)}
+        visible={Boolean(postedBucketDraft)}
+        onClose={() => setPostedBucketDraft(null)}
         onSave={async (goal) => {
           if ("id" in goal) return;
-          if (pendingBucketDraft?.transactionId) {
-            const result = await createSpendingBucketForTransaction({
-              transactionId: pendingBucketDraft.transactionId,
-              name: goal.name,
-              targetAmount: goal.target_amount,
-              targetDate: goal.target_date,
-            });
-            privacyAlert(
-              "Bucket created and transaction added",
-              result.remainingAmount > 0.005
-                ? `$${result.remainingAmount.toFixed(2)} remains in ${goal.name} for future purchases.`
-                : `${goal.name} now includes this posted transaction.`,
-            );
-          } else {
-            const id = pendingBucketDraft?.pendingId;
-            const current = id ? pendingBucketFor(id) : null;
-            const stillCurrent = () => liveReminderScope.current === reminderScope && reminderScope.canEditHousehold;
-            if (!id || !current || !stillCurrent() || current.amount !== pendingBucketDraft?.amount) {
-              throw new Error("This pending charge changed. Close the editor and check Activity before trying again.");
-            }
-            const goalId = await addGoal(goal);
-            await reminderStore.remember(id, goalId, stillCurrent);
-            if (!stillCurrent()) return;
-            privacyAlert(
-              "Money set aside",
-              `Your ${goal.name} bucket is ready. Match the charge to it after the bank posts it.`,
-            );
-          }
+          if (!postedBucketDraft) throw new Error("Choose a posted transaction first.");
+          const result = await createSpendingBucketForTransaction({
+            transactionId: postedBucketDraft.transactionId,
+            name: goal.name,
+            targetAmount: goal.target_amount,
+            targetDate: goal.target_date,
+          });
+          privacyAlert(
+            "Bucket created and transaction added",
+            result.remainingAmount > 0.005
+              ? `$${result.remainingAmount.toFixed(2)} remains in ${goal.name} for future purchases.`
+              : `${goal.name} now includes this posted transaction.`,
+          );
         }}
         initialMode="budget"
-        initialName={pendingBucketDraft?.name ?? ""}
-        initialTargetAmount={pendingBucketDraft?.amount}
-        initialTargetDate={pendingBucketDraft?.date}
-        pendingChargeReserve={Boolean(pendingBucketDraft?.pendingId)}
-        title={pendingBucketDraft?.transactionId ? "Create bucket and add transaction" : "Add bucket"}
-        saveLabel={pendingBucketDraft?.transactionId ? "Create bucket and add transaction" : "Create bucket"}
+        initialName={postedBucketDraft?.name ?? ""}
+        initialTargetAmount={postedBucketDraft?.amount}
+        initialTargetDate={postedBucketDraft?.date}
+        title="Create bucket and add transaction"
+        saveLabel="Create bucket and add transaction"
         lockedMode="budget"
-        minimumTargetAmount={
-          pendingBucketDraft?.transactionId
-            ? pendingBucketDraft.amount
-            : undefined
-        }
-        minimumTargetDate={
-          pendingBucketDraft?.transactionId
-            ? pendingBucketDraft.date
-            : undefined
-        }
-        hint={
-          pendingBucketDraft?.transactionId
-            ? "This purchase has already posted. It will be added to the new bucket now; any amount left stays available for future purchases."
-            : "This reserves money in your household plan. Match the posted charge to this bucket once your bank confirms the amount."
-        }
-        skipAffordabilityCheck={Boolean(pendingBucketDraft?.transactionId)}
+        minimumTargetAmount={postedBucketDraft?.amount}
+        minimumTargetDate={postedBucketDraft?.date}
+        hint="This purchase has already posted. It will be added to the new bucket now. Any amount left stays available for future purchases."
+        skipAffordabilityCheck
       />
 
       {/* ── Detail sheet (auto-generated entries) ── */}

@@ -1,3 +1,4 @@
+import type { PendingPlanMatch } from "./pendingPlanMatches";
 import type { ForecastAccountRef } from "./accountForecasts";
 import { isInferredPendingBankHold, type PendingPlaidActivityRow } from "./plaidActivity";
 import { buildReviewQueue, type ReviewTransactionLike } from "./reviewCenter";
@@ -6,20 +7,22 @@ export type BudgetMatchingPeriod = { month: number; year: number };
 export type BudgetMatchingAccount = ForecastAccountRef | "unassigned" | null;
 export type BudgetMatchingTab = "pending" | "posted";
 
-/** A pending charge can start a reserve, never a purchase or a posted match. */
+/** Only an unassigned live charge or its own active bucket assignment can be edited. */
 export function pendingBucketCandidate(
   row: PendingPlaidActivityRow | undefined,
-  today: string,
   canEdit: boolean,
-  alreadyPlanned: boolean,
+  match?: PendingPlanMatch,
 ) {
-  if (!canEdit || alreadyPlanned || !row || !row.plaid_transaction_id ||
+  if (!canEdit || !row || !row.plaid_transaction_id || !row.plaid_account_id ||
     !Number.isFinite(row.amount) || row.amount >= -0.005 || isInferredPendingBankHold(row)) return null;
+  if (match && (match.status !== "active" || match.target_type !== "bucket"
+    || match.pending_plaid_transaction_id !== row.plaid_transaction_id
+    || match.pending_account_id && match.pending_account_id !== row.plaid_account_id)) return null;
   return {
     pendingId: row.plaid_transaction_id,
     name: row.merchant_name?.trim() || row.name.trim() || "Pending charge",
     amount: Math.abs(row.amount),
-    date: row.transaction_date < today ? today : row.transaction_date,
+    assignment: match,
   };
 }
 

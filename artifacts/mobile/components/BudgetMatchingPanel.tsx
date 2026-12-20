@@ -5,7 +5,7 @@ import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View
 import { useColors } from "@/hooks/useColors";
 import type { BudgetMatchingTab } from "@/lib/budgetMatching";
 
-type PendingRow = { id: string; name: string; amount: string; date: string; account: string; status?: string; reserved: boolean; unavailable: boolean };
+type PendingRow = { id: string; name: string; amount: string; date: string; account: string; status?: string; bucket?: string; unavailable: boolean };
 type Props = {
   tab: BudgetMatchingTab;
   onTabChange: (tab: BudgetMatchingTab) => void;
@@ -13,14 +13,15 @@ type Props = {
   postedCount: number;
   ready: boolean;
   canEdit: boolean;
+  canAssignBucket: boolean;
   onOpenPending: (id: string) => void;
-  onAddBucket: (id: string) => void;
+  onAssignBucket: (id: string) => void;
   accountPicker: React.ReactNode;
   children: React.ReactNode;
 };
 
 /** Local tabs keep the category editor mounted, including unsaved drafts. */
-export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, ready, canEdit, onOpenPending, onAddBucket, accountPicker, children }: Props) {
+export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, ready, canEdit, canAssignBucket, onOpenPending, onAssignBucket, accountPicker, children }: Props) {
   const c = useColors();
   return <View style={[styles.panel, { borderColor: c.border, backgroundColor: c.card }]}>
     <Text accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>Match bank activity</Text>
@@ -47,22 +48,22 @@ export function BudgetMatchingPanel({ tab, onTabChange, pending, postedCount, re
             <View style={styles.rowCopy}>
               <Text style={[styles.name, { color: c.foreground }]}>{row.name}</Text>
               <Text style={[styles.copy, { color: c.mutedForeground }]}>{row.date} · {row.account}</Text>
-              <Text style={[styles.copy, { color: c.warning }]}>{row.status ?? (row.reserved ? "Bucket created · match after posting" : "Pending · not counted yet")}</Text>
+              <Text style={[styles.copy, { color: c.warning }]}>{row.bucket ? `Bucket · ${row.bucket}` : row.status ?? "Pending · not counted yet"}</Text>
             </View>
             <View style={styles.rowAmount}>
               <Text style={[styles.amount, { color: c.destructive }]}>{row.amount}</Text>
               <Feather name="chevron-right" size={16} color={c.mutedForeground} />
             </View>
           </Pressable>
-          {canEdit && !row.unavailable && !row.status && !row.reserved && (
+          {canEdit && canAssignBucket && !row.unavailable && (!row.status || row.bucket) && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Add bucket for ${row.name}`}
-              onPress={() => onAddBucket(row.id)}
+              accessibilityLabel={row.bucket ? `Change bucket for ${row.name}` : `Assign to bucket for ${row.name}`}
+              onPress={() => onAssignBucket(row.id)}
               style={({ pressed }) => [styles.bucket, { backgroundColor: c.primary + "16", opacity: pressed ? 0.75 : 1 }]}
             >
               <Feather name="archive" size={16} color={c.primary} />
-              <Text style={[styles.name, { color: c.primary }]}>Add bucket</Text>
+              <Text style={[styles.name, { color: c.primary }]}>{row.bucket ? "Change bucket" : "Assign to bucket"}</Text>
             </Pressable>
           )}
         </View>
@@ -80,8 +81,8 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 13, fontFamily: "Inter_700Bold" },
   row: { flexDirection: "row", alignItems: "center", gap: 9, paddingVertical: 12, minHeight: 68, flexWrap: "wrap" },
   rowCopy: { flex: 1, minWidth: 130, gap: 3 },
-  bucket: { minHeight: 44, alignSelf: "flex-start", flexDirection: "row", gap: 7, alignItems: "center", paddingHorizontal: 14, borderRadius: 12 },
+  bucket: { maxWidth: "100%", minHeight: 44, alignSelf: "flex-start", flexDirection: "row", gap: 7, alignItems: "center", paddingHorizontal: 14, borderRadius: 12 },
   rowAmount: { flexDirection: "row", alignItems: "center", gap: 8 },
-  name: { fontSize: 13, fontFamily: "Inter_700Bold" },
+  name: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_700Bold" },
   amount: { fontSize: 13, fontFamily: "Inter_700Bold" },
 });

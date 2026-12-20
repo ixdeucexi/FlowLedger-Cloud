@@ -54,22 +54,63 @@ test("viewers and unavailable source accounts cannot activate pending matches", 
   assert.equal(nodes(loading).some(node => node.props?.accessibilityLabel === "Match pending payment Grocer"), false);
 });
 
-test("Add bucket opens only the selected eligible pending outflow without triggering matching", () => {
+test("Assign to bucket opens only an eligible pending outflow and permits changing an existing assignment", () => {
   const opened: string[] = [];
-  const charge = { id: "charge", name: "Market", amount: "−$12.40", date: "Nov 16", account: "Checking", unavailable: false, reserved: false };
+  const charge = { id: "charge", name: "Market", amount: "−$12.40", date: "Nov 16", account: "Checking", unavailable: false };
   const props = {
-    tab: "pending", ready: true, canEdit: true, pending: [charge], postedCount: 0,
-    onAddBucket: (id: string) => opened.push(id),
-    onOpenPending: () => { throw new Error("Creating a reserve must not also match a payment"); },
+    tab: "pending", ready: true, canEdit: true, canAssignBucket: true, pending: [charge], postedCount: 0,
+    onAssignBucket: (id: string) => opened.push(id),
+    onOpenPending: () => { throw new Error("Opening a picker must not also match a payment"); },
   };
-  const label = "Add bucket for Market";
+  const label = "Assign to bucket for Market";
   const button = labelled(Panel(props), label);
   assert.deepEqual(opened, []);
   button.onPress();
   assert.deepEqual(opened, ["charge"]);
+  const assigned = Panel({ ...props, pending: [{ ...charge, status: "PENDING", bucket: "Food" }] });
+  labelled(assigned, "Change bucket for Market").onPress();
+  assert.deepEqual(opened, ["charge", "charge"]);
   for (const change of [{ canEdit: false }, { ready: false }, { tab: "posted" },
     { pending: [{ ...charge, status: "PAYMENT PENDING" }] },
-    { pending: [{ ...charge, reserved: true }] }, { pending: [{ ...charge, unavailable: true }] }]) {
+    { canAssignBucket: false }, { pending: [{ ...charge, unavailable: true }] }]) {
     assert.equal(nodes(Panel({ ...props, ...change })).some(node => node.props?.accessibilityLabel === label), false);
   }
+});
+
+test("choosing a pending bucket previews the new amount before assignment and protects other holds", () => {
+  const js = ts.transpileModule(readFileSync("components/PendingBucketPicker.tsx", "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+  }).outputText;
+  let choice: string | null = null;
+  const api = { exports: {} as { PendingBucketPicker: (props: any) => React.ReactElement } };
+  new Function("require", "module", "exports", js)((name: string) => {
+    if (name === "react") return { ...React, useState: () => [choice, (id: string | null) => { choice = id; }] };
+    if (name === "@expo/vector-icons/Feather") return "Icon";
+    if (name === "react-native") return { StyleSheet: { create: (value: unknown) => value } };
+    if (name.endsWith("PrivacyPrimitives")) return { PrivacyPressable: "Pressable", PrivacyText: "Text", PrivacyView: "View" };
+    if (name.endsWith("useColors")) return { useColors: () => ({}) };
+    if (name.endsWith("BucketVisual")) return { BucketThumbnail: "BucketThumbnail" };
+    if (name.endsWith("spendingBuckets")) return require("./spendingBuckets");
+    throw new Error(`Unexpected dependency: ${name}`);
+  }, api, api.exports);
+  const saved: string[] = [];
+  const render = (held: number, amount: number) => api.exports.PendingBucketPicker({
+    options: [{ id: "groceries", name: "Food", held, available: 100, account: "Checking" }],
+    assignment: { target_id: "travel", target_name: "Travel" }, amount, saving: false,
+    onAssign: (id: string) => saved.push(id), onRemove: () => saved.push("remove"),
+  });
+  labelled(render(20, 75), "Choose Food, $100.00 available").onPress();
+  const preview = render(20, 75);
+  const copy = (tree: React.ReactElement) => nodes(tree).filter(item => item.type === "Text")
+    .flatMap(item => item.props.children).join("");
+  assert.match(copy(preview), /\$25\.00 left after this charge/);
+  assert.deepEqual(saved, []);
+  labelled(preview, "Assign to Food").onPress();
+  assert.deepEqual(saved, ["groceries"]);
+  const short = render(20, 130);
+  assert.match(copy(short), /needs \$30\.00 more/);
+  assert.equal(nodes(short).some(item => item.props?.accessibilityLabel === "Assign to Food"), false);
+  assert.match(copy(render(0, 130)), /\$30\.00 over budget/);
+  labelled(preview, "Remove bucket assignment").onPress();
+  assert.deepEqual(saved, ["groceries", "remove"]);
 });

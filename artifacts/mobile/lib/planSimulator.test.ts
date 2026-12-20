@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { purchaseOutlook } from "./purchaseOutlook";
 import type { FinancialEvent } from "./forecast";
 import {
   buildCanonicalPlanSimulationBaseline,
@@ -605,4 +606,40 @@ test("switching off one income and one bill uses the same projection and reverse
   assert.equal(simulationPauseChoices(references, changes, result.days, "income", days[1].date)[0].pauses[0].id, "pay");
   assert.equal(project(changes.slice(0, 1)).endingBalance, 1820);
   assert.equal(project([]).endingBalance, 2320);
+});
+
+test("a dashboard purchase matches the full simulation every day, including when waiting for income", () => {
+  const days = baselineDays();
+  const baseline = { days, startDate: days[0].date, endDate: days.at(-1)!.date, openingBalance: 1000 };
+  for (const wait of [false, true]) {
+    const preview = purchaseOutlook(baseline, 1900.01, 200, wait)!;
+    assert.equal(preview.incomeDate, "2026-08-15");
+    assert.equal(preview.purchaseDate, wait ? "2026-08-15" : "2026-08-12");
+    const result = projectPlanSimulation({ baseline, references, metrics, safetyFloor: 200,
+      changes: [{ id: "trial", type: "spending_once", name: "Purchase", amount: 1900.01, date: preview.purchaseDate }] });
+    assert.ok(result.complete);
+    assert.deepEqual(preview.projection.map(day => day.balance), result.days.map(day => day.balance));
+    assert.equal(preview.firstNegative?.date, wait ? undefined : "2026-08-12");
+    assert.equal(preview.firstShortfall?.date, wait ? undefined : "2026-08-12");
+    assert.equal(preview.beforeIncome?.balance, wait ? 1900 : -0.01);
+    assert.equal(preview.firstPossible, "2026-08-15");
+    assert.equal(preview.end.balance, 419.99);
+    assert.equal(preview.lowest.balance, wait ? 419.99 : -0.01);
+    assert.deepEqual(days, baselineDays());
+  }
+});
+
+test("purchase preview respects exact limits and makes no recommendation on an unsafe plan or a gap", () => {
+  const days = baselineDays();
+  const baseline = { days, startDate: days[0].date, endDate: days.at(-1)!.date, openingBalance: 1000 };
+  assert.equal(purchaseOutlook(baseline, 1700, 200, false)!.firstShortfall, undefined);
+  assert.equal(purchaseOutlook(baseline, 1900, 0, false)!.firstNegative, undefined);
+  assert.equal(purchaseOutlook(baseline, 1, 2000, false)!.alreadyUnder, true);
+  assert.equal(purchaseOutlook(baseline, 1, 2000, false)!.firstPossible, undefined);
+  assert.equal(purchaseOutlook(baseline, 2120.01, 200, false)!.firstPossible, undefined);
+  assert.equal(purchaseOutlook({ ...baseline, days: days.map(d => ({ ...d, events: [] })) }, 50, 0, true)!.purchaseDate, days[0].date);
+  for (const amount of [NaN, -1, 0, 0.001, Infinity]) assert.equal(purchaseOutlook(baseline, amount, 0, true), null);
+  for (const partial of [days.slice(1), days.slice(0, -1), days.filter((_, i) => i !== 1), []]) {
+    assert.equal(purchaseOutlook({ ...baseline, days: partial }, 200, 0, false), null);
+  }
 });

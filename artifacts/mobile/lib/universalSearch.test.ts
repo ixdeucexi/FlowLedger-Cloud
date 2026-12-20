@@ -133,3 +133,12 @@ test("local Activity search resolves current bill and income names without index
   assert.equal(searchUniversalIndex(results, "Utility merchant")[0]?.title, "Current electricity");
   assert.equal(searchUniversalIndex(results, "Whole bucket").length, 0);
 });
+
+test("search lists the same provisional amount and available dollars as the bucket", () => {
+  const index = buildUniversalSearchIndex({
+    bills: [], transactions: [], categories: [], settings: [],
+    goals: [{ id: "trip", name: "Trip", current_amount: 40, target_amount: 250, goal_type: "planned_expense" }],
+    heldByBucket: new Map([["trip", 67.08]]),
+  });
+  assert.equal(index.find(row => row.id === "trip")?.subtitle, "$250.00 planned · $40.00 spent · $142.92 remaining · $67.08 pending");
+});

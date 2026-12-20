@@ -54,7 +54,7 @@ import { localDateInTimeZone } from "./dailyCheckingClose";
 import { scenarioDates } from "./decisions";
 import { occurrenceKey } from "./reviewCenter";
 import { resolveBillOccurrencePayment } from "./billOccurrencePayment";
-import { spendingBucketSummary } from "./spendingBuckets";
+import { bucketAvailability, bucketHolds, spendingBucketSummary } from "./spendingBuckets";
 import { isBillEligibleForUpcomingPlan } from "./billEligibility";
 import { activeDebtPaymentPause, isDebtPaymentPaused } from "./debtPaymentPause";
 import { buildTransactionLedger, createDepositoryTransactionAccountKindClassifier, remainingPlannedAmount } from "./ledgerEngine";
@@ -198,6 +198,13 @@ export function createFinancialProjection(
     pendingBankTransactions,
     pendingPlanMatches,
   } = snapshot;
+  // The household anchor is posted cash. Active bank holds have not left
+  // that balance yet, so keep their planned dollars. Once a linked charge
+  // posts, it replaces the same part of the bucket until review settles it.
+  const postedHolds = bucketHolds(pendingPlanMatches, [], transactions);
+  const bucketReserve = (goal: Goal) => postedHolds.has(goal.id)
+    ? bucketAvailability(goal, postedHolds).available
+    : getGoalRemainingAmount(goal);
   const forecastAccounts = buildForecastAccountCatalog({ accounts, bankAccounts: transactionAccountIdentities, timeZone: options.timeZone });
   const resolveEventAccount = createEventForecastAccountResolver(snapshot, forecastAccounts);
   const accountTypes = new Map(forecastAccounts.map(row => [row.ref, row.type]));
@@ -1067,7 +1074,7 @@ export function createFinancialProjection(
       if (goal.goal_type !== "planned_expense" || goal.archived_at || !goal.target_date) return sum;
       const target = parseGoalTargetDate(goal.target_date);
       return target?.year === year && target.month === month
-        ? sum + getGoalRemainingAmount(goal)
+        ? sum + bucketReserve(goal)
         : sum;
     }, 0);
     if (hasAccountRouting) {
@@ -1228,7 +1235,7 @@ export function createFinancialProjection(
           targetDate.month === m &&
           includeDate(date)
         )
-          return s + getGoalRemainingAmount(g);
+          return s + bucketReserve(g);
         return s;
       }, 0);
       const snowball = debtPlan
@@ -1614,7 +1621,7 @@ export function createFinancialProjection(
         return;
       const day = targetDate.day;
       if (!goalsByDay[day]) goalsByDay[day] = [];
-      const remaining = getGoalRemainingAmount(g);
+      const remaining = bucketReserve(g);
       if (remaining > 0) {
         goalsByDay[day].push({ id: g.id, name: g.name, amount: remaining });
         financialEvents.push({
@@ -1741,7 +1748,7 @@ export function createFinancialProjection(
         const target = parseGoalTargetDate(goal.target_date);
         if (!target) return;
         const targetDate = `${target.year}-${String(target.month + 1).padStart(2, "0")}-${String(target.day).padStart(2, "0")}`;
-        const remaining = getGoalRemainingAmount(goal);
+        const remaining = bucketReserve(goal);
         if (targetDate >= `${currentMonthPrefix}-01` || remaining <= 0) return;
         balanceEvents.push({
           id: `goal:${goal.id}:${target.year}-${target.month + 1}-${target.day}`,

@@ -65,7 +65,7 @@ import {
   shouldShowFlowmentumHandoff,
 } from "@/lib/flowmentumHandoff";
 import { transactionCategoryParts } from "@/lib/reviewCenter";
-import { spendingBucketSummary } from "@/lib/spendingBuckets";
+import { bucketAvailability, bucketHolds } from "@/lib/spendingBuckets";
 import type { AlgorithmInsight } from "@/lib/algorithmSuite";
 import { unplannedPendingExpenses } from "@/lib/plaidActivity";
 import { buildFlowGuideRouteParams } from "@/lib/flowledgerGuide";
@@ -262,7 +262,7 @@ function MobileDashboardContent({
   const { isAdmin } = useMembership();
   const {
     getPaidAmount, getBillMonthlyTotal, getMonthlyBills, getBillById,
-    addGoal, updateGoal, deleteGoal,
+    addGoal, updateGoal, deleteGoal, pendingPlanMatches, pendingBankTransactions, transactions,
     addBill, getDailyBalances, getTransactionsForMonth, settings,
     accounts, updateAccount, updateConnectedBankAccountDisplayName, forecastConfidence,
     categories, activeHousehold, canEditHousehold, demoMode,
@@ -273,6 +273,7 @@ function MobileDashboardContent({
     todayDecisions,
     postedIncome,
   } = dashboardSnapshot;
+  const pendingByBucket = useMemo(() => bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions), [pendingPlanMatches, pendingBankTransactions, transactions]);
   const { cashFlow, currentMonth } = dashboardModel;
   const currentYear = Number(dashboardModel.todayIso.slice(0, 4));
   const now = new Date();
@@ -1163,7 +1164,7 @@ overview: (<View style={styles.overview}>
             {currentGoals.length > 0 ? (
               <View style={styles.referenceGoalsList}>
                 {currentGoals.map(goal => {
-                  const bucket = goal.goal_type === "planned_expense" ? spendingBucketSummary(goal) : null;
+                  const bucket = goal.goal_type === "planned_expense" ? bucketAvailability(goal, pendingByBucket) : null;
                   const percent = goal.target_amount > 0 ? Math.min(100, Math.max(0, (goal.current_amount / goal.target_amount) * 100)) : 0;
                   return (
                     <Pressable
@@ -1175,9 +1176,9 @@ overview: (<View style={styles.overview}>
                       <View style={styles.referenceGoalTopRow}>
                         <Pressable accessibilityRole="button" accessibilityLabel={`Personalize ${goal.name}`} accessibilityHint={bucketPersonalization.unavailableReason ?? undefined} disabled={!bucketPersonalization.available} style={{ opacity: bucketPersonalization.available ? 1 : 0.5 }} onPress={event => { event.stopPropagation(); bucketPersonalization.open(goal.id); }}><BucketThumbnail goalId={goal.id} name={goal.name} size={28} /></Pressable>
                         <AppText style={[styles.referenceGoalName, { color: c.foreground }]}>{goal.name}</AppText>
-                        <AppText    style={[styles.referenceGoalAmounts, { color: c.mutedForeground }]}>{bucket ? `${formatDashboardCurrency(bucket.remaining)} left` : `${formatDashboardCurrency(goal.current_amount)} / ${formatDashboardCurrency(goal.target_amount)}`}</AppText>
+                        <AppText    style={[styles.referenceGoalAmounts, { color: c.mutedForeground }]}>{bucket ? `${formatDashboardCurrency(bucket.available)} left` : `${formatDashboardCurrency(goal.current_amount)} / ${formatDashboardCurrency(goal.target_amount)}`}</AppText>
                       </View>
-                      <AppText style={{ color: c.mutedForeground, fontSize: 11 }}>{bucket ? `${formatDashboardCurrency(bucket.planned)} planned · ${formatDashboardCurrency(bucket.spent)} spent` : goal.target_amount > 0 ? `${Math.round(percent)}% funded` : "No savings target set"}</AppText>
+                      <AppText style={{ color: c.mutedForeground, fontSize: 11 }}>{bucket ? `${formatDashboardCurrency(bucket.planned)} planned · ${formatDashboardCurrency(bucket.spent)} spent${bucket.held > 0 ? ` · ${formatDashboardCurrency(bucket.held)} pending` : ""}` : goal.target_amount > 0 ? `${Math.round(percent)}% funded` : "No savings target set"}</AppText>
                       <View style={[styles.referenceGoalTrack, { backgroundColor: c.muted }]}>
                         <View style={[styles.referenceGoalFill, { backgroundColor: c.primary, width: `${percent}%` as any }]} />
                       </View>

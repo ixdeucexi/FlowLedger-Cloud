@@ -151,7 +151,7 @@ import { normalizePlanningTools } from "@/lib/planningMode";
 import { canonicalDebtPaymentMethod } from "@/lib/debtOrder";
 import { addDebtPaymentPause, editDebtPaymentPauseHistory, isDebtPaymentPauseDate, normalizeDebtPaymentPauses, resumeDebtPaymentPause, type DebtPaymentPause, type DebtPaymentPauseEditInput } from "@/lib/debtPaymentPause";
 import { dateOnlyToLocalDate, localDateString } from "@/lib/dateLabels";
-import { spendingBucketSummary, validateCreateSpendingBucketMatch } from "@/lib/spendingBuckets";
+import { bucketHolds, bucketAvailability, isEligibleSpendingBucketMatch, spendingBucketSummary, validateCreateSpendingBucketMatch } from "@/lib/spendingBuckets";
 import { hasBucketRemainderFunding, latestBucketRemainderAvailableDate, removeBucketRemainderFundingSource, resizeSnowballFundingSources } from "@/lib/snowballFunding";
 import { canonicalConnectedAccounts, isInferredPendingBankHold, pendingPlaidActivityWithBalanceHolds } from "@/lib/plaidActivity";
 
@@ -431,6 +431,7 @@ interface BudgetContextType {
   matchPendingTransactionToBill: (pendingPlaidTransactionId: string, billId: string, occurrenceDate: string, plannedAmount: number) => Promise<void>;
   matchPendingTransactionToManual: (pendingPlaidTransactionId: string, manualTransactionId: string) => Promise<void>;
   createTransactionForPendingCharge: (pendingPlaidTransactionId: string, tx: Omit<Transaction, "id">) => Promise<string>;
+  matchPendingTransactionToBucket: (pendingPlaidTransactionId: string, bucketId: string) => Promise<void>;
   removePendingPlanMatch: (matchId: string) => Promise<void>;
   reconcileTransaction: (input: ReconcileTransactionInput) => Promise<void>;
   createSpendingBucketForTransaction: (input: CreateSpendingBucketForTransactionInput) => Promise<CreateSpendingBucketForTransactionResult>;
@@ -821,6 +822,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const [deletedTransactions, setDeletedTransactions, deletedTransactionsRevision] = useRevisionedState<Transaction[]>([]);
   const [pendingBankTransactions, setPendingBankTransactions, pendingBankTransactionsRevision] = useRevisionedState<PendingBankTransaction[]>([]);
   const [pendingPlanMatches, setPendingPlanMatches, pendingPlanMatchesRevision] = useRevisionedState<PendingPlanMatch[]>([]);
+  const heldByBucket = useMemo(() => bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions), [pendingPlanMatches, pendingBankTransactions, transactions]);
   const [incomes,       setIncomes,       incomesRevision] = useRevisionedState<IncomeItem[]>([]);
   const [goals,         setGoals,         goalsRevision] = useRevisionedState<Goal[]>([]);
   const [extraPayments, setExtraPayments, extraPaymentsRevision] = useRevisionedState<ExtraPayment[]>([]);
@@ -4717,9 +4719,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       if ((tx.account_id ?? null) !== (existing.account_id ?? null) || (tx.forecast_account_ref ?? null) !== (existing.forecast_account_ref ?? null))
         throw new Error("Remove this purchase from its bucket before changing its account.");
       const payload = { amount: tx.amount, date: tx.date, category: tx.category, note: tx.note, account_id: tx.account_id ?? null, forecast_account_ref: tx.forecast_account_ref ?? null };
+      const delta = Math.abs(tx.amount) - bucketPurchaseAllocation(existing, purchaseBucket.id);
+      if (delta > bucketAvailability(purchaseBucket, heldByBucket).available + 0.005) throw new Error("Adjust the bucket budget before increasing this purchase");
       if (demoMode) {
-        const delta = Math.abs(tx.amount) - bucketPurchaseAllocation(existing, purchaseBucket.id);
-        if (delta > spendingBucketSummary(purchaseBucket).remaining + 0.005) throw new Error("Adjust the bucket budget before increasing this purchase");
         setTransactions(previous => previous.map(item => item.id === tx.id ? bucketPurchaseTransaction(tx, purchaseBucket) : item));
         setGoals(previous => previous.map(goal => goal.id === purchaseBucket.id ? { ...goal, current_amount: roundMoney(goal.current_amount + delta) } : goal));
         return;
@@ -4776,7 +4778,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       }
     }, persist));
     await persist();
-  }, [user, transactions, goals, syncDebtTransactionsAndRefresh, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, transactions, goals, syncDebtTransactionsAndRefresh, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
 
   const refreshBillMatchData = useCallback(async () => {
     if (!user || demoMode) return;
@@ -4811,6 +4813,17 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
 
   const demoBucketPurchaseRestores = useRef(new Map<string, Transaction>());
   const demoBucketReplacements = useRef(new Map<string, { manual: Transaction; bank: Transaction }>());
+  // A posted debit can use its own reservation, but never another charge’s.
+  const availableForBucketPurchase = useCallback((bucket: Goal, transaction: Transaction) => {
+    const linked = pendingPlanMatches.find(match => match.target_type === "bucket" && match.target_id === bucket.id
+      && match.status === "ready_review"
+      && (match.posted_transaction_id ? match.posted_transaction_id === transaction.id : Boolean(match.posted_plaid_transaction_id))
+      && (!match.posted_plaid_transaction_id || match.posted_plaid_transaction_id === transaction.plaid_transaction_id));
+    const holds = linked
+      ? bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions, linked.pending_plaid_transaction_id)
+      : heldByBucket;
+    return bucketAvailability(bucket, holds);
+  }, [heldByBucket, pendingPlanMatches, pendingBankTransactions, transactions]);
   const addBucketPurchase = useCallback(async (input: BucketPurchaseIntent): Promise<string> => {
     if (!user) throw new Error("Sign in to add a purchase");
     assertCanEditHousehold("add a bucket purchase");
@@ -4820,9 +4833,12 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const transaction: Transaction | undefined = input.transaction
       ? { ...input.transaction, id: input.transactionId, source: "manual" } : existing;
     if (!transaction || transaction.amount >= 0 || !Number.isFinite(transaction.amount)) throw new Error("Choose a money-out transaction");
+    const alreadyAdded = existing && bucketPurchaseAllocation(existing, bucket.id) > 0;
+    if (!alreadyAdded && Math.abs(transaction.amount) > availableForBucketPurchase(bucket, transaction).available + 0.005) {
+      throw new Error("This purchase exceeds the money left. Adjust the bucket budget first");
+    }
     if (demoMode) {
-      if (existing && bucketPurchaseAllocation(existing, bucket.id) > 0) return existing.id;
-      if (Math.abs(transaction.amount) > spendingBucketSummary(bucket).remaining + 0.005) throw new Error("This purchase exceeds the money left. Adjust the bucket budget first");
+      if (alreadyAdded) return existing.id;
       if (existing?.linked_plan_id || existing?.linked_bill_id || existing?.review_status === "matched") throw new Error("This transaction is already assigned");
       demoBucketPurchaseRestores.current.set(transaction.id, transaction);
       setTransactions(previous => [...previous.filter(item => item.id !== transaction.id), bucketPurchaseTransaction(transaction, bucket)]);
@@ -4842,7 +4858,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       return result.transaction.id;
     }, persist);
     return persist();
-  }, [user, goals, transactions, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
+  }, [user, availableForBucketPurchase, goals, transactions, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
   const removeBucketPurchase = useCallback(async (transactionId: string) => {
     if (!user) throw new Error("Sign in to remove a purchase");
     assertCanEditHousehold("remove a bucket purchase");
@@ -4902,6 +4918,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
 
     const now = new Date().toISOString();
     const existing = pendingPlanMatches.find(item => item.pending_plaid_transaction_id === pendingPlaidTransactionId);
+    if (existing?.target_type === "bucket" && existing.status === "active") throw new Error("Remove the bucket assignment before matching this charge elsewhere.");
     const optimistic: PendingPlanMatch = {
       id: existing?.id ?? genId(),
       pending_plaid_transaction_id: pendingPlaidTransactionId,
@@ -5112,11 +5129,87 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     user,
   ]);
 
+  const assignPendingBucket = useCallback(async (pendingId: string, bucketId: string | null, removeId?: string) => {
+    if (!user) throw new Error("Sign in to assign a pending charge.");
+    assertCanEditHousehold("assign a pending charge");
+    const pending = pendingBankTransactions.find(item => item.plaid_transaction_id === pendingId);
+    if (!pending || !Number.isFinite(pending.amount) || pending.amount >= -0.005 || isInferredPendingBankHold(pending)) {
+      throw new Error("Choose a pending purchase with bank details. Refresh Activity if it has posted.");
+    }
+    const previous = pendingPlanMatches.find(item => item.pending_plaid_transaction_id === pendingId);
+    const existing = previous?.status === "active" ? previous : undefined;
+    if (previous?.status === "ready_review" || previous?.status === "completed") throw new Error("This purchase has posted. Check Activity.");
+    if (existing && existing.target_type !== "bucket") throw new Error("Remove the current match before assigning a bucket.");
+    if (bucketId == null && (!existing || existing.id !== removeId)) throw new Error("The assignment changed. Reopen this charge.");
+    const bucket = goals.find(goal => goal.id === bucketId);
+    if (bucketId != null && (!bucket || !isEligibleSpendingBucketMatch(bucket))) {
+      throw new Error("Choose an open spending bucket with money left.");
+    }
+    const scope = householdScopeRef.current;
+    const generation = financialScopeGenerationRef.current;
+    const current = () => financialScopeGenerationRef.current === generation && userScopeIdRef.current === user.id
+      && householdScopeRef.current?.householdId === scope?.householdId && householdScopeRef.current?.budgetId === scope?.budgetId;
+    const publish = (saved: PendingPlanMatch) => {
+      if (!current()) throw new Error("The household changed. Reopen Activity.");
+      setPendingPlanMatches(rows => {
+        const found = rows.find(item => item.pending_plaid_transaction_id === pendingId);
+        if (found && (found.status === "completed" || found.status === "ready_review"
+          || (found.updated_at && saved.updated_at && Date.parse(found.updated_at) > Date.parse(saved.updated_at)))) return rows;
+        const keep = rows.filter(item => item.pending_plaid_transaction_id !== pendingId);
+        return saved.status === "cancelled" ? keep : [...keep, saved];
+      });
+    };
+    const amount = roundMoney(Math.abs(pending.amount));
+    const funds = bucket && bucketAvailability(bucket, bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions, pendingId));
+    if (funds && funds.held > 0 && amount > funds.available + 0.005) {
+      throw new Error("Other pending charges need this money. Choose another bucket or adjust the budget.");
+    }
+    if (demoMode) {
+      const now = new Date().toISOString();
+      if (!bucket && existing) publish({ ...existing, status: "cancelled", updated_at: now });
+      if (bucket) publish({
+        id: existing?.id ?? genId(), pending_plaid_transaction_id: pendingId, pending_account_id: pending.plaid_account_id,
+        target_type: "bucket", target_id: bucket.id, target_name: bucket.name,
+        occurrence_date: pending.transaction_date, planned_amount: funds!.available,
+        pending_amount: amount, pending_transaction_date: pending.transaction_date, status: "active",
+        created_at: existing?.created_at ?? now, updated_at: now,
+      });
+      return;
+    }
+    if (!scope || !pending.plaid_account_id || user.id !== userScopeIdRef.current
+      || activeHousehold?.householdId !== scope.householdId || activeHousehold?.budgetId !== scope.budgetId) {
+      throw new Error("Refresh Activity to load this account before assigning a bucket.");
+    }
+    const save = async () => {
+      if (!current()) throw new Error("The household changed. Reopen Activity.");
+      const { data, error } = await supabase.rpc("assign_pending_bucket", {
+        p_pending_plaid_transaction_id: pendingId, p_bucket_id: bucketId,
+        p_household_id: scope.householdId, p_budget_id: scope.budgetId,
+        p_pending_amount: amount, p_pending_account_id: pending.plaid_account_id,
+        p_pending_date: pending.transaction_date, p_expected_bucket_id: existing?.target_id ?? null,
+      });
+      if (error) throw new Error(error.message);
+      if (!data || !data.id || data.household_id !== scope.householdId || (data.budget_id ?? null) !== scope.budgetId
+        || data.pending_plaid_transaction_id !== pendingId || data.target_type !== "bucket"
+        || data.target_id !== (bucketId ?? existing?.target_id) || data.status !== (bucketId ? "active" : "cancelled")) {
+        throw new Error("Could not confirm this assignment. Refresh Activity before trying again.");
+      }
+      publish(normalizePendingPlanMatchRow(data));
+    };
+    const persist = (): Promise<void> => runTrackedFinancialMutation(save, persist);
+    await persist();
+  }, [user, activeHousehold, assertCanEditHousehold, demoMode, goals, pendingBankTransactions, pendingPlanMatches, transactions, runTrackedFinancialMutation]);
+
+  const matchPendingTransactionToBucket = useCallback((pendingId: string, bucketId: string) =>
+    assignPendingBucket(pendingId, bucketId), [assignPendingBucket]);
+
+
   const removePendingPlanMatch = useCallback(async (matchId: string) => {
     if (!user) throw new Error("Sign in to remove this pending match");
     assertCanEditHousehold("remove a pending match");
     const existing = pendingPlanMatches.find(item => item.id === matchId);
     if (!existing) return;
+    if (existing.target_type === "bucket") return assignPendingBucket(existing.pending_plaid_transaction_id, null, matchId);
 
     if (demoMode) {
       setPendingPlanMatches(previous => previous.filter(item => item.id !== matchId));
@@ -5136,7 +5229,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       markSaveFailed(error, () => removePendingPlanMatch(matchId), saveOperationId);
       throw error;
     }
-  }, [user, assertCanEditHousehold, pendingPlanMatches, demoMode, markSaveStarted, markSaveCompleted, markSaveFailed]);
+  }, [user, assertCanEditHousehold, pendingPlanMatches, assignPendingBucket, demoMode, markSaveStarted, markSaveCompleted, markSaveFailed]);
 
   const reconcileTransaction = useCallback(async (rawInput: ReconcileTransactionInput) => {
     if (!user) throw new Error("Sign in to review transactions");
@@ -5157,15 +5250,25 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         }
       : rawInput;
 
+    const reviewBucket = input.resolution === "goal"
+      ? goals.find(goal => goal.id === input.targetId && goal.goal_type === "planned_expense") : undefined;
+    if (reviewBucket && transaction.review_status !== "matched") {
+      const { held, available } = availableForBucketPurchase(reviewBucket, transaction);
+      if (held > 0 && (Math.abs(transaction.amount) > available + 0.005 || input.settlement !== "partial")) {
+        throw new Error("Other pending charges use this bucket. Keep it open and match only the available amount, or increase the budget first.");
+      }
+    }
     const bucketManual = input.resolution === "manual"
       ? transactions.find(item => item.id === input.targetId && isBucketLinkedManualPurchase(item)) : undefined;
     if (bucketManual) {
       const bucket = goals.find(goal => goal.id === bucketManual.linked_plan_id && goal.goal_type === "planned_expense");
       if (!bucket || bucket.closed_at || bucket.archived_at) throw new Error("Reopen the bucket before matching its purchase");
+      const oldAllocation = bucketPurchaseAllocation(bucketManual, bucket.id);
+      const amount = Math.abs(transaction.amount);
+      if (amount > availableForBucketPurchase(bucket, transaction).available + oldAllocation + 0.005) {
+        throw new Error("The posted amount exceeds the bucket budget. Adjust the budget first");
+      }
       if (demoMode) {
-        const oldAllocation = bucketPurchaseAllocation(bucketManual, bucket.id);
-        const amount = Math.abs(transaction.amount);
-        if (amount > spendingBucketSummary(bucket).remaining + oldAllocation + 0.005) throw new Error("The posted amount exceeds the bucket budget. Adjust the budget first");
         demoBucketReplacements.current.set(transaction.id, { manual: bucketManual, bank: transaction });
         setTransactions(previous => previous.filter(item => item.id !== bucketManual.id).map(item => item.id === transaction.id ? bucketPurchaseTransaction({ ...item, note: bucketManual.note || item.note, category: bucketManual.category }, bucket) : item));
         setGoals(previous => previous.map(goal => goal.id === bucket.id ? { ...goal, current_amount: roundMoney(goal.current_amount - oldAllocation + amount) } : goal));
@@ -5224,6 +5327,18 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         occurrenceDate: input.occurrenceDate,
         settlement: input.settlement ?? "regular",
       };
+      const allocations = [allocation];
+      if (reviewBucket) {
+        if (bucketPurchaseAllocation(transaction, reviewBucket.id) > 0) return;
+        const actual = Math.abs(transaction.amount);
+        const applied = input.settlement === "split" ? Math.min(actual, input.plannedAmount ?? actual) : actual;
+        allocation.amount = applied;
+        allocation.source = "goal";
+        if (actual > applied) allocations.push({ type: "category", category: input.extraCategory, amount: roundMoney(actual - applied) });
+        demoBucketPurchaseRestores.current.set(transaction.id, transaction);
+        setGoals(previous => previous.map(item => item.id === reviewBucket.id
+          ? { ...item, current_amount: roundMoney(item.current_amount + applied) } : item));
+      }
       if (manualTarget) {
         demoManualMatchTargets.current.set(input.transactionId, manualTarget);
         demoManualBankRestore.current.set(input.transactionId, {
@@ -5272,7 +5387,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           : undefined,
         review_status: input.resolution === "category" ? "categorized" : input.resolution === "transfer" ? "transfer" : "matched",
         review_resolution: input.resolution,
-        review_allocations: [allocation],
+        review_allocations: allocations,
         reviewed_at: new Date().toISOString(),
         user_edited_at: input.resolution === "manual" ? new Date().toISOString() : item.user_edited_at,
       } : item));
@@ -5345,7 +5460,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       markSaveFailed(error, () => reconcileTransaction(input), saveOperationId);
       throw error;
     }
-  }, [user, assertCanEditHousehold, transactions, incomes, goals, bills, extraPayments, demoMode, applyHouseholdSelect, refreshBillMatchData, refreshDebtRows, syncDebtTransactionsAndRefresh, markSaveStarted, markSaveCompleted, markSaveFailed, runTrackedFinancialMutation]);
+  }, [user, availableForBucketPurchase, pendingPlanMatches, assertCanEditHousehold, transactions, incomes, goals, bills, extraPayments, demoMode, applyHouseholdSelect, refreshBillMatchData, refreshDebtRows, syncDebtTransactionsAndRefresh, markSaveStarted, markSaveCompleted, markSaveFailed, runTrackedFinancialMutation]);
 
   const createSpendingBucketForTransaction = useCallback(async (
     input: CreateSpendingBucketForTransactionInput,
@@ -5920,6 +6035,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     if (existing?.goal_type === "planned_expense") {
       if (goal.goal_type !== "planned_expense") throw new Error("A spending bucket cannot be changed into a savings goal");
       if (goal.target_amount + 0.005 < existing.current_amount) throw new Error("The budget must cover the purchases already in this bucket");
+      if (goal.target_amount < existing.target_amount && goal.target_amount + 0.005 < existing.current_amount + (heldByBucket.get(goal.id) ?? 0)) {
+        throw new Error("Keep enough in this bucket for purchases and pending charges.");
+      }
       if (demoMode) { setGoals(previous => previous.map(item => item.id === goal.id ? { ...goal, current_amount: item.current_amount } : item)); return; }
       const scope = householdScopeRef.current;
       const persist: () => Promise<void> = () => runTrackedFinancialMutation(async () => {
@@ -5945,7 +6063,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       markSaveFailed(error, () => updateGoal(goal), saveOperationId);
       throw error;
     }
-  }, [user, goals, demoMode, markSaveStarted, markSaveCompleted, markSaveFailed, assertCanEditHousehold, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, goals, demoMode, markSaveStarted, markSaveCompleted, markSaveFailed, assertCanEditHousehold, runTrackedFinancialMutation]);
 
   const refreshBucketRoutingData = useCallback(async () => {
     if (!user || demoMode) return;
@@ -5968,6 +6086,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const spent = summary.spent;
     const released = summary.closed ? summary.released : Math.max(0, summary.planned - summary.spent);
     if (goal.closed_at) return { spent, released };
+    if (heldByBucket.has(id)) throw new Error("Review or unassign pending charges before closing this bucket.");
     const closedAt = new Date().toISOString();
     const closedGoal = { ...goal, closed_at: closedAt, closed_by: user.id };
     if (demoMode) {
@@ -5989,7 +6108,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       return { spent, released };
     }, persist);
     return persist();
-  }, [user, goals, demoMode, assertCanEditHousehold, refreshBucketRoutingData, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, goals, demoMode, assertCanEditHousehold, refreshBucketRoutingData, runTrackedFinancialMutation]);
 
   const closeSpendingBucketAndRouteRemainder = useCallback(async (input: CloseSpendingBucketRouteInput) => {
     if (!user) throw new Error("Sign in to route a spending bucket remainder");
@@ -5997,6 +6116,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     if (!settings.debtPayoffEnabled) throw new Error("Turn on Debt Payoff Plan before routing this remainder.");
     const goal = goals.find(item => item.id === input.bucketId);
     if (!goal || goal.goal_type !== "planned_expense") throw new Error("Spending bucket not found");
+    if (heldByBucket.has(input.bucketId)) throw new Error("Review or unassign pending charges before routing money from this bucket.");
     const summary = spendingBucketSummary(goal);
     const expectedSpent = Math.round(input.expectedSpent * 100) / 100;
     const expectedRemainder = Math.round(input.expectedRemainder * 100) / 100;
@@ -6071,7 +6191,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     return { spent: expectedSpent, routed: expectedRemainder, paymentId: serverPaymentId };
     }, persist);
     return persist();
-  }, [user, goals, settings.debtPayoffEnabled, demoMode, extraPayments, assertCanEditHousehold, refreshBucketRoutingData, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, goals, settings.debtPayoffEnabled, demoMode, extraPayments, assertCanEditHousehold, refreshBucketRoutingData, runTrackedFinancialMutation]);
 
   const reopenSpendingBucket = useCallback(async (id: string, remainingAllocations?: SnowballAllocation[]) => {
     if (!user) throw new Error("Sign in to reopen a spending bucket");
@@ -6142,6 +6262,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const goal = goals.find(item => item.id === id);
     if (!goal || goal.goal_type !== "planned_expense") throw new Error("Spending bucket not found");
     if (!goal.closed_at) throw new Error("Close this spending bucket before archiving it");
+    if (heldByBucket.has(id)) throw new Error("Review or unassign pending charges before archiving this bucket.");
     const archivedAt = new Date().toISOString();
     const archivedGoal = { ...goal, archived_at: archivedAt, archived_by: user.id };
     setGoals(previous => previous.map(item => item.id === id ? archivedGoal : item));
@@ -6158,7 +6279,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       }
     }, persist);
     await persist();
-  }, [user, goals, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, goals, demoMode, assertCanEditHousehold, runTrackedFinancialMutation]);
 
   const restoreArchivedSpendingBucket = useCallback(async (id: string) => {
     if (!user) throw new Error("Sign in to restore a spending bucket");
@@ -6185,6 +6306,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const deleteGoal = useCallback(async (id: string) => {
     if (!user) return;
     assertCanEditHousehold("delete a goal");
+    if (heldByBucket.has(id)) throw new Error("Review or unassign pending charges before deleting this bucket.");
     if (demoMode) {
       setGoals(prev => prev.filter(g => g.id !== id));
       return;
@@ -6194,7 +6316,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       setGoals(prev => prev.filter(g => g.id !== id));
     }, persist);
     await persist();
-  }, [user, demoMode, assertCanEditHousehold, deleteRowIdempotently, runTrackedFinancialMutation]);
+  }, [user, heldByBucket, demoMode, assertCanEditHousehold, deleteRowIdempotently, runTrackedFinancialMutation]);
 
   // ─── Cash Flow ────────────────────────────────────────────────────────────────
 
@@ -7046,7 +7168,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getBillMonthlyTotal, getBillEffectiveMonthlyTotal, getDebtMonthSettlements, getDebtSourceCommitment, getDebtPlanForMonth, getRemainingDebtPlanForMonth,
       runSnowball, previewDebtSnowball, applyDebtSnowballPayment, saveExtraPayment, getExtraPayment, deleteExtraPayment, removeDebtSnowballPayment, finalizeBillPayment,
       addBucketPurchase, removeBucketPurchase, previewBucketPurchaseSafetyStop, previewBucketBudgetSafetyStop,
-      addTransaction, updateTransaction, deleteTransaction, restoreDeletedTransaction, undoRecentChange, saveTransfer, deleteTransfer, matchTransactionToBill, unmatchTransactionFromBill, matchPendingTransactionToBill, matchPendingTransactionToManual, createTransactionForPendingCharge, removePendingPlanMatch, reconcileTransaction, createSpendingBucketForTransaction, undoTransactionReconciliation, removeReviewSurplusFunding, getTransactionsForMonth,
+      addTransaction, updateTransaction, deleteTransaction, restoreDeletedTransaction, undoRecentChange, saveTransfer, deleteTransfer, matchTransactionToBill, unmatchTransactionFromBill, matchPendingTransactionToBill, matchPendingTransactionToManual, matchPendingTransactionToBucket, createTransactionForPendingCharge, removePendingPlanMatch, reconcileTransaction, createSpendingBucketForTransaction, undoTransactionReconciliation, removeReviewSurplusFunding, getTransactionsForMonth,
       addIncome, updateIncome, deleteIncome, getMonthlyIncome, getIncomeOccurrencesInMonth,
       addGoal, updateGoal, closeSpendingBucket, closeSpendingBucketAndRouteRemainder, reopenSpendingBucket, archiveSpendingBucket, restoreArchivedSpendingBucket, deleteGoal, checkGoalAffordability,
       getCashFlow, getDailyBalances, previewTransactionSafetyStop, getCalendarDailyBalances, getPlanSimulationBaseline,

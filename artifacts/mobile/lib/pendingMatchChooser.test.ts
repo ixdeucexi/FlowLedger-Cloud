@@ -45,14 +45,16 @@ function extract(start: string, end: string, bindings: Record<string, unknown>) 
   return new Function(...Object.keys(bindings), `${transpileModule(s.slice(a,b), { compilerOptions: { module: ModuleKind.CommonJS } }).outputText}; return ${start};`)(...Object.values(bindings));
 }
 test("every open/close/different pending payment synchronously clears chooser type without persisting", () => {
-  let kind: unknown = "debt"; let pending: unknown; let includeOtherAccounts = true;
+  let kind: unknown = "debt"; let pending: unknown; let includeOtherAccounts = true; let choosingBucket = true;
   const set = extract("setPendingMatchTx", "[pendingTransactionSource, setPendingTransactionSource]", {
     useCallback: (fn: unknown) => fn, setPendingMatchKind: (v: unknown) => { kind = v; }, setPendingMatchTxState: (v: unknown) => { pending = v; },
     setShowOtherPendingAccounts: (value: boolean) => { includeOtherAccounts = value; },
+    setChoosingBucket: (value: boolean) => { choosingBucket = value; },
   });
   for (const value of [{ plaid_transaction_id: "a" }, null, { plaid_transaction_id: "b" }]) {
-    kind = "manual"; includeOtherAccounts = true;
+    kind = "manual"; includeOtherAccounts = true; choosingBucket = true;
     set(value); assert.equal(kind, null); assert.equal(pending, value);
+    assert.equal(choosingBucket, false, "bucket chooser does not carry over to another pending payment");
     assert.equal(includeOtherAccounts, false, "cross-account intent cannot carry into another pending payment");
   }
 });
@@ -241,7 +243,7 @@ test("pending matcher refuses inferred sources and stale hold actions without op
   const pending = { plaid_transaction_id: "pending-hold:checking:50.00", name: "Pending bank hold", amount: -50 };
   let selected: unknown = "unset";
   const set = extract("setPendingMatchTx", "[pendingTransactionSource, setPendingTransactionSource]", {
-    useCallback: (fn: unknown) => fn, setPendingMatchKind: () => {}, setPendingMatchTxState: (v: unknown) => { selected = v; },
+    useCallback: (fn: unknown) => fn, setPendingMatchKind: () => {}, setChoosingBucket: () => {}, setPendingMatchTxState: (v: unknown) => { selected = v; },
   });
   set(pending); assert.equal(selected, null);
   for (const [start, end] of [
@@ -252,4 +254,141 @@ test("pending matcher refuses inferred sources and stale hold actions without op
     const fn = extract(start, end, { pendingMatchTx: pending, savingMatch: false });
     await fn("debt");
   }
+});
+
+test("pending bucket writes require a current eligible charge and report success only after saving", async () => {
+  const calls: string[][] = [], notices: string[] = [];
+  let closed = false;
+  const options = [
+    { id: "food", name: "Food", available: 45, held: 10 },
+    { id: "travel", name: "Travel", available: 5, held: 12 },
+    { id: "empty", name: "Empty", available: 0, held: 0 },
+  ];
+  const charge = { pendingId: "debit", amount: 23 };
+  const handler = (overrides = {}) => extract("handleAssignPendingBucket", "handleMatchPendingBill", {
+    bucketCandidate: charge, pendingBucketOptions: options, canAssignBucket: true,
+    assignmentScope: "here", liveAssignmentScope: { current: "here" }, bucketPickerVisible: true,
+    chargeIsCurrent: true, assigningBucket: { current: false }, savingMatch: false,
+    setSavingMatch() {}, setPendingMatchTx: () => { closed = true; },
+    privacyAlert: (title: string) => notices.push(title), privacyFormError: (title: string) => notices.push(title),
+    matchPendingTransactionToBucket: async (...args: string[]) => { calls.push(args); },
+    ...overrides,
+  });
+  for (const bad of [
+    { chargeIsCurrent: false }, { canAssignBucket: false }, { pendingSourceAccountRef: null },
+    { liveAssignmentScope: { current: "different" } }, { bucketPickerVisible: false },
+    { bucketCandidate: { ...charge, assignment: { target_id: "food" } } },
+  ]) await handler(bad)("food");
+  for (const id of ["missing", "empty", "travel"]) await handler()(id);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(notices, ["Other charges are set aside"]);
+  await handler({ matchPendingTransactionToBucket: async () => { throw new Error("Offline"); } })("food");
+  assert.equal(closed, false);
+  assert.deepEqual(notices, ["Other charges are set aside", "Could not assign bucket"]);
+  const assign = handler();
+  await Promise.all([assign("food"), assign("food")]);
+  assert.deepEqual(calls, [["debit", "food"]]);
+  assert.equal(closed, true);
+  assert.equal(notices.at(-1), "Bucket assigned");
+});
+
+test("removing a pending bucket uses the live match ID and never deletes a goal", async () => {
+  const removed: string[] = [];
+  const unassign = (chargeIsCurrent: boolean) => extract("handleRemovePendingMatch", "handleMatchManual", {
+    selectedPendingPlanMatch: { id: "the-match", target_type: "bucket", target_id: "food" },
+    chargeIsCurrent, assigningBucket: { current: false }, savingMatch: false, canAssignBucket: true,
+    assignmentScope: "here", liveAssignmentScope: { current: "here" },
+    removePendingPlanMatch: async (id: string) => removed.push(id),
+    setSavingMatch() {}, setPendingMatchTx() {},
+  });
+  await unassign(false)();
+  assert.deepEqual(removed, []);
+  await unassign(true)();
+  assert.deepEqual(removed, ["the-match"]);
+});
+
+test("confirming posted buckets preserves other reservations and splits only unreserved overages", async () => {
+  const { isEligibleSpendingBucketMatch, spendingBucketMatch, bucketAvailability } = await import("./spendingBuckets");
+  const run = async (held: number, actual: number) => {
+    let saved: any;
+    const confirm = extract("handleMatchBucket", "saveOneTimeCharge", {
+      goals: [{ id: "food", goal_type: "planned_expense", target_amount: 150, current_amount: 50 }],
+      matchTx: { id: "posted", amount: -actual, date: "2027-01-02", category: "Dining" },
+      bucketMatchOptions: [{ billId: "food", plannedAmount: 100 - held }],
+      otherBucketHolds: new Map([["food", held]]), isEligibleSpendingBucketMatch, spendingBucketMatch, bucketAvailability,
+      savingMatch: false, setSavingMatch() {}, setMatchTx() {},
+      reconcileTransaction: async (values: unknown) => { saved = values; },
+    });
+    await confirm("food");
+    return saved;
+  };
+  const partial = await run(35, 65);
+  assert.equal(partial.targetId, "food");
+  assert.equal(partial.plannedAmount, 100);
+  assert.equal(partial.settlement, "partial");
+  assert.equal(await run(35, 66), undefined);
+  const extra = await run(0, 117);
+  assert.equal(extra.settlement, "split");
+  assert.equal(extra.extraCategory, "Dining");
+  assert.equal((await run(0, 100)).settlement, "exact");
+});
+
+test("a pending bucket assignment saves the exact household, debit and previous selection, then verifies the reply", async () => {
+  const { bucketHolds, bucketAvailability, isEligibleSpendingBucketMatch } = await import("./spendingBuckets");
+  const { normalizePendingPlanMatchRow } = await import("./financialProjectionInput");
+  const scope = { householdId: "family", budgetId: "shared" };
+  const pending = { plaid_transaction_id: "p", plaid_account_id: "checking", amount: -20.17, name: "Market", transaction_date: "2026-12-01" };
+  let rows: ReturnType<typeof normalizePendingPlanMatchRow>[] = [];
+  const calls: unknown[] = [];
+  let wrongScope = false;
+  const generation = { current: 1 };
+  const assign = (options = {}) => extractBudgetCallback("assignPendingBucket", {
+    user: { id: "editor" }, activeHousehold: scope, assertCanEditHousehold: () => {},
+    userScopeIdRef: { current: "editor" }, householdScopeRef: { current: scope }, financialScopeGenerationRef: generation,
+    pendingBankTransactions: [pending], pendingPlanMatches: rows, transactions: [], demoMode: false,
+    goals: ["food", "family"].map(id => ({ id, name: id, goal_type: "planned_expense", target_amount: 50, current_amount: 1 })),
+    bucketHolds, bucketAvailability, isEligibleSpendingBucketMatch, isInferredPendingBankHold, normalizePendingPlanMatchRow,
+    genId: () => "link", roundMoney: (n: number) => Math.round(n * 100) / 100,
+    setPendingPlanMatches: (update: (previous: typeof rows) => typeof rows) => { rows = update(rows); },
+    runTrackedFinancialMutation: (save: () => Promise<void>) => save(),
+    supabase: { rpc: async (name: string, args: Record<string, unknown>) => {
+      assert.equal(name, "assign_pending_bucket");
+      calls.push(args);
+      return { data: {
+        id: "link", household_id: wrongScope ? "other" : "family", budget_id: "shared", pending_plaid_transaction_id: "p",
+        target_type: "bucket", target_id: args.p_bucket_id ?? args.p_expected_bucket_id, pending_account_id: "checking",
+        status: args.p_bucket_id ? "active" : "cancelled", planned_amount: 49, pending_amount: 20.17,
+        pending_transaction_date: pending.transaction_date, occurrence_date: pending.transaction_date,
+      } };
+    } },
+    ...options,
+  });
+  await assert.rejects(assign()("p", "missing"), /open spending bucket/);
+  await assert.rejects(assign({ pendingBankTransactions: [{ ...pending, amount: 3 }] })("p", "food"), /pending purchase/);
+  await assert.rejects(assign({ pendingBankTransactions: [{ ...pending, name: "Pending bank hold" }] })("p", "food"), /pending purchase/);
+  await assert.rejects(assign({ activeHousehold: { ...scope, budgetId: "other" } })("p", "food"), /Refresh/);
+  assert.equal(calls.length, 0);
+  await assign()("p", "food");
+  const base = {
+    p_pending_plaid_transaction_id: "p", p_pending_account_id: "checking", p_pending_date: pending.transaction_date,
+    p_pending_amount: 20.17, p_household_id: "family", p_budget_id: "shared",
+  };
+  assert.deepEqual(calls[0], { ...base, p_bucket_id: "food", p_expected_bucket_id: null });
+  assert.equal(rows[0].target_type, "bucket");
+  await assign()("p", "family");
+  assert.deepEqual(calls[1], { ...base, p_bucket_id: "family", p_expected_bucket_id: "food" });
+  assert.deepEqual(rows.map(x => x.target_id), ["family"]);
+  await assert.rejects(assign()("p", null, "stale"), /assignment changed/);
+  wrongScope = true;
+  await assert.rejects(assign()("p", "food"), /Could not confirm/);
+  assert.deepEqual(rows.map(x => x.target_id), ["family"]);
+  wrongScope = false;
+  await assign()("p", null, "link");
+  assert.deepEqual(calls[3], { ...base, p_bucket_id: null, p_expected_bucket_id: "family" });
+  assert.equal(rows.length, 0);
+  await assign({ demoMode: true })("p", "food");
+  assert.equal(rows[0].target_id, "food");
+  await assign({ demoMode: true })("p", null, "link");
+  assert.equal(rows.length, 0);
+  assert.equal(calls.length, 4);
 });

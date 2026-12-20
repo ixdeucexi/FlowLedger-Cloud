@@ -50,7 +50,7 @@ import {
 import { desktopActivityDestination, isDesktopAddAction, type DesktopAddAction } from "@/lib/desktopActions";
 import { confirmedBillMatchId } from "@/lib/billMatching";
 import { transactionDebt } from "@/lib/transactionDebt";
-import { spendingBucketSummary } from "@/lib/spendingBuckets";
+import { bucketAvailability, bucketHolds } from "@/lib/spendingBuckets";
 import { buildFlowGuideRouteParams } from "@/lib/flowledgerGuide";
 import { FloPlanReviewOverlay } from "@/components/FloPlanReviewOverlay";
 import type { BillEditableBaseline, BillEditableField } from "@/lib/billEditPersistence";
@@ -380,6 +380,7 @@ function DesktopDashboardContent({
     addIncome,
     bills,
     forecastConfidence,
+    pendingBankTransactions, pendingPlanMatches, transactions,
     householdTimeZone,
     incomes,
     setDashboardFilter,
@@ -689,6 +690,8 @@ function DesktopDashboardContent({
     </SurfaceCard>
   );
 
+  const heldByBucket = useMemo(() => bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions),
+    [pendingPlanMatches, pendingBankTransactions, transactions]);
   const goalsCard = (
     <SurfaceCard style={styles.fullHeight} accessibilityLabel="Goal progress">
       <View style={styles.sectionCardContent}>
@@ -716,7 +719,7 @@ function DesktopDashboardContent({
         <View style={styles.goalList}>
           {activeGoals.length ? (
             activeGoals.slice(0, 3).map((goal, index) => {
-              const bucket = goal.goal_type === "planned_expense" ? spendingBucketSummary(goal) : null;
+              const bucket = goal.goal_type === "planned_expense" ? bucketAvailability(goal, heldByBucket) : null;
               const percent = goal.target_amount > 0 ? Math.min(100, (goal.current_amount / goal.target_amount) * 100) : 0;
               return (
                 <Pressable
@@ -745,14 +748,14 @@ function DesktopDashboardContent({
                     </Text>
                     <Text style={styles.goalMeta}>
                       {bucket
-                        ? `${currency(bucket.planned)} planned · ${currency(bucket.spent)} spent`
+                        ? `${currency(bucket.planned)} planned · ${currency(bucket.spent)} spent${bucket.held ? ` · ${currency(bucket.held)} pending` : ""}`
                         : goal.target_amount > 0
                           ? `${Math.round(percent)}% funded`
                           : "No savings target set"}
                     </Text>
                   </View>
                   <Text style={styles.goalAmount}>
-                    {bucket ? `${currency(bucket.remaining)} left` : currency(goal.current_amount)}
+                    {bucket ? `${currency(bucket.available)} left` : currency(goal.current_amount)}
                   </Text>
                 </Pressable>
               );

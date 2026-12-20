@@ -27,6 +27,7 @@ import {
   type InAppNotification,
   type NotificationCenterState,
 } from "@/lib/notificationCenter";
+import { bucketHolds } from "@/lib/spendingBuckets";
 import { pendingOccurrenceKeySet } from "@/lib/pendingPlanMatches";
 import { buildReviewQueue, type ReviewAllocationLike } from "@/lib/reviewCenter";
 import { createTransactionNameResolver } from "@/lib/transactionNames";
@@ -264,8 +265,9 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     goals,
     transactions,
     categories,
+    heldByBucket: bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions),
     settings: visibleSearchSettings(isAdmin),
-  }), [bills, incomes, categories, goals, isAdmin, transactions]);
+  }), [bills, incomes, categories, goals, isAdmin, transactions, pendingPlanMatches, pendingBankTransactions]);
 
   const localResults = useMemo(
     () => mode === "commands" ? filterCommands(query) : searchUniversalIndex(searchIndex, query),

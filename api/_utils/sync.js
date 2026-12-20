@@ -699,9 +699,52 @@ async function syncLiabilities({ client, userId, item, accessToken, accounts }) 
   };
 }
 
-async function upsertPlaidTransaction({ userId, householdId, accountRow, transaction, removedAt }) {
+// Only carry a bucket choice across an exact provider identity on the original
+// bank account. A household editor may differ from the connection owner. A
+// posted purchase still needs the existing review flow to spend from a bucket.
+async function syncPendingBucketMatch(db, row, previous, reviewStatus) {
+  const accountId = row.plaid_account_id;
+  const pendingId = row.raw.pending_transaction_id || row.plaid_transaction_id;
+  if (!accountId || (!previous && !row.raw.pending_transaction_id)) return;
+  const update = values => db.from("pending_plan_matches")
+    .update({ ...values, updated_at: row.updated_at })
+    .eq("household_id", row.household_id)
+    .eq("target_type", "bucket")
+    .eq("pending_account_id", accountId);
+
+  const debit = !row.removed_at && Number.isFinite(row.amount) && row.amount < -0.005;
+  if (row.pending && debit) return;
+  const reviewable = debit && !row.pending && row.flowledger_transaction_id && reviewStatus === "needs_review";
+  const posted = {
+    posted_transaction_id: row.flowledger_transaction_id,
+    posted_plaid_transaction_id: row.plaid_transaction_id,
+    posted_amount: Math.abs(row.amount),
+  };
+
+  // A removal can precede its replacement on another sync page. An expired
+  // hold may therefore be linked once, but a cancelled or prior post cannot.
+  const { error } = await update(reviewable ? { status: "ready_review", ...posted } : { status: "expired" })
+    .eq("pending_plaid_transaction_id", pendingId)
+    .in("status", ["active", "expired"])
+    .is("posted_transaction_id", null)
+    .is("posted_plaid_transaction_id", null);
+  if (error) throw error;
+
+  // Subsequent corrections need not repeat the original pending ID. Never
+  // reopen a completed review, or hold a refund against the spending bucket.
+  if (previous && !previous.pending && row.flowledger_transaction_id) {
+    const { error: correctionError } = await update(reviewable
+      ? { posted_amount: posted.posted_amount }
+      : { status: "expired" })
+      .eq("posted_plaid_transaction_id", row.plaid_transaction_id)
+      .eq("posted_transaction_id", row.flowledger_transaction_id)
+      .eq("status", "ready_review");
+    if (correctionError) throw correctionError;
+  }
+}
+
+async function upsertPlaidTransaction({ db, userId, householdId, accountRow, transaction, removedAt, getBudgetId }) {
   if (!householdId) throw new Error("PLAID_HOUSEHOLD_REQUIRED");
-  const db = serviceSupabase();
   const plaidTransactionId = transaction.transaction_id;
   if (!plaidTransactionId) return { flowledgerId: null, plaidTransactionId: null, isNewPosted: false, isNewPending: false };
 
@@ -732,7 +775,7 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
 
   const { data: existingPlaid, error: existingPlaidError } = await db
     .from("plaid_transactions")
-    .select("id,removed_at")
+    .select("id,removed_at,pending")
     .eq("user_id", userId)
     .eq("household_id", householdId)
     .eq("plaid_transaction_id", plaidTransactionId)
@@ -778,6 +821,7 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
   }
   const isNewPosted = shouldImport && !existing;
   let flowledgerId = shouldImport && existing ? existing.id : null;
+  let reviewStatus = null;
 
   // Keep pending Plaid activity in the import ledger only. It must not affect
   // FlowLedger balances, forecasts, matching, or transaction totals until the
@@ -822,8 +866,8 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
         ? existing.review_status
         : autoTransfer ? "transfer" : "needs_review",
     };
-    await persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId });
-    flowledgerId = canonicalRow.id;
+    flowledgerId = await persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId, getBudgetId });
+    reviewStatus = canonicalRow.review_status;
   }
 
   const plaidRow = {
@@ -861,6 +905,7 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
       .update({ removed_at: now, updated_at: now })
       .eq("user_id", userId)
       .eq("household_id", householdId)
+      .eq("plaid_account_id", accountRow.id)
       .eq("plaid_transaction_id", pendingTransactionId)
       .eq("pending", true);
     if (retirePendingError) throw retirePendingError;
@@ -876,6 +921,7 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
           updated_at: now,
         })
         .eq("pending_plaid_transaction_id", pendingTransactionId)
+        .in("target_type", ["bill", "manual"])
         .eq("status", "active");
       pendingPlanUpdate = householdId
         ? pendingPlanUpdate.eq("household_id", householdId)
@@ -884,6 +930,8 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
       if (carryPendingPlanError) throw carryPendingPlanError;
     }
   }
+
+  await syncPendingBucketMatch(db, plaidRow, existingPlaid, reviewStatus);
 
   if (!transaction.pending && pendingTransactionId && flowledgerId) {
     await transferPendingPlaidBillMatch({
@@ -901,7 +949,8 @@ async function upsertPlaidTransaction({ userId, householdId, accountRow, transac
   };
 }
 
-async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId = canonicalRow.household_id }) {
+async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId = canonicalRow.household_id,
+  getBudgetId = () => defaultBudgetId(db, householdId) }) {
   if (!householdId) throw new Error("PLAID_HOUSEHOLD_REQUIRED");
   if (existing) {
     const { error } = await db
@@ -911,11 +960,17 @@ async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, us
       .eq("user_id", userId)
       .eq("household_id", householdId);
     if (error) throw error;
-    return;
+    return existing.id;
   }
 
-  const { error } = await db.from("transactions").insert(canonicalRow);
-  if (!error) return;
+  // The insert trigger replaces both fields with the owner's personal scope
+  // if either is absent. Keep this default off updates and race recovery.
+  const budgetId = await getBudgetId();
+  if (!budgetId) throw new Error("DEFAULT_BUDGET_NOT_FOUND");
+  const { error } = await db.from("transactions").insert({
+    ...canonicalRow, household_id: householdId, budget_id: budgetId,
+  });
+  if (!error) return canonicalRow.id;
   if (error.code !== "23505") throw error;
 
   // Two Plaid webhooks can overlap, and older imports can have a different
@@ -943,14 +998,17 @@ async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, us
     .eq("user_id", userId)
     .eq("household_id", householdId);
   if (updateError) throw updateError;
+  return conflicting.id;
 }
 
 async function syncTransactions({ client, userId, item, accessToken, webhookHistoricalComplete = false,
-  database = serviceSupabase, importTransaction = upsertPlaidTransaction,
+  database = serviceSupabase, importTransaction = args => upsertPlaidTransaction({ ...args, db: database() }),
   queuePending: queuePendingTransactionNotifications = defaultQueuePendingTransactionNotifications,
   queuePosted: queuePostedTransactionNotifications = defaultQueuePostedTransactionNotifications,
   deliverPending = deliverPendingPostedTransactionNotifications }) {
   if (!item || !item.household_id) throw new Error("PLAID_HOUSEHOLD_REQUIRED");
+  let budgetLookup;
+  const getBudgetId = () => (budgetLookup ??= defaultBudgetId(database(), item.household_id));
   const originalCursor = item.transactions_cursor || item.cursor || null;
   let cursor = originalCursor;
   let restarted = false;
@@ -1015,7 +1073,7 @@ async function syncTransactions({ client, userId, item, accessToken, webhookHist
     for (const transaction of page.added || []) {
       const accountRow = accountRows[transaction.account_id];
       if (!accountRow) continue;
-      const imported = await importTransaction({ userId, householdId: item.household_id, accountRow, transaction });
+      const imported = await importTransaction({ userId, householdId: item.household_id, accountRow, transaction, getBudgetId });
       if (!suppressBootstrapNotifications && shouldQueuePostedNotification(originalCursor, imported)) notificationTransactionIds.push(imported.flowledgerId);
       if (!suppressBootstrapNotifications && shouldQueuePendingNotification(originalCursor, imported)) pendingNotificationTransactionIds.push(imported.plaidTransactionId);
       added += 1;
@@ -1023,7 +1081,7 @@ async function syncTransactions({ client, userId, item, accessToken, webhookHist
     for (const transaction of page.modified || []) {
       const accountRow = accountRows[transaction.account_id];
       if (!accountRow) continue;
-      const imported = await importTransaction({ userId, householdId: item.household_id, accountRow, transaction });
+      const imported = await importTransaction({ userId, householdId: item.household_id, accountRow, transaction, getBudgetId });
       if (!suppressBootstrapNotifications && shouldQueuePostedNotification(originalCursor, imported)) notificationTransactionIds.push(imported.flowledgerId);
       if (!suppressBootstrapNotifications && shouldQueuePendingNotification(originalCursor, imported)) pendingNotificationTransactionIds.push(imported.plaidTransactionId);
       modified += 1;
@@ -1031,12 +1089,13 @@ async function syncTransactions({ client, userId, item, accessToken, webhookHist
     for (const transaction of page.removed || []) {
       const now = new Date().toISOString();
       const db = database();
-      const { error: plaidError } = await db
+      const { data: removedRows, error: plaidError } = await db
         .from("plaid_transactions")
         .update({ removed_at: now, updated_at: now })
         .eq("user_id", userId)
         .eq("household_id", item.household_id)
-        .eq("plaid_transaction_id", transaction.transaction_id);
+        .eq("plaid_transaction_id", transaction.transaction_id)
+        .select("plaid_account_id,pending,flowledger_transaction_id");
       if (plaidError) throw plaidError;
       const { error: transactionError } = await db
         .from("transactions")
@@ -1045,16 +1104,28 @@ async function syncTransactions({ client, userId, item, accessToken, webhookHist
         .eq("household_id", item.household_id)
         .eq("plaid_transaction_id", transaction.transaction_id);
       if (transactionError) throw transactionError;
-      let pendingPlanUpdate = db
+      const { error: pendingPlanError } = await db
         .from("pending_plan_matches")
         .update({ status: "expired", updated_at: now })
+        .eq("household_id", item.household_id)
         .eq("pending_plaid_transaction_id", transaction.transaction_id)
+        .in("target_type", ["bill", "manual"])
         .eq("status", "active");
-      pendingPlanUpdate = item.household_id
-        ? pendingPlanUpdate.eq("household_id", item.household_id)
-        : pendingPlanUpdate.eq("user_id", userId);
-      const { error: pendingPlanError } = await pendingPlanUpdate;
       if (pendingPlanError) throw pendingPlanError;
+      for (const row of removedRows || []) {
+        if (!row.plaid_account_id || (!row.pending && !row.flowledger_transaction_id)) continue;
+        const bucket = db.from("pending_plan_matches")
+          .update({ status: "expired", updated_at: now })
+          .eq("household_id", item.household_id)
+          .eq("target_type", "bucket")
+          .eq("pending_account_id", row.plaid_account_id);
+        const { error } = await (row.pending
+          ? bucket.eq("pending_plaid_transaction_id", transaction.transaction_id).eq("status", "active")
+          : bucket.eq("posted_transaction_id", row.flowledger_transaction_id)
+            .eq("posted_plaid_transaction_id", transaction.transaction_id)
+            .eq("status", "ready_review"));
+        if (error) throw error;
+      }
       removed += 1;
     }
 

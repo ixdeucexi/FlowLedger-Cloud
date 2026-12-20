@@ -7,7 +7,7 @@ export interface PendingPlanMatch {
   id: string;
   pending_plaid_transaction_id: string;
   pending_account_id?: string;
-  target_type: "bill" | "manual";
+  target_type: "bill" | "manual" | "bucket";
   target_id: string;
   target_name: string;
   occurrence_date: string;
@@ -203,6 +203,7 @@ export function pendingOccurrenceKeySet(
 }
 
 export function pendingMatchStatusLabel(match: PendingPlanMatch): string {
+  if (match.target_type === "bucket") return match.status === "ready_review" ? "REVIEW BUCKET" : "BUCKET ASSIGNED";
   return match.status === "ready_review" ? "REVIEW PAYMENT" : "PAYMENT PENDING";
 }
 
@@ -221,6 +222,15 @@ export function prioritizePendingPlanTarget<T extends {
     match.status === "ready_review"
     && match.posted_transaction_id === postedTransactionId);
   if (!linked) return targets;
+
+  if (linked.target_type === "bucket") {
+    // A bucket is not a dated bill. Its due date may differ from the hold or settlement.
+    const chosen = targets.find(item => item.type === "goal" && item.id === linked.target_id);
+    if (!chosen) return targets;
+    const reason = "Assigned while pending";
+    return [{ ...chosen, score: Math.max(100, ...targets.map(item => item.score)),
+      reasons: [reason, ...chosen.reasons.filter(item => item !== reason)] }, ...targets.filter(item => item !== chosen)];
+  }
 
   return targets
     .map(target => target.type === linked.target_type

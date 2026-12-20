@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Platform, StyleSheet, useWindowDimensions } from "react-native";
+import { PurchasePreview } from "@/components/PurchasePreview";
 import { FlowBackdrop } from "@/components/FlowBackdrop";
 import Feather from "@expo/vector-icons/Feather";
 import { useRouter } from "expo-router";
@@ -497,6 +498,7 @@ function ForecastPanel({
           ))}
         </View>
       )}
+      {!hidden && days[0] ? <PurchasePreview start={days[0].date} /> : null}
       <View
         onLayout={(event) =>
           setSize(Math.round(event.nativeEvent.layout.width))

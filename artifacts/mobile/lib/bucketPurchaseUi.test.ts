@@ -5,7 +5,7 @@ import { settingsSectionOwnsPathname } from "./settingsNavigation";
 import { readFileSync } from "node:fs";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
 import { bucketPurchaseCandidates, bucketPurchaseHistory } from "./bucketPurchases";
-import { spendingBucketSummary } from "./spendingBuckets";
+import * as spendingBuckets from "./spendingBuckets";
 import { createTransactionNameResolver } from "./transactionNames";
 import { transactionForecastAccountRef } from "./accountForecasts";
 
@@ -57,7 +57,7 @@ function harness(component = "BucketDetailModal", overrides: Record<string, any>
     if (leaf === "useBackDismiss") return { useBackDismiss() {} };
     if (leaf === "transactionNames") return { createTransactionNameResolver };
     if (leaf === "bucketPurchases") return { bucketPurchaseCandidates, bucketPurchaseHistory };
-    if (leaf === "spendingBuckets") return { spendingBucketSummary };
+    if (leaf === "spendingBuckets") return spendingBuckets;
     if (leaf === "billMatching") return { createPlaidTransactionAccountKindClassifier: () => (tx: any) => tx.plaid_account_id === "checking" ? "checking" : "unknown" };
     if (leaf === "dateLabels") return { localDateString: () => "2026-10-26" };
     if (leaf === "moneyFormInput") return { parseMoneyInput: (value: string) => value && Number.isFinite(Number(value)) ? Number(value) : null };
@@ -71,6 +71,21 @@ function harness(component = "BucketDetailModal", overrides: Record<string, any>
   const button = (label: string) => flatten(render()).find(node => node.type === "Pressable" && node.props.accessibilityLabel === label);
   return { budget, props, render, button, personalization, unmount: () => cleanups.forEach(fn => fn()) };
 }
+
+test("assigned debits stay separate from posted spending and protect the bucket before settlement", () => {
+  const h = harness("BucketDetailModal", {
+    pendingBankTransactions: [{ plaid_transaction_id: "p", transaction_date: "2026-10-26", amount: -70.25, name: "Pending store" }],
+    pendingPlanMatches: [{ target_type: "bucket", status: "active", target_id: "bucket", pending_plaid_transaction_id: "p" }],
+  });
+  assert.match(copy(h.render()), /Spent.*100.00.*Remaining.*329.75.*70.25.*Pending store/);
+  assert.equal(h.button("Close Holiday bucket").props.disabled, true);
+  h.budget.pendingBankTransactions[0].amount = -400;
+  assert.equal(h.button("Add purchase to Holiday"), undefined);
+  h.budget.pendingPlanMatches = [];
+  assert.ok(h.button("Add purchase to Holiday"));
+  assert.equal(h.button("Close Holiday bucket").props.disabled, false);
+  assert.doesNotMatch(copy(h.render()), /Pending store/);
+});
 
 test("viewers can personalize a bucket without opening a financial editor or leaving stacked detail overlays", () => {
   let writes = 0;
@@ -310,26 +325,4 @@ test("leaving More wrappers cannot write overview params into Flo during a stale
     h.path(initial ? `/${initial}` : "/more"); h.back({ state: null });
     assert.deepEqual(h.navigated, ["overview"], "same-route section Back still closes its section");
   }
-});
-
-test("a pending bucket reserves in the household plan without a second account outflow or purchase", async () => {
-  const writes: any[] = [];
-  const h = harness("GoalModal", { selectedForecastAccountRef: "bank:11111111-1111-4111-8111-111111111111" });
-  Object.assign(h.props, {
-    initialName: "Market", initialTargetAmount: 42.99, initialTargetDate: "2027-01-04",
-    lockedMode: "budget", pendingChargeReserve: true, saveLabel: "Create bucket",
-    onSave: async (goal: any) => { writes.push(goal); },
-  });
-  const tree = h.render();
-  assert.equal(flatten(tree).some(node => node.type === "AccountForecastPicker"), false);
-  assert.equal(writes.length, 0);
-  const save = flatten(tree).find(node => node.type === "Pressable" && copy(node).includes("Create bucket"));
-  await save.props.onPress();
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].goal_type, "planned_expense");
-  assert.equal(writes[0].target_amount, 42.99);
-  assert.equal(writes[0].name, "Market");
-  assert.equal(writes[0].current_amount, 0);
-  assert.equal(writes[0].funding_account_ref, null);
-  assert.equal(writes[0].deposit_account_ref, null);
 });

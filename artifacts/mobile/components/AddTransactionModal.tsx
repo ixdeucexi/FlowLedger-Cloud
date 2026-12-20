@@ -3,7 +3,7 @@ import { transferExpected } from "@/lib/transferMutation";
 import { parseMoneyInput } from "@/lib/moneyFormInput";
 import Feather from "@expo/vector-icons/Feather";
 import * as Haptics from "@/lib/haptics";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 
@@ -23,7 +23,7 @@ import { localDateString } from "@/lib/dateLabels";
 import { type SafetyStopWarning } from "@/lib/safetyStop";
 import type { ConfirmActionOptions } from "@/lib/confirmAction";
 import { transactionDebtId } from "@/lib/transactionDebt";
-import { spendingBucketSummary } from "@/lib/spendingBuckets";
+import { bucketAvailability, bucketHolds } from "@/lib/spendingBuckets";
 
 interface Props {
   visible: boolean;
@@ -42,7 +42,7 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
   const privacyAlerts = usePrivacyAlerts();
   const c = useColors();
   const isDesktop = useDesktopExperience();
-  const { categories, bills, transactions, goals, previewTransactionSafetyStop, previewBucketPurchaseSafetyStop, saveTransfer, forecastAccounts, accountForecastReady, selectedForecastAccountRef, resolveTransactionAccountRef, activeHousehold, canEditHousehold } = useBudget();
+  const { categories, bills, transactions, goals, pendingPlanMatches, pendingBankTransactions, previewTransactionSafetyStop, previewBucketPurchaseSafetyStop, saveTransfer, forecastAccounts, accountForecastReady, selectedForecastAccountRef, resolveTransactionAccountRef, activeHousehold, canEditHousehold } = useBudget();
   const formScopeKey = `${activeHousehold?.householdId ?? "local"}:${activeHousehold?.budgetId ?? "local"}`;
   const formScopeRef = useRef<string | null>(visible ? formScopeKey : null);
   const formAccessRef = useRef({ scopeKey: formScopeKey, canEdit: canEditHousehold, visible });
@@ -56,7 +56,9 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
   const bucketPurchase = creationContext === "bucket_purchase";
   const bucket = bucketPurchase ? goals?.find(goal => goal.id === bucketId) : undefined;
   const bucketName = bucket?.name;
-  const bucketRemaining = bucket ? spendingBucketSummary(bucket).remaining : 0;
+  const bucketRemaining = useMemo(() => bucket
+    ? bucketAvailability(bucket, bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions)).available
+    : 0, [bucket, pendingPlanMatches, pendingBankTransactions, transactions]);
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState("Other");
   const [note, setNote] = useState("");

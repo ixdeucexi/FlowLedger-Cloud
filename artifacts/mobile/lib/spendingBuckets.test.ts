@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
+import type { PendingPlanMatch } from "./pendingPlanMatches";
 
 import {
+  bucketAvailability,
+  bucketHolds,
   bucketEffectiveRouteDate,
   isEligibleSpendingBucketMatch,
   isOpenSpendingBucket,
@@ -544,4 +547,29 @@ test("consumed Close bucket navigation cannot replay after cancel, section remou
   const review = readFileSync("components/ReviewCenter.tsx", "utf8");
   assert.match(review, /handledCloseRequestRef.current = request;\s*openBucketCloseChoicesRef.current\(goal\);\s*onCloseBucketRequestHandled\?\.\(goal.id, scope, closeBucketRequest\)/);
   assert.match(source, /onCloseBucketRequestHandled=\{consumeBucketCloseRequest\}/);
+});
+
+test("bucket availability requires an unambiguous real debit and ignores missed or stale links", () => {
+  const goal = { id: "goal", target_amount: 100, current_amount: 25.15 };
+  const hold = { plaid_transaction_id: "p1", plaid_account_id: "a", name: "Market", transaction_date: "2027-01-01", category: "Food", amount: -53.55 };
+  const link: PendingPlanMatch = {
+    id: "m1", target_type: "bucket", target_id: goal.id, target_name: "Market", pending_account_id: "a",
+    pending_plaid_transaction_id: hold.plaid_transaction_id, status: "active", pending_transaction_date: hold.transaction_date,
+    pending_amount: 50, occurrence_date: hold.transaction_date, planned_amount: 75, created_at: "now", updated_at: "now",
+  };
+  const amounts = (links: PendingPlanMatch[], rows = [hold], except?: string) =>
+    bucketAvailability(goal, bucketHolds(links, rows, [], except));
+  const summary = amounts([link]);
+  assert.equal(summary.held, 53.55, "uses live hold, never the original estimate");
+  assert.equal(summary.available, 21.3);
+  assert.equal(summary.spent, 25.15);
+  assert.equal(amounts([link], [hold], "p1").available, 74.85);
+  assert.equal(amounts([link, { ...link, id: "conflict", target_type: "bill" }]).held, 0);
+  assert.equal(amounts([link], []).held, 0);
+  assert.equal(amounts([link], [{ ...hold, plaid_account_id: "other" }]).held, 0);
+  assert.equal(amounts([link], [{ ...hold, name: "Pending bank hold" }]).held, 0);
+  for (const amount of [0, 100, NaN, Infinity]) assert.equal(amounts([link], [{ ...hold, amount }]).held, 0);
+  for (const status of ["expired", "cancelled", "completed", "ready_review"] as const)
+    assert.equal(amounts([{ ...link, status }]).held, 0);
+  assert.equal(amounts([link], [{ ...hold, amount: -200 }]).available, 0);
 });

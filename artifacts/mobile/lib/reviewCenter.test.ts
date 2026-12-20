@@ -2,6 +2,10 @@ import { createTransactionNameResolver } from "./transactionNames";
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { Goal, PendingBankTransaction, Transaction } from "./financialProjectionTypes";
+import { prioritizePendingPlanTarget, type PendingPlanMatch } from "./pendingPlanMatches";
+import { reviewBucketTargets } from "./reviewBucketTargets";
+
 import { allocationLabel, allocationTotal, applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, countReviewQueue, forgottenBillSettlement, groupPlannedExpenseAllocations, groupReviewTargets, incomeReviewTargets, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, occurrenceKey, prioritizeReviewTransaction, prioritizeSavedBillTarget, rankReviewTargets, reviewAllocationsAreBalanced, reviewedBillMonthSettlement, reviewedBillOccurrenceSettlements, reviewQueueAfterSkips, reviewSettlementSummary, reviewTransactionRemaining, scheduledSnowballReviewTargets, transactionCategoryParts, transactionDisplayName } from "./reviewCenter";
 
 test("reviewed occurrence totals retain cent rounding after matched-index reuse", () => {
@@ -671,4 +675,85 @@ test("verified saved bill, debt and income names resolve current plans and narro
   assert.equal(createTransactionNameResolver([])(payroll), "Saved payroll");
   assert.equal(resolve({ ...payroll, note: "My edited payday", user_edited_at: "2026-10-26" }), "My edited payday");
   for (const missingGuard of [{ match_reason: undefined }, { review_status: "needs_review" }, { review_resolution: "category" }]) assert.equal(resolve({ ...payroll, ...missingGuard }), "Bank merchant");
+});
+
+function pendingBucketSample() {
+  const goal: Goal = {
+    id: "groceries", name: "Groceries", goal_type: "planned_expense", target_amount: 200,
+    current_amount: 25, target_date: "2027-04-30", created_at: "2027-01-01",
+  };
+  const transaction: Transaction = {
+    id: "bank-entry", plaid_transaction_id: "posted", plaid_account_id: "checking", date: "2027-01-02",
+    amount: -85.35, category: "Food", note: "Grocery store", review_status: "needs_review",
+  };
+  const linked: PendingPlanMatch = {
+    id: "match", pending_plaid_transaction_id: "hold", pending_account_id: "checking",
+    target_type: "bucket", target_id: goal.id, target_name: "Previous name", occurrence_date: "2026-12-31",
+    planned_amount: 175, pending_amount: 80, pending_transaction_date: "2026-12-31",
+    status: "ready_review", posted_transaction_id: transaction.id, posted_plaid_transaction_id: "posted",
+    created_at: "2026-12-31", updated_at: "2027-01-02",
+  };
+  const other: PendingBankTransaction = {
+    plaid_transaction_id: "another", plaid_account_id: "checking", transaction_date: "2027-01-01",
+    amount: -89.65, name: "Other purchase", category: "Food",
+  };
+  const active: PendingPlanMatch = {
+    ...linked, id: "other-assignment", pending_plaid_transaction_id: other.plaid_transaction_id,
+    pending_amount: 89.65, status: "active", posted_transaction_id: undefined, posted_plaid_transaction_id: undefined,
+  };
+  return { goal, transaction, linked, other, active };
+}
+
+test("posted bucket review keeps the exact assignment first, excludes only its own hold and uses the final debit", () => {
+  const { goal, transaction, linked, other, active } = pendingBucketSample();
+  const review = reviewBucketTargets(transaction, [goal], [linked, active], [other], [transaction]);
+  assert.equal(review.allHolds.get(goal.id), 175);
+  assert.equal(review.otherHolds.get(goal.id), 89.65);
+  assert.equal(review.amounts.get(goal.id)?.available, 85.35);
+  assert.equal(review.assignment?.id, linked.id);
+  assert.equal(review.options[0].plannedAmount, 175, "gross total preserves partial settlement when other holds still need funds");
+  assert.equal(review.options[0].name, goal.name);
+  const fallback = { ...review.options[0], type: "bill" as const, name: "Grocery store", plannedAmount: 85.35, occurrenceDate: transaction.date, id: "bill" };
+  const ranked = prioritizeSavedBillTarget(rankReviewTargets(transaction, [...review.options, fallback]), "bill");
+  const choice = prioritizePendingPlanTarget(ranked, transaction.id, review.rankingMatches);
+  assert.equal(choice[0].id, goal.id);
+  assert.equal(choice[0].occurrenceDate, goal.target_date, "target date may be months after both the hold and its replacement");
+  assert.equal(choice[1].id, "bill", "an alternate match remains available");
+  assert.equal(goal.current_amount, 25, "the review step does not post anything");
+});
+
+test("a conflicting reservation blocks a posted overage while a single purchase can still split the excess", () => {
+  const { goal, transaction, linked, other, active } = pendingBucketSample();
+  transaction.amount = -85.36;
+  const conflict = reviewBucketTargets(transaction, [goal], [linked, active], [other], [transaction]);
+  assert.equal(conflict.options.length, 0);
+  assert.equal(conflict.assignment?.target_id, goal.id);
+  assert.equal(conflict.amounts.get(goal.id)?.available, 85.35);
+  transaction.amount = -200;
+  const split = reviewBucketTargets(transaction, [goal], [linked], [], [transaction]);
+  assert.equal(split.options[0].plannedAmount, 175);
+  assert.equal(split.amounts.get(goal.id)?.held, 0);
+  assert.equal(split.allHolds.get(goal.id), 200);
+});
+
+test("review never promotes a mismatched provider transaction, stale link, resolved debit, or missing bucket", () => {
+  const { goal, transaction, linked } = pendingBucketSample();
+  for (const row of [
+    { ...transaction, id: "other" },
+    { ...transaction, plaid_transaction_id: "other" },
+    { ...transaction, amount: 10 },
+    { ...transaction, review_status: "categorized" as const },
+    { ...transaction, removed_at: transaction.date },
+  ]) {
+    const review = reviewBucketTargets(row, [goal], [linked], [], [row]);
+    assert.equal(review.assignment, undefined);
+    assert.deepEqual(review.rankingMatches, []);
+  }
+  const legacy = reviewBucketTargets(transaction, [goal], [{ ...linked, posted_transaction_id: undefined }], [], [transaction]);
+  assert.equal(legacy.rankingMatches[0].posted_transaction_id, transaction.id);
+  for (const unavailable of [{ ...goal, archived_at: transaction.date }, { ...goal, closed_at: transaction.date }, { ...goal, goal_type: "savings" as const }]) {
+    const review = reviewBucketTargets(transaction, [unavailable], [linked], [], [transaction]);
+    assert.equal(review.options.length, 0);
+    assert.equal(review.assignment?.id, linked.id);
+  }
 });

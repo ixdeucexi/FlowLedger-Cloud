@@ -1072,6 +1072,7 @@ test("failed optimistic savings edits roll back before a confirmed retry can cel
   const bindings = {
     useCallback: (fn: unknown) => fn,
     user: { id: "user-one" },
+    heldByBucket: new Map(),
     goals,
     demoMode: false,
     assertCanEditHousehold() {},

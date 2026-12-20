@@ -155,6 +155,16 @@ test("a pending manual Activity link never suppresses a bill occurrence", () => 
   assert.deepEqual(visible, overdue);
 });
 
+test("pending and posted bucket links never suppress bills with the same ID and date", () => {
+  const overdue = [{ householdId: "home", billId: "same-id", occurrenceDate: "2026-07-02", remainingAmount: 100 }];
+  const pending = [{ household_id: "home", plaid_transaction_id: "hold" }];
+  const match = { household_id: "home", pending_plaid_transaction_id: "hold", target_id: "same-id", occurrence_date: "2026-07-02" };
+  for (const status of ["active", "ready_review"]) {
+    assert.deepEqual(suppressPendingMatchedOccurrences(overdue, [{ ...match, status, target_type: "bucket" }], pending), overdue);
+    assert.deepEqual(suppressPendingMatchedOccurrences(overdue, [{ ...match, status, target_type: "bill" }], pending), []);
+  }
+});
+
 test("a bill due today is not past due", () => {
   const alerts = buildOverdueOccurrences({
     today: "2026-07-21",

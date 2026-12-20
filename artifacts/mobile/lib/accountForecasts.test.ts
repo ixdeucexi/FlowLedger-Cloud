@@ -652,3 +652,58 @@ test("future coverage retains overdue unpaid obligations but not already-paid cu
 test("fully covered pending plans do not demand a redundant account assignment",()=>{const f=fixture();f.bills=[bill("paid-pending",100)];f.pendingBankTransactions=[{plaid_transaction_id:"pending",plaid_account_id:checking.slice(5),transaction_date:"2027-01-01",amount:-100,name:"Charge",category:"Other"}];f.pendingPlanMatches=[{id:"match",pending_plaid_transaction_id:"pending",pending_account_id:checking.slice(5),target_type:"bill",target_id:"paid-pending",target_name:"Paid pending",occurrence_date:"2027-01-15",planned_amount:100,pending_amount:100,pending_transaction_date:"2027-01-01",status:"active",created_at:"now",updated_at:"now"}];const result=own(f,checking);assert.equal(result.endingBalance,900);assert.deepEqual(result.unassigned,[]);assert.equal(own(f,checking,1).unassigned.length,1);});
 test("negative income adjustments use the deposit account and do not subtract Savings from operating cash",()=>{const f=fixture();f.decisions=[{id:"lower-income",name:"Income adjustment",decision_type:"income_change",scenario:{type:"income_change",name:"Income adjustment",amount:-100,date:"2027-01-15",frequency:"once"},status:"planned",created_at:"2027-01-01",result:{} as any,deposit_account_ref:savings}];assert.equal(own(f,savings).endingBalance,1900);assert.equal(own(f,checking).endingBalance,1000);assert.equal(projection(f).getDailyBalances(0,2027).at(-1)?.balance,1500);assert.deepEqual(own(f,savings).unassigned,[]);});
 test("zero-dollar self contributions create no setup warning or cash impact",()=>{const f=fixture();f.decisions=[{id:"zero",name:"No change",decision_type:"savings_contribution",scenario:{type:"savings_contribution",name:"No change",amount:0,date:"2027-01-15",frequency:"once"},status:"planned",created_at:"2027-01-01",result:{} as any,funding_account_ref:checking,deposit_account_ref:checking}];assert.equal(own(f,checking).endingBalance,1000);assert.deepEqual(own(f,checking).unassigned,[]);});
+
+function bucketAssignment() {
+  const f = fixture();
+  f.goals = [{ id: "holiday", name: "Holiday", goal_type: "planned_expense", current_amount: 40, target_amount: 300, target_date: "2027-01-18", created_at: "2026-11-18", funding_account_ref: checking }];
+  f.pendingBankTransactions = [{ plaid_transaction_id: "p1", plaid_account_id: checking.slice(5), transaction_date: "2027-01-01", amount: -100, name: "Market", category: "Other" }];
+  f.pendingPlanMatches = [{ id: "m1", pending_plaid_transaction_id: "p1", pending_account_id: checking.slice(5), target_type: "bucket", target_id: "holiday", target_name: "Holiday", occurrence_date: "2027-01-01", planned_amount: 260, pending_amount: 100, pending_transaction_date: "2027-01-01", status: "active", created_at: "now", updated_at: "now" }];
+  return f;
+}
+
+test("an active bucket hold consumes the same reserve once across household and individual forecasts", () => {
+  const f = bucketAssignment();
+  f.connectedBankAccounts[0].available_balance = 900;
+  const household = () => projection(f).getDailyBalances(0, 2027).at(-1)?.balance;
+  assert.equal(household(), 1240);
+  assert.equal(own(f, checking).endingBalance, 740);
+  f.goals[0].target_date = "2026-12-17";
+  assert.equal(own(f, checking).endingBalance, 740, "a carried reserve must also count once");
+  f.goals[0].funding_account_ref = billsRef;
+  assert.equal(own(f, checking).endingBalance, 900);
+  assert.equal(own(f, billsRef).endingBalance, 340);
+  f.pendingPlanMatches[0].status = "cancelled";
+  assert.equal(own(f, billsRef).endingBalance, 240, "unassign restores the entire planned reserve");
+  assert.equal(own(f, checking).endingBalance, 900, "unassign leaves the bank debit alone");
+  assert.equal(household(), 1240);
+});
+
+test("bucket reservations never suppress bills sharing the same id or suppress more than the bucket", () => {
+  const f = bucketAssignment();
+  f.pendingBankTransactions[0].amount = -300;
+  f.bills = [bill("holiday", 70, checking)];
+  f.pendingPlanMatches[0].occurrence_date = "2027-01-15";
+  assert.equal(own(f, checking).endingBalance, 630);
+  f.pendingBankTransactions = [];
+  assert.equal(own(f, checking).endingBalance, 670);
+});
+
+test("review, final amount changes and confirmation replace the reserve exactly once", () => {
+  const f = bucketAssignment();
+  f.pendingBankTransactions = [];
+  f.connectedBankAccounts[0].current_balance = 888;
+  f.connectedBankAccounts[0].available_balance = 888;
+  f.transactions = [{ id: "tx", plaid_transaction_id: "posted", plaid_account_id: "provider-1", review_status: "needs_review", source: "plaid", date: "2027-01-01", amount: -112, category: "Other", note: "Market" }];
+  Object.assign(f.pendingPlanMatches[0], { status: "ready_review", posted_transaction_id: "tx", posted_plaid_transaction_id: "posted", posted_amount: 112 });
+  const household = () => projection(f).getDailyBalances(0, 2027).at(-1)?.balance;
+  assert.equal(household(), 1240);
+  assert.equal(own(f, checking).endingBalance, 740, "provider and internal pending account ids differ");
+  f.transactions[0].review_status = "categorized";
+  assert.equal(household(), 1128, "reviewing elsewhere restores the planned bucket");
+  f.transactions[0].review_status = "matched";
+  f.goals[0].current_amount += 112;
+  assert.equal(own(f, checking).endingBalance, 740, "stale ready_review row cannot spend a second time");
+  assert.equal(household(), 1240);
+  f.pendingPlanMatches[0].status = "completed";
+  assert.equal(household(), 1240);
+});

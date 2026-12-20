@@ -240,10 +240,10 @@ test("overlapping Plaid webhook inserts are idempotent", async () => {
   };
   const canonicalRow = { id: "plaid:user-1:transaction-1", user_id: "user-1", household_id: "house-1" };
 
-  await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1" });
+  await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1", getBudgetId: async () => "budget" });
 
   assert.deepEqual(calls, [{
-    row: canonicalRow,
+    row: { ...canonicalRow, budget_id: "budget" },
   }]);
 });
 
@@ -275,7 +275,7 @@ test("a Plaid unique-key race refreshes the row that won the insert", async () =
     amount: -12,
   };
 
-  await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1" });
+  await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1", getBudgetId: async () => "budget" });
 
   assert.deepEqual(updates, [{
     user_id: "user-1",

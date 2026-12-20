@@ -1,7 +1,7 @@
 import type { ReviewTransactionLike } from "./reviewCenter";
 import { createTransactionNameResolver } from "./transactionNames";
 import { SPENDING_BUCKETS_ROUTE } from "./settingsNavigation";
-import { spendingBucketSummary } from "./spendingBuckets";
+import { bucketAvailability } from "./spendingBuckets";
 
 export type SearchResultKind =
   | "Bill"
@@ -31,6 +31,7 @@ export type UniversalSearchInput = {
   incomes?: Array<{ id: string; name: string }>;
   goals: Array<{ id: string; name: string; current_amount: number; target_amount: number; goal_type?: "savings" | "planned_expense"; closed_at?: string; archived_at?: string }>;
   transactions: ReviewTransactionLike[];
+  heldByBucket?: ReadonlyMap<string, number>;
   categories: string[];
   settings: Array<{ id: string; label: string; description: string; icon: string }>;
 };
@@ -75,6 +76,7 @@ function deduplicate(results: UniversalSearchResult[]) {
 
 export function buildUniversalSearchIndex(input: UniversalSearchInput): UniversalSearchResult[] {
   const results: UniversalSearchResult[] = [];
+  const held = input.heldByBucket ?? new Map<string, number>();
 
   input.bills.forEach(bill => {
     if (bill.is_debt) {
@@ -102,13 +104,13 @@ export function buildUniversalSearchIndex(input: UniversalSearchInput): Universa
 
   input.goals.filter(goal => !goal.archived_at).forEach(goal => {
     const progress = goal.target_amount > 0 ? Math.min(100, Math.round((goal.current_amount / goal.target_amount) * 100)) : 0;
-    const bucket = goal.goal_type === "planned_expense" ? spendingBucketSummary(goal) : null;
+    const bucket = goal.goal_type === "planned_expense" ? bucketAvailability(goal, held) : null;
     results.push({
       id: goal.id,
       kind: bucket ? "Bucket" : "Goal",
       title: goal.name,
       subtitle: bucket
-        ? `${currency(bucket.planned)} planned · ${currency(bucket.spent)} spent · ${bucket.closed ? `${currency(bucket.released)} released · Closed` : `${currency(bucket.remaining)} remaining`}`
+        ? `${currency(bucket.planned)} planned · ${currency(bucket.spent)} spent · ${bucket.closed ? `${currency(bucket.released)} released · Closed` : `${currency(bucket.available)} remaining${bucket.held ? ` · ${currency(bucket.held)} pending` : ""}`}`
         : `${progress}% funded`,
       icon: bucket ? "shopping-bag" : "target",
       route: "/(tabs)/more",

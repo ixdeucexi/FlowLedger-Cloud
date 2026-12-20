@@ -47,13 +47,11 @@ interface Props {
   hint?: string;
   skipAffordabilityCheck?: boolean;
   hideBucketLifecycle?: boolean;
-  /** Reserve once in the household plan. The account forecast already includes the bank hold. */
-  pendingChargeReserve?: boolean;
 }
 
 export function GoalModal({
   visible, onClose, onSave, onDelete, editGoal, initialMode = "savings", initialName = "", initialTargetAmount,
-  initialTargetDate, title, saveLabel, lockedMode, minimumTargetAmount, minimumTargetDate, hint, skipAffordabilityCheck = false, hideBucketLifecycle = false, pendingChargeReserve = false,
+  initialTargetDate, title, saveLabel, lockedMode, minimumTargetAmount, minimumTargetDate, hint, skipAffordabilityCheck = false, hideBucketLifecycle = false,
 }: Props) {
   const privacyAlerts = usePrivacyAlerts();
   const c = useColors();
@@ -126,7 +124,7 @@ export function GoalModal({
       setGoalMode(editGoal.goal_type === "planned_expense" ? "budget" : "savings");
       setTargetDate(editGoal.target_date.split("T")[0]);
     } else {
-      setFundingAccountRef(pendingChargeReserve ? null : selectedForecastAccountRef ?? null);
+      setFundingAccountRef(selectedForecastAccountRef ?? null);
       setDepositAccountRef(selectedForecastAccountRef ?? null);
       setName(initialName);
       setTarget(initialTargetAmount !== undefined ? initialTargetAmount.toFixed(2) : "");
@@ -136,7 +134,7 @@ export function GoalModal({
       d.setFullYear(d.getFullYear() + 1);
       setTargetDate(initialTargetDate || dateToYMD(d));
     }
-  }, [editGoal, initialMode, initialName, initialTargetAmount, initialTargetDate, lockedMode, pendingChargeReserve, visible]);
+  }, [editGoal, initialMode, initialName, initialTargetAmount, initialTargetDate, lockedMode, visible]);
 
   const saveGoal = async (payload: Omit<Goal, "id" | "created_at"> | Goal) => {
     if (savingRef.current) return;
@@ -317,10 +315,10 @@ export function GoalModal({
               </>
             )}
 
-            {!pendingChargeReserve && <AccountForecastPicker label={goalMode === "budget" ? "Paid from" : "Held in"}
+            <AccountForecastPicker label={goalMode === "budget" ? "Paid from" : "Held in"}
               value={goalMode === "budget" ? fundingAccountRef : depositAccountRef}
               onChange={goalMode === "budget" ? setFundingAccountRef : setDepositAccountRef}
-              includeHousehold={false} allowUnassigned disabled={saving || !canEditHousehold} />}
+              includeHousehold={false} allowUnassigned disabled={saving || !canEditHousehold} />
             {goalMode === "savings" ? <Text style={[styles.modeHint, { color: c.mutedForeground }]}>Links this goal to an account without scheduling a deposit.</Text> : null}
 
             {/* ── Target date ── */}

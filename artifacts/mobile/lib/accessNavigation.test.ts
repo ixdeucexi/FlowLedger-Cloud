@@ -7,6 +7,7 @@ import { SPENDING_BUCKETS_ROUTE, requestedSettingsSection } from "./settingsNavi
 import { SETTINGS_GROUPS, TOOLS_AND_LISTS, settingsSectionById, visibleSearchSettings, formatCountStatus, attentionCountStatus } from "./settingsHub";
 import { buildUniversalSearchIndex } from "./universalSearch";
 import * as reviewTools from "./reviewCenter";
+import * as reviewBucketTargets from "./reviewBucketTargets";
 import * as transactionNames from "./transactionNames";
 import * as targetFilters from "./matchTargetFilters";
 import * as bucketTools from "./spendingBuckets";
@@ -37,7 +38,7 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
   let cursor = 0, dirty = false, added = 0;
   const budget: any = {
     activeHousehold: { householdId: "home", budgetId: "budget", role: canEdit ? "owner" : "viewer" }, canEditHousehold: canEdit,
-    startupCoreReady: true, transactions: [pending], bills: [], incomes: [], goals, decisions: [], extraPayments: [], categories: [], pendingPlanMatches: [],
+    startupCoreReady: true, transactions: [pending], pendingBankTransactions: [], bills: [], incomes: [], goals, decisions: [], extraPayments: [], categories: [], pendingPlanMatches: [],
     settings: { debtPayoffEnabled: false, safety_floor: 200, forecast_horizon_months: 6 },
     getMonthlyBills: () => [], getBillOccurrencesInMonth: () => [], getBillOccurrenceAmount: () => 0,
     getExtraPayment: () => null, getRemainingDebtPlanForMonth: () => null,
@@ -55,7 +56,7 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     useMemo: (fn: () => any) => { cursor++; return fn(); },
     useEffect: (fn: () => void, deps: any[]) => { const index = cursor++; if (!states[index] || deps.some((value, i) => !Object.is(value, states[index][i]))) { states[index] = deps; effects.push(fn); } },
   };
-  const modules: Record<string, any> = { accountForecasts, transactionNames, reviewCenter: reviewTools, matchTargetFilters: targetFilters, spendingBuckets: bucketTools, pendingPlanMatches: pendingTools, billMatching, billMatchCandidates: candidateTools, billOccurrencePayment, competitiveGrowth: competitiveTools, billSurplusRouting: surplusRouting, snowballFunding, forecastDisplay };
+  const modules: Record<string, any> = { accountForecasts, transactionNames, reviewBucketTargets, reviewCenter: reviewTools, matchTargetFilters: targetFilters, spendingBuckets: bucketTools, pendingPlanMatches: pendingTools, billMatching, billMatchCandidates: candidateTools, billOccurrencePayment, competitiveGrowth: competitiveTools, billSurplusRouting: surplusRouting, snowballFunding, forecastDisplay };
   const js = transpileModule(readFileSync("components/ReviewCenter.tsx", "utf8"), { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.React, esModuleInterop: true } }).outputText;
   new Function("exports", "require", js)(exported, (name: string) => {
     const privacyModule = revealedPrivacyModule(name);
@@ -237,4 +238,61 @@ test("closing the standalone bucket editor keeps its copy and affordability mode
   modal = flatten(editing.render()).find(node => node.type === "GoalModal");
   assert.equal(modal.props.editGoal.id, "open"); assert.equal(modal.props.title, undefined);
   assert.equal(modal.props.skipAffordabilityCheck, false);
+});
+
+function assignedBucketReview(goal = open) {
+  const h = reviewHarness([goal]);
+  const pendingCharge = {
+    id: "assignment", status: "ready_review", target_type: "bucket", target_id: goal.id,
+    target_name: "Former name", pending_plaid_transaction_id: "hold", pending_amount: 42,
+    pending_account_id: "11111111-1111-4111-8111-111111111111",
+    posted_transaction_id: pending.id, posted_plaid_transaction_id: "posted", posted_amount: 50,
+  };
+  h.budget.transactions = [{ ...pending, plaid_transaction_id: "posted" }];
+  h.budget.pendingPlanMatches = [pendingCharge];
+  const calls: unknown[] = [];
+  h.budget.reconcileTransaction = async (input: unknown) => calls.push(input);
+  return { ...h, pendingCharge, calls };
+}
+
+test("assigned charge requires explicit confirmation and uses its posted amount without closing the bucket", async () => {
+  const h = assignedBucketReview();
+  const tree = h.render("review");
+  assert.match(text(tree), /Assigned while pending.*Holiday.*Pending\s+\$42.00.*Posted\s+\$50.00.*\$100.00 available after this charge/);
+  assert.doesNotMatch(text(tree), /Former name|Flo suggests/);
+  assert.equal(h.calls.length, 0);
+  flatten(tree).find(node => node.props.accessibilityLabel === "Confirm $50.00 for Holiday").props.onPress();
+  await Promise.resolve();
+  assert.deepEqual(h.calls, [{
+    transactionId: pending.id, resolution: "goal", targetId: open.id, occurrenceDate: open.target_date,
+    plannedAmount: 150, settlement: "partial", extraCategory: undefined,
+  }]);
+  assert.equal(h.added(), 0);
+});
+
+test("assignment respects the account filter and never exposes a closed or overcommitted bucket as confirmable", () => {
+  const otherRef = "bank:22222222-2222-4222-8222-222222222222";
+  const h = assignedBucketReview({ ...open, funding_account_ref: otherRef } as typeof open);
+  h.budget.forecastAccounts.push({ ...h.budget.forecastAccounts[0], ref: otherRef, aliases: [otherRef], name: "Other account" });
+  let tree = h.render("review");
+  const confirmable = (tree: unknown) => flatten(tree).some(node => node.props.accessibilityLabel === "Confirm $50.00 for Holiday");
+  assert.match(text(tree), /belongs to another account/);
+  assert.equal(confirmable(tree), false);
+  flatten(tree).find(node => node.props.accessibilityRole === "checkbox" && /Include plans/.test(text(node))).props.onPress();
+  tree = h.render("review");
+  assert.ok(confirmable(tree));
+  h.budget.pendingBankTransactions = [{ plaid_transaction_id: "second", amount: -101, plaid_account_id: h.pendingCharge.pending_account_id }];
+  h.budget.pendingPlanMatches.push({ ...h.pendingCharge, id: "two", pending_plaid_transaction_id: "second", status: "active" });
+  tree = h.render("review");
+  assert.match(text(tree), /Only \$49.00 is available/);
+  assert.equal(confirmable(tree), false);
+  const manager = h.render("buckets");
+  for (const action of ["Close", "Delete"]) {
+    assert.ok(flatten(manager).find(node => node.props.accessibilityLabel === action + " Holiday bucket").props.disabled);
+  }
+  h.budget.goals = [{ ...open, closed_at: "2026-10-23" }];
+  tree = h.render("review");
+  assert.match(text(tree), /bucket is unavailable/);
+  assert.equal(confirmable(tree), false);
+  assert.equal(h.calls.length, 0);
 });

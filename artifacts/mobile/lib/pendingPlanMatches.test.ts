@@ -186,3 +186,18 @@ test("the posted replacement prioritizes the bill chosen while pending", () => {
   assert.equal(ranked[0]?.score, 100);
   assert.equal(ranked[0]?.reasons[0], "Matched while pending");
 });
+
+test("bucket identity wins over suggested bills on the actual posted charge only", () => {
+  const assigned = match({ target_type: "bucket", target_name: "Groceries", target_id: "spend", status: "ready_review", posted_transaction_id: "posted-1" });
+  const targets = [
+    { type: "bill", id: "spend", occurrenceDate: assigned.occurrence_date, score: 1000, reasons: ["Other match"] },
+    { type: "goal", id: "spend", occurrenceDate: "2027-02-15", score: 1, reasons: [] as string[] },
+  ];
+  const priority = prioritizePendingPlanTarget(targets, "posted-1", [assigned]);
+  assert.equal(priority[0].type, "goal");
+  assert.equal(priority[0].reasons[0], "Assigned while pending");
+  assert.equal(prioritizePendingPlanTarget(targets, "posted-2", [assigned]), targets);
+  assert.equal(prioritizePendingPlanTarget(targets, "posted-1", [{ ...assigned, status:"cancelled" }]), targets);
+  assert.equal(pendingPlanMatchForOccurrence([assigned], [], "spend", assigned.occurrence_date), undefined);
+  assert.deepEqual(debtSourceCommitmentsFromPendingMatches([assigned], [], [{ id:"posted-1" }]), []);
+});

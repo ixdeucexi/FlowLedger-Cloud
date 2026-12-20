@@ -97,7 +97,9 @@ test("the actual snowball editor stays available through clear, invalid draft an
 test("Review Center maps manual candidates in linear work while preserving debt flags and payloads", () => {
   const source = readFileSync("components/ReviewCenter.tsx", "utf8"), start = source.indexOf("      const manualTransactionById =");
   assert.ok(start >= 0);
-  const body = source.slice(start, source.indexOf("      goals.filter", start));
+  const end = source.indexOf("      candidates.push(...reviewBuckets.options)", start);
+  assert.ok(end > start);
+  const body = source.slice(start, end);
   const transactions = Array.from({ length: 20000 }, (_, i) => ({ id: `tx-${i}`, linked_bill_id: i % 2 ? "debt" : undefined, debt_applied_bill_id: i % 3 ? undefined : "debt" }));
   const targets = transactions.slice(-1000).map(transaction => ({ billId: transaction.id, name: transaction.id, category: "Other", plannedAmount: 50, occurrenceDates: ["2026-10-23"] }));
   let indexed = 0, lookups = 0;

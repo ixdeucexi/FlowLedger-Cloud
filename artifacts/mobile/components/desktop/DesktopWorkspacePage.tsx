@@ -10,7 +10,7 @@ import { useBudget } from "@/context/BudgetContext";
 import { isActiveTransaction } from "@/lib/billMatching";
 import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 import { desktopPlannerDestination } from "@/lib/desktopActions";
-import { spendingBucketSummary } from "@/lib/spendingBuckets";
+import { bucketAvailability, bucketHolds } from "@/lib/spendingBuckets";
 import { debtOccurrenceProgress } from "@/lib/debtPlanDomain";
 import { getUpcomingIncomeOccurrenceDates } from "@/lib/schedule";
 import { localDateString } from "@/lib/dateLabels";
@@ -390,12 +390,14 @@ function IncomePage({ onOpenPlanner }: { onOpenPlanner: () => void }) {
 }
 
 function GoalsPage({ onOpenPlanner }: { onOpenPlanner: () => void }) {
-  const { goals } = useBudget();
+  const { goals, pendingPlanMatches, pendingBankTransactions, transactions } = useBudget();
+  const heldByBucket = useMemo(() => bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions),
+    [pendingPlanMatches, pendingBankTransactions, transactions]);
   const active = goals.filter((goal) => !goal.closed_at && !goal.archived_at);
   const savings = active.filter((goal) => goal.goal_type === "savings");
   const current = savings.reduce((sum, goal) => sum + Math.max(0, goal.current_amount), 0);
   const target = savings.reduce((sum, goal) => sum + Math.max(0, goal.target_amount), 0);
-  const bucketRemaining = active.filter((goal) => goal.goal_type === "planned_expense").reduce((sum, goal) => sum + spendingBucketSummary(goal).remaining, 0);
+  const bucketRemaining = active.filter((goal) => goal.goal_type === "planned_expense").reduce((sum, goal) => sum + bucketAvailability(goal, heldByBucket).available, 0);
   const visible = goals.filter((goal) => !goal.archived_at && (goal.goal_type === "planned_expense" || !goal.closed_at));
   const progress = target > 0 ? Math.min(100, (current / target) * 100) : 0;
   return (
@@ -409,7 +411,7 @@ function GoalsPage({ onOpenPlanner }: { onOpenPlanner: () => void }) {
       </View>
       <View style={styles.goalGrid}>
         {visible.length ? visible.map((goal) => {
-          const bucket = goal.goal_type === "planned_expense" ? spendingBucketSummary(goal) : null;
+          const bucket = goal.goal_type === "planned_expense" ? bucketAvailability(goal, heldByBucket) : null;
           const percent = goal.target_amount > 0 ? Math.min(100, (goal.current_amount / goal.target_amount) * 100) : 0;
           return (
             <View key={goal.id} style={styles.goalCard}>
@@ -418,8 +420,8 @@ function GoalsPage({ onOpenPlanner }: { onOpenPlanner: () => void }) {
                 <StatusPill label={bucket ? bucket.closed ? "Closed bucket" : "Spending bucket" : "Savings"} tone="blue" />
               </View>
               <Text style={styles.goalName}>{goal.name}</Text>
-              <Text style={styles.goalAmount}>{bucket ? `${currency(bucket.closed ? bucket.released : bucket.remaining)} ${bucket.closed ? "released" : "remaining"}` : currency(goal.current_amount)} {!bucket ? <Text style={styles.goalTarget}>of {currency(goal.target_amount)}</Text> : null}</Text>
-              {bucket ? <Text style={styles.goalTarget}>{currency(bucket.planned)} planned · {currency(bucket.spent)} spent</Text> : null}
+              <Text style={styles.goalAmount}>{bucket ? `${currency(bucket.closed ? bucket.released : bucket.available)} ${bucket.closed ? "released" : "remaining"}` : currency(goal.current_amount)} {!bucket ? <Text style={styles.goalTarget}>of {currency(goal.target_amount)}</Text> : null}</Text>
+              {bucket ? <Text style={styles.goalTarget}>{currency(bucket.planned)} planned · {currency(bucket.spent)} spent{bucket.held ? ` · ${currency(bucket.held)} pending` : ""}</Text> : null}
               {bucket || goal.target_amount > 0 ? <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${percent}%` }]} /></View> : null}
               <View style={styles.goalFooter}><Text style={styles.goalPercent}>{!bucket && goal.target_amount <= 0 ? "No savings target set" : `${Math.round(percent)}% ${bucket ? "spent" : "funded"}`}</Text><Text style={styles.goalDate}>{shortDate(goal.target_date)}</Text></View>
             </View>

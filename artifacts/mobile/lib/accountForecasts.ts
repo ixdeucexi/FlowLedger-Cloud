@@ -1,3 +1,4 @@
+import { bucketHolds } from "./spendingBuckets";
 import { plannedTransferMonthProjection } from "./plannedAccountTransfers";
 import type {
   Account,
@@ -832,8 +833,23 @@ export function adjustPendingForecastEvents(
   const pending = snapshot.pendingBankTransactions.filter(
     (row) => row.amount < 0 && Number.isFinite(row.amount),
   );
+  // Individual account forecasts also deduct live bank holds. Release only
+  // those dollars from the dated reserve, before routing the actual payer.
+  // A bucket has one reserve, even when its target date is moved or carried.
+  const activeBuckets = bucketHolds(snapshot.pendingPlanMatches, snapshot.pendingBankTransactions, []);
+  if (activeBuckets.size) {
+    const unapplied = new Map(activeBuckets);
+    for (const event of adjusted) {
+      if (event.sourceType !== "goal" || event.kind !== "goal" || event.status !== "planned" || event.amount >= 0) continue;
+      const held = unapplied.get(event.sourceId);
+      if (!held) continue;
+      const covered = Math.min(held, -event.amount);
+      event.amount = money(event.amount + covered);
+      unapplied.set(event.sourceId, money(held - covered));
+    }
+  }
   for (const match of snapshot.pendingPlanMatches.filter(
-    (row) => row.status === "active",
+    (row) => row.status === "active" && (row.target_type === "bill" || row.target_type === "manual"),
   )) {
     const charge = pending.find(
       (row) => row.plaid_transaction_id === match.pending_plaid_transaction_id,

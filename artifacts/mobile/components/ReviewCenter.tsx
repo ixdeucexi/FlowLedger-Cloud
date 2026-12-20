@@ -35,7 +35,8 @@ import { subscriptionLinkKeys } from "@/lib/competitiveGrowth";
 import { createForgottenBillAndReconcile } from "@/lib/atomicFinancialMutations";
 import { assertFinancialMutationOnline } from "@/lib/networkStatus";
 import { prioritizePendingPlanTarget } from "@/lib/pendingPlanMatches";
-import { bucketEffectiveRouteDate, isEligibleSpendingBucketMatch, requestedBucketCloseGoal, spendingBucketSummary } from "@/lib/spendingBuckets";
+import { reviewBucketTargets } from "@/lib/reviewBucketTargets";
+import { bucketAvailability, bucketEffectiveRouteDate, requestedBucketCloseGoal, spendingBucketSummary } from "@/lib/spendingBuckets";
 import { removeBucketRemainderFundingSource, replaceBucketRemainderFundingSource } from "@/lib/snowballFunding";
 import { formatForecastDateLabel, lowestForecastDate } from "@/lib/forecastDisplay";
 
@@ -123,7 +124,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   const { user } = useAuth();
   const handledCloseRequestRef = useRef<string | null>(null);
   const {
-    activeHousehold, startupCoreReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches,
+    activeHousehold, startupCoreReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions,
     getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getDailyBalances,
     createSpendingBucketForTransaction, addGoal, updateGoal, deleteGoal, closeSpendingBucket, closeSpendingBucketAndRouteRemainder, reopenSpendingBucket,
     archiveSpendingBucket, restoreArchivedSpendingBucket,
@@ -235,6 +236,10 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
     }
     return { ref: resolveForecastAccountReference(raw, forecastAccounts), assigned: Boolean(raw) };
   };
+  const reviewBuckets = useMemo(
+    () => reviewBucketTargets(current, goals, pendingPlanMatches, pendingBankTransactions, transactions),
+    [current, goals, pendingPlanMatches, pendingBankTransactions, transactions],
+  );
   const targets = useMemo(() => {
     if (!current) return [];
     const [year, monthNumber] = current.date.split("-").map(Number);
@@ -325,11 +330,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             isDebt: Boolean(transaction?.debt_applied_bill_id || transaction?.linked_bill_id),
           });
         });
-      goals.filter(isEligibleSpendingBucketMatch)
-        .forEach(goal => candidates.push({
-          type: "goal", id: goal.id, name: goal.name, category: "Planned spending",
-          plannedAmount: Math.max(0, goal.target_amount - Math.max(0, goal.current_amount)), occurrenceDate: goal.target_date.slice(0, 10),
-        }));
+      candidates.push(...reviewBuckets.options);
       decisions.filter(decision => decision.status === "planned" || decision.status === "calendar")
         .forEach(decision => {
           const occurrenceDate = decision.calendar_date || (typeof decision.scenario?.date === "string" ? decision.scenario.date : "");
@@ -350,11 +351,19 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       .map(key => subscriptionBillLinks[key])
       .find(Boolean);
     const linkedRanking = prioritizeSavedBillTarget(learnedRanking, savedBillId);
-    return prioritizePendingPlanTarget(linkedRanking, current.id, pendingPlanMatches);
-  }, [bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, goals, incomes, pendingPlanMatches, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
+    return prioritizePendingPlanTarget(linkedRanking, current.id, reviewBuckets.rankingMatches);
+  }, [bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, goals, incomes, pendingPlanMatches, reviewBuckets, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
   const groupedTargets = useMemo(() => groupReviewTargets(targets), [targets]);
   const filteredTargets = useMemo(() => reviewTargetsForKind(targets, targetKind), [targets, targetKind]);
   const suggestion = targets[0];
+  const assigned = reviewBuckets.assignment;
+  const assignedTarget = assigned ? targets.find(target => target.type === "goal" && target.id === assigned.target_id) : undefined;
+  const assignedSummary = assigned ? reviewBuckets.amounts.get(assigned.target_id) : undefined;
+  const assignedGoal = assigned ? goals.find(goal => goal.id === assigned.target_id) : undefined;
+  const assignedOverage = assignedSummary && current ? Math.abs(current.amount) - assignedSummary.available : 0;
+  const assignedAction = assignedOverage > 0.005 ? "Review difference" : `Confirm ${money(current?.amount ?? 0)}`;
+  const varianceBucket = variance?.target.type === "goal" ? reviewBuckets.amounts.get(variance.target.id) : undefined;
+  const otherHeld = varianceBucket?.held ?? 0;
   const spendingBuckets = useMemo(() => goals
     .filter(goal => goal.goal_type === "planned_expense" && !goal.archived_at)
     .sort((left, right) => Number(Boolean(left.closed_at)) - Number(Boolean(right.closed_at))
@@ -483,6 +492,10 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
 
   const openBucketCloseChoices = (goal: Goal, fromReview = false) => {
     if (saving || bucketCloseInFlightRef.current || !canEditHousehold || goal.closed_at || goal.archived_at) return;
+    if ((fromReview ? reviewBuckets.otherHolds : reviewBuckets.allHolds).has(goal.id)) {
+      privacyAlert("Bucket still in use", "Review or unassign the other charges in this bucket before closing it.");
+      return;
+    }
     const { spent } = spendingBucketSummary(goal);
     const released = Math.max(0, Number(goal.target_amount) - spent);
     if (released > 0.005) {
@@ -752,7 +765,19 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       : target.type === "snowball" ? `${target.name} paid`
       : isBucket ? `${target.name} bucket updated`
       : `${target.name} paid`;
-    const notice = isBucket
+    const bucket = target.type === "goal" ? reviewBuckets.amounts.get(target.id) : undefined;
+    if (target.type === "goal" && (!bucket || variance && (variance.transaction.id !== current.id
+      || variance.transaction.amount !== current.amount) || !targets.some(candidate => candidate.type === "goal"
+        && candidate.id === target.id && candidate.plannedAmount === target.plannedAmount
+        && candidate.occurrenceDate === target.occurrenceDate))) {
+      setVariance(null);
+      setSplitCategory(null);
+      privacyAlert("Bucket or charge changed", "Review the latest amounts before matching.");
+      return false;
+    }
+    const notice = bucket
+      ? `${target.name} updated · ${money(Math.max(0, bucket.available - actual))} available`
+      : isBucket
       ? settlement === "partial"
         ? `${target.name} bucket updated · ${money(difference)} still set aside`
         : difference > 0.005 && actual < target.plannedAmount
@@ -792,6 +817,10 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   const chooseTarget = (target: RankedReviewTarget) => {
     if (!current || saving) return;
     const actual = Math.abs(current.amount);
+    if (target.type === "goal" && assigned?.target_id === target.id && actual < target.plannedAmount - 0.005) {
+      void resolveTarget(target, "partial");
+      return;
+    }
     if (Math.abs(actual - target.plannedAmount) < 0.005) {
       void resolveTarget(target, "exact");
       return;
@@ -931,7 +960,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
         <View style={styles.targetHeading}><Text style={[styles.targetName, { color: c.foreground }]} numberOfLines={2}>{target.name}</Text>{index === 0 && target.score >= 48 ? <Text style={[styles.suggested, { color: c.success }]}>SUGGESTED</Text> : null}</View>
         <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>{targetAccount(target).ref ? `${targetAccount(target).ref !== (current ? resolveTransactionAccountRef(current) : null) ? "Other account: " : ""}${accountForecastLabel(forecastAccounts.find(row => row.ref === targetAccount(target).ref) ?? { name: "Unavailable account" })}` : "Unassigned account"}</Text>
         <Text style={[styles.targetMeta, { color: c.mutedForeground }]}>
-          {target.type === "income" ? "Expected income" : target.type === "bill" ? "Bill" : target.type === "snowball" ? "Snowball plan" : target.type === "manual" ? "Manual Activity" : target.type === "decision" ? "Calendar plan" : "Set-aside bucket"}: {money(target.plannedAmount)} · {displayDate(target.occurrenceDate)}
+          {target.type === "income" ? "Expected income" : target.type === "bill" ? "Bill" : target.type === "snowball" ? "Snowball plan" : target.type === "manual" ? "Manual Activity" : target.type === "decision" ? "Calendar plan" : "Set-aside bucket"}: {money(target.type === "goal" ? reviewBuckets.amounts.get(target.id)?.available ?? 0 : target.plannedAmount)}{target.type === "goal" ? " available" : ""} · {displayDate(target.occurrenceDate)}
         </Text>
         {target.reasons.length ? <Text style={[styles.targetReason, { color: c.success }]}>{target.reasons.slice(0, 2).join(" · ")}</Text> : null}
       </View>
@@ -1023,18 +1052,20 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             </View>
           ) : null}
           {spendingBuckets.map((goal, index) => {
-            const summary = spendingBucketSummary(goal);
+            const summary = bucketAvailability(goal, reviewBuckets.allHolds);
+            const reserved = summary.held > 0;
             const routed = routedBucketIds.has(goal.id);
             return (
               <View key={goal.id} style={[styles.bucketRow, index > 0 && { borderTopWidth: 1, borderTopColor: c.border }]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Open ${goal.name} bucket`} disabled={saving} onPress={() => setSelectedBucketId(goal.id)} style={[styles.optionCopy, { minHeight: 44, justifyContent: "center" }]}>
                   <View style={styles.bucketNameRow}>
                     <BucketThumbnail goalId={goal.id} name={goal.name} size={32} />
-                    <Text numberOfLines={1} style={[styles.optionTitle, { color: c.foreground, flex: 1 }]}>{goal.name}</Text>
+                    <Text style={[styles.optionTitle, { color: c.foreground, flex: 1 }]}>{goal.name}</Text>
                     {goal.closed_at ? <Text style={[styles.closedBadge, { color: c.success, backgroundColor: c.success + "18" }]}>CLOSED</Text> : null}
                     <Feather name="chevron-right" size={18} color={c.mutedForeground} />
                   </View>
-                  <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>Planned {money(summary.planned)} · Spent {money(summary.spent)} · {summary.closed ? `Released ${money(summary.released)}` : `${money(summary.remaining)} left`}</Text>
+                  <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>Planned {money(summary.planned)} · Spent {money(summary.spent)} · {summary.closed ? `Released ${money(summary.released)}` : `${money(summary.available)} available`}</Text>
+                  {reserved ? <Text style={[styles.optionDescription, { color: c.warning }]}>{money(summary.held)} pending or awaiting review. Review these charges before closing or deleting this bucket.</Text> : null}
                 </Pressable>
                 <View style={styles.bucketActions}><Pressable accessibilityRole="button" accessibilityLabel={`Personalize ${goal.name} bucket`} accessibilityHint={bucketPersonalization.unavailableReason ?? undefined} disabled={saving || !bucketPersonalization.available} onPress={() => bucketPersonalization.open(goal.id)} style={[styles.bucketActionButton, { borderColor: c.border, opacity: bucketPersonalization.available ? 1 : 0.5 }]}><Feather name="image" size={13} color={c.primary} /><Text style={[styles.bucketActionText, { color: c.primary }]}>Personalize</Text></Pressable></View>
                 {canEditHousehold ? <View style={styles.bucketActions}>
@@ -1053,9 +1084,9 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`${goal.closed_at ? "Reopen" : "Close"} ${goal.name} bucket`}
-                    disabled={saving}
+                    disabled={saving || reserved}
                     onPress={() => goal.closed_at ? void reopenBucket(goal) : openBucketCloseChoices(goal)}
-                    style={({ pressed }) => [styles.bucketActionButton, { borderColor: goal.closed_at ? c.success + "66" : c.warning + "66", opacity: saving ? 0.5 : pressed ? 0.72 : 1 }]}
+                    style={({ pressed }) => [styles.bucketActionButton, { borderColor: goal.closed_at ? c.success + "66" : c.warning + "66", opacity: saving || reserved ? 0.5 : pressed ? 0.72 : 1 }]}
                   >
                     <Feather name={goal.closed_at ? "rotate-ccw" : "check-circle"} size={13} color={goal.closed_at ? c.success : c.warning} />
                     <Text style={[styles.bucketActionText, { color: goal.closed_at ? c.success : c.warning }]}>{goal.closed_at ? "Reopen" : "Close"}</Text>
@@ -1076,9 +1107,9 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Delete ${goal.name} bucket`}
-                      disabled={saving}
+                      disabled={saving || reserved}
                       onPress={() => deleteBucket(goal)}
-                      style={({ pressed }) => [styles.bucketActionButton, { borderColor: c.destructive + "66", opacity: saving ? 0.5 : pressed ? 0.72 : 1 }]}
+                      style={({ pressed }) => [styles.bucketActionButton, { borderColor: c.destructive + "66", opacity: saving || reserved ? 0.5 : pressed ? 0.72 : 1 }]}
                     >
                       <Feather name="trash-2" size={13} color={c.destructive} />
                       <Text style={[styles.bucketActionText, { color: c.destructive }]}>Delete</Text>
@@ -1103,7 +1134,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
               {showArchivedBuckets ? archivedBuckets.map(goal => (
                 <View key={goal.id} style={[styles.archivedRow, { borderTopColor: c.border }]}>
                   <Pressable accessibilityRole="button" accessibilityLabel={`Open ${goal.name} bucket`} disabled={saving} onPress={() => setSelectedBucketId(goal.id)} style={[styles.optionCopy, { minHeight: 44, justifyContent: "center" }]}>
-                    <View style={styles.bucketNameRow}><BucketThumbnail goalId={goal.id} name={goal.name} size={30} /><Text numberOfLines={1} style={[styles.optionTitle, { color: c.foreground, flex: 1 }]}>{goal.name}</Text><Feather name="chevron-right" size={18} color={c.mutedForeground} /></View>
+                    <View style={styles.bucketNameRow}><BucketThumbnail goalId={goal.id} name={goal.name} size={30} /><Text style={[styles.optionTitle, { color: c.foreground, flex: 1 }]}>{goal.name}</Text><Feather name="chevron-right" size={18} color={c.mutedForeground} /></View>
                     <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>Completed bucket · history preserved</Text>
                   </Pressable>
                   <View style={styles.bucketActions}><Pressable accessibilityRole="button" accessibilityLabel={`Personalize ${goal.name} bucket`} accessibilityHint={bucketPersonalization.unavailableReason ?? undefined} disabled={saving || !bucketPersonalization.available} onPress={() => bucketPersonalization.open(goal.id)} style={[styles.bucketActionButton, { borderColor: c.border, opacity: bucketPersonalization.available ? 1 : 0.5 }]}><Feather name="image" size={13} color={c.primary} /><Text style={[styles.bucketActionText, { color: c.primary }]}>Personalize</Text></Pressable></View>
@@ -1182,7 +1213,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
               <Feather name={current.amount < 0 ? "arrow-up-right" : "arrow-down-left"} size={20} color={current.amount < 0 ? c.destructive : c.success} />
             </View>
             <View style={styles.transactionCopy}>
-              <Text style={[styles.transactionName, { color: c.foreground }]} numberOfLines={2}>{transactionName(current)}</Text>
+              <Text style={[styles.transactionName, { color: c.foreground }]}>{transactionName(current)}</Text>
               <Text style={[styles.transactionMeta, { color: c.mutedForeground }]}>{displayDate(current.date)} · Posted</Text>
               <Text style={[styles.transactionMeta, { color: c.primary }]}>{accountForecastLabel(forecastAccounts.find(row => row.ref === resolveTransactionAccountRef(current)) ?? { name: "Account unavailable" })}</Text>
             </View>
@@ -1192,34 +1223,70 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
           {!resolveTransactionAccountRef(current) ? <Text style={[styles.sectionCopy, { color: c.warning }]}>This bank account needs to be refreshed before matching.</Text> : null}
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: showOtherAccounts }} aria-checked={showOtherAccounts} onPress={() => setShowOtherAccounts(value => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
             <Feather name={showOtherAccounts ? "check-square" : "square"} size={20} color={c.primary} />
-            <Text style={{ color: c.foreground }}>Include plans from other accounts</Text>
+            <Text style={{ flex: 1, color: c.foreground }}>Include plans from other accounts</Text>
           </Pressable>
-          {suggestion && suggestion.score >= 78 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Use Flo suggestion ${suggestion.name}`}
-              disabled={saving}
-              onPress={() => chooseTarget(suggestion)}
-              style={({ pressed }) => [
-                styles.floSuggestion,
-                {
-                  backgroundColor: c.success + "14",
-                  borderColor: c.success + "55",
-                  opacity: saving ? 0.55 : pressed ? 0.78 : 1,
-                },
-              ]}
-            >
-              <FloLogo size={34} />
-              <View style={styles.optionCopy}>
-                <Text style={[styles.optionDescription, { color: c.success }]}>Suggested</Text>
-                <Text style={[styles.optionTitle, { color: c.foreground }]}>Flo suggests {suggestion.name}</Text>
-                <Text style={[styles.optionDescription, { color: c.success }]}>
-                  {suggestion.reasons.slice(0, 2).join(" · ")}
-                </Text>
+          {assigned ? (
+            <View style={[styles.assignedBucket, { borderColor: c.primary + "55", backgroundColor: c.primary + "0D" }]}>
+              <View style={styles.bucketNameRow}>
+                <BucketThumbnail goalId={assigned.target_id} name={assignedGoal?.name ?? assigned.target_name} size={36} />
+                <View style={styles.optionCopy}>
+                  <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>Assigned while pending</Text>
+                  <Text style={[styles.optionTitle, { color: c.foreground }]}>{assignedGoal?.name ?? assigned.target_name}</Text>
+                </View>
               </View>
-              <Text style={[styles.useSuggestionText, { color: c.success }]}>Use</Text>
-            </Pressable>
-          ) : null}
+              {Math.abs(assigned.pending_amount - Math.abs(current.amount)) > 0.005 ? (
+                <Text style={[styles.optionDescription, { color: c.foreground }]}>Pending {money(assigned.pending_amount)} · Posted {money(current.amount)}</Text>
+              ) : null}
+              {assignedTarget && assignedSummary ? <>
+                <Text style={[styles.optionDescription, { color: assignedOverage > 0.005 ? c.warning : c.foreground }]}>
+                  {assignedOverage > 0.005
+                    ? `${money(assignedOverage)} over the bucket budget. Review the difference before matching.`
+                    : `${money(assignedSummary.available - Math.abs(current.amount))} available after this charge.`}
+                </Text>
+                <Pressable accessibilityRole="button" disabled={saving} onPress={() => chooseTarget(assignedTarget)}
+                  accessibilityLabel={`${assignedAction} for ${assignedTarget.name}`}
+                  style={({ pressed }) => [styles.primaryButton, { backgroundColor: c.primary, opacity: saving ? 0.5 : pressed ? 0.75 : 1 }]}>
+                  <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{assignedAction}</Text>
+                </Pressable>
+              </> : (
+                <Text style={[styles.optionDescription, { color: c.warning }]}>
+                  {assignedSummary && assignedSummary.held > 0 && assignedOverage > 0.005
+                    ? `Other charges are reserved here. Only ${money(assignedSummary.available)} is available. Adjust the budget or choose another match.`
+                    : assignedSummary && assignedGoal?.funding_account_ref && !showOtherAccounts && resolveTransactionAccountRef(current)
+                      && resolveForecastAccountReference(assignedGoal.funding_account_ref, forecastAccounts)
+                      ? "This bucket belongs to another account. Turn on Include plans from other accounts to review it."
+                      : "This bucket is unavailable. Check your accounts and bucket budget or choose another match."}
+                </Text>
+              )}
+            </View>
+          ) : <>
+            {suggestion && suggestion.score >= 78 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Use Flo suggestion ${suggestion.name}`}
+                disabled={saving}
+                onPress={() => chooseTarget(suggestion)}
+                style={({ pressed }) => [
+                  styles.floSuggestion,
+                  {
+                    backgroundColor: c.success + "14",
+                    borderColor: c.success + "55",
+                    opacity: saving ? 0.55 : pressed ? 0.78 : 1,
+                  },
+                ]}
+              >
+                <FloLogo size={34} />
+                <View style={styles.optionCopy}>
+                  <Text style={[styles.optionDescription, { color: c.success }]}>Suggested</Text>
+                  <Text style={[styles.optionTitle, { color: c.foreground }]}>Flo suggests {suggestion.name}</Text>
+                  <Text style={[styles.optionDescription, { color: c.success }]}>
+                    {suggestion.reasons.slice(0, 2).join(" · ")}
+                  </Text>
+                </View>
+                <Text style={[styles.useSuggestionText, { color: c.success }]}>Use</Text>
+              </Pressable>
+            ) : null}
+          </>}
 
           {current.amount < 0 ? (
             <MatchTypeFilters
@@ -1235,10 +1302,11 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>{groupedTargets.income.length ? "Choose the income this deposit belongs to." : "No expected income was found for this month."}</Text>
             {groupedTargets.income.map(renderTarget)}
           </> : <>
-            <Text style={[styles.sectionTitle, { color: c.foreground }]}>{targetKind ? matchTargetKindLabels[targetKind] : suggestion && suggestion.score >= 78 ? "Choose a type for other entries" : "Choose a match type"}</Text>
+            <Text style={[styles.sectionTitle, { color: c.foreground }]}>{targetKind ? matchTargetKindLabels[targetKind] : assigned ? "Choose a different match" : suggestion && suggestion.score >= 78 ? "Choose a type for other entries" : "Choose a match type"}</Text>
             <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
               {!targetKind
-                ? suggestion && suggestion.score >= 78
+                ? assigned ? "You can still choose a different entry for the posted charge."
+                : suggestion && suggestion.score >= 78
                   ? "Use the suggestion above, or choose Bill, Debt, Manual transaction, or Buckets to see other entries. Nothing is matched until you choose an entry."
                   : "Choose Bill, Debt, Manual transaction, or Buckets to see matching entries. Nothing is matched until you choose an entry."
                 : !filteredTargets.length
@@ -1436,7 +1504,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       <Modal visible={!!variance} transparent animationType="fade" onRequestClose={() => { setVariance(null); setSplitCategory(null); }}>
         <Pressable style={styles.overlay} onPress={() => { setVariance(null); setSplitCategory(null); }}>
           <Pressable style={[styles.modalCard, { backgroundColor: c.card, borderColor: c.border }]} onPress={() => {}}>
-            {variance ? <>
+            {variance ? <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>
               <View style={styles.floModalLogo}><FloLogo size={74} /></View>
               <Text style={[styles.modalEyebrow, { color: c.primary }]}>FLO CAN HELP</Text>
               <Text style={[styles.modalTitle, { color: c.foreground }]}>
@@ -1447,17 +1515,17 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
                   : `${variance.target.name} was ${money(Math.abs(variance.transaction.amount) - variance.target.plannedAmount)} above the planned amount`}
               </Text>
               {variance.direction === "lower" && (variance.target.type === "goal" || variance.target.type === "decision") ? (
-                <Text style={[styles.modalDescription, { color: c.mutedForeground }]}>Keep the rest set aside or close the bucket.</Text>
+                <Text style={[styles.modalDescription, { color: c.mutedForeground }]}>{otherHeld ? `${money(otherHeld)} stays reserved for other charges.` : "Keep the rest set aside or close the bucket."}</Text>
               ) : null}
               <View style={[styles.amountBox, { backgroundColor: c.muted }]}>
-                <View style={styles.amountLine}><Text style={[styles.amountLabel, { color: c.mutedForeground }]}>{variance.target.type === "goal" || variance.target.type === "decision" ? "Bucket remaining" : "Plan amount"}</Text><Text style={[styles.amountValue, { color: c.foreground }]}>{money(variance.target.plannedAmount)}</Text></View>
+                <View style={styles.amountLine}><Text style={[styles.amountLabel, { color: c.mutedForeground }]}>{variance.target.type === "goal" || variance.target.type === "decision" ? "Bucket remaining" : "Plan amount"}</Text><Text style={[styles.amountValue, { color: c.foreground }]}>{money(varianceBucket?.available ?? variance.target.plannedAmount)}</Text></View>
                 <View style={styles.amountLine}><Text style={[styles.amountLabel, { color: c.mutedForeground }]}>{variance.target.type === "goal" || variance.target.type === "decision" ? "This purchase" : "Bank amount"}</Text><Text style={[styles.amountValue, { color: c.foreground }]}>{money(variance.transaction.amount)}</Text></View>
-                <View style={styles.amountLine}><Text style={[styles.amountLabel, { color: variance.direction === "higher" ? c.warning : c.success }]}>{variance.direction === "higher" ? "Above planned amount" : variance.target.type === "goal" || variance.target.type === "decision" ? "Left in bucket" : "Money left"}</Text><Text style={[styles.amountValue, { color: variance.direction === "higher" ? c.warning : c.success }]}>{money(Math.abs(Math.abs(variance.transaction.amount) - variance.target.plannedAmount))}</Text></View>
+                <View style={styles.amountLine}><Text style={[styles.amountLabel, { color: variance.direction === "higher" ? c.warning : c.success }]}>{variance.direction === "higher" ? "Above planned amount" : variance.target.type === "goal" || variance.target.type === "decision" ? "Left in bucket" : "Money left"}</Text><Text style={[styles.amountValue, { color: variance.direction === "higher" ? c.warning : c.success }]}>{money(Math.abs(Math.abs(variance.transaction.amount) - (varianceBucket?.available ?? variance.target.plannedAmount)))}</Text></View>
               </View>
 
               {variance.direction === "lower" ? variance.target.type === "goal" || variance.target.type === "decision" ? <>
                 <Pressable disabled={saving} onPress={() => void resolveTarget(variance.target, "partial")} style={[styles.primaryButton, { backgroundColor: c.primary }]}><Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>Add {money(variance.transaction.amount)} to bucket</Text></Pressable>
-                <Pressable disabled={saving} onPress={() => variance.target.type === "goal" ? void closeBucketAfterPartialMatch() : void resolveTarget(variance.target, "full")} style={[styles.secondaryButton, { borderColor: c.border }]}><Text style={[styles.secondaryButtonText, { color: c.foreground }]}>Close bucket · release {money(variance.target.plannedAmount - Math.abs(variance.transaction.amount))}</Text></Pressable>
+                {!otherHeld ? <Pressable disabled={saving} onPress={() => variance.target.type === "goal" ? void closeBucketAfterPartialMatch() : void resolveTarget(variance.target, "full")} style={[styles.secondaryButton, { borderColor: c.border }]}><Text style={[styles.secondaryButtonText, { color: c.foreground }]}>Close bucket · release {money(variance.target.plannedAmount - Math.abs(variance.transaction.amount))}</Text></Pressable> : null}
               </> : <>
                 <Pressable disabled={saving} onPress={() => variance.target.type === "bill" ? void confirmLowerFullPayment() : void resolveTarget(variance.target, "full")} style={[styles.primaryButton, { backgroundColor: c.primary }]}><Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>Yes, this was the full amount</Text></Pressable>
                 <Pressable disabled={saving} onPress={() => void resolveTarget(variance.target, "partial")} style={[styles.secondaryButton, { borderColor: c.border }]}><Text style={[styles.secondaryButtonText, { color: c.foreground }]}>No, keep the rest open</Text></Pressable>
@@ -1478,7 +1546,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
                 if (variance.direction === "lower" && (variance.target.type === "goal" || variance.target.type === "decision")) skipCurrent();
                 else { setVariance(null); setSplitCategory(null); }
               }} style={styles.cancelButton}><Text style={[styles.cancelText, { color: c.mutedForeground }]}>{variance.direction === "lower" && (variance.target.type === "goal" || variance.target.type === "decision") ? "Skip this transaction for now" : "Not this item"}</Text></Pressable>
-            </> : null}
+            </ScrollView> : null}
           </Pressable>
         </Pressable>
       </Modal>
@@ -1520,6 +1588,7 @@ const styles = StyleSheet.create({
   transactionCopy: { flexGrow: 1, flexBasis: 160, minWidth: 0 },
   transactionName: { fontSize: 17, fontFamily: "Inter_800ExtraBold" }, transactionMeta: { fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 4 },
   transactionAmount: { flexShrink: 0, maxWidth: "100%", marginLeft: "auto", fontSize: 17, fontFamily: "Inter_800ExtraBold" },
+  assignedBucket: { borderWidth: 1, borderRadius: 15, padding: 14, gap: 7, marginBottom: 12 },
   floSuggestion: { minHeight: 62, borderWidth: 1, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   useSuggestionText: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
   sectionTitle: { fontSize: 16, fontFamily: "Inter_800ExtraBold", marginTop: 4 },
