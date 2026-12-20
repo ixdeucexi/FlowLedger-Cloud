@@ -1,10 +1,10 @@
 import Feather from "@expo/vector-icons/Feather";
 import * as AppleAuthentication from "expo-apple-authentication";
-import { LinearGradient } from "expo-linear-gradient";
+import { FlowBackdrop } from "@/components/FlowBackdrop";
 import { useGlobalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
-  ActivityIndicator, Image, KeyboardAvoidingView, Platform,
+  ActivityIndicator, KeyboardAvoidingView, Platform,
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -149,17 +149,7 @@ export default function LoginScreen() {
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}>
             <View style={[styles.hero, desktop && styles.desktopHero]}>
-              <Image
-                accessible={false}
-                source={require("@/assets/images/lake.webp")}
-                style={styles.lake}
-                resizeMode="cover"
-              />
-              <LinearGradient
-                colors={["rgba(0,38,52,0)", "rgba(0,38,52,0.82)"]}
-                style={StyleSheet.absoluteFill}
-                pointerEvents="none"
-              />
+              <FlowBackdrop />
               <Text style={[styles.tagline, desktop && styles.desktopTagline]}>Your money, clearly.</Text>
             </View>
 
@@ -343,7 +333,6 @@ const styles = StyleSheet.create({
   desktopCard: { flexDirection: "row", maxWidth: 960, borderRadius: 26 },
   hero: { minHeight: 138, padding: 20, justifyContent: "flex-end", overflow: "hidden", backgroundColor: "#063a42" },
   desktopHero: { width: "48%", padding: 34 },
-  lake: { ...StyleSheet.absoluteFillObject, width: "100%", height: "100%" },
   tagline: { fontSize: 24, lineHeight: 31, letterSpacing: -0.7, fontFamily: "Inter_700Bold", color: "#ffffff" },
   desktopTagline: { fontSize: 42, lineHeight: 48, letterSpacing: -1.6, maxWidth: 310 },
   form: { padding: 20, paddingVertical: 24 },

@@ -389,7 +389,7 @@ header p {
   stroke-width: 2.15;
 }
 .balance {
-  background: #043641 url("/preview/lake.webp") center 52% / cover;
+  background: linear-gradient(to top right, #052f3d, #035456, #067563);
   isolation: isolate;
   position: relative;
   min-height: 228px;
@@ -402,14 +402,13 @@ header p {
   border-radius: 24px;
   box-shadow: 0 5px 16px -9px #1034414d;
 }
-.balance:before {
-  content: "";
+.balance-art {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: -1;
-  background:
-    linear-gradient(92deg, #00293235, transparent 70%),
-    linear-gradient(18deg, #00263270, transparent 62%);
+  pointer-events: none;
 }
 .balance-top {
   gap: 13px;
@@ -1064,9 +1063,6 @@ dialog .primary {
   .money {
     font-size: 14.5px;
   }
-  .balance:before {
-    background: linear-gradient(28deg, #002937c4, transparent 70%);
-  }
 }
 @media (max-width: 1010px) {
   :root {
@@ -1141,9 +1137,6 @@ dialog .primary {
   }
   .balance {
     padding: 25px;
-  }
-  .balance:before {
-    background: linear-gradient(32deg, #002936d6, transparent 72%);
   }
   .plot {
     min-height: 190px;
@@ -1223,12 +1216,6 @@ dialog .primary {
     border-radius: 21px;
     min-height: 212px;
     padding: 21px 22px 19px;
-    background-position: 58% center;
-  }
-  .balance:before {
-    background:
-      linear-gradient(15deg, #022836eb, #002d3a42 58%, transparent 78%),
-      linear-gradient(90deg, #00354399, transparent 80%);
   }
   .balance-top {
     gap: 7px;
@@ -1554,11 +1541,6 @@ dialog .primary {
   border-radius: 50%;
 }
 @media (max-width: 720px) {
-  .balance:before {
-    background:
-      linear-gradient(0deg, #022736bf, transparent 52%),
-      linear-gradient(75deg, #002837a6, transparent 86%);
-  }
 }
 @media (max-width: 359px) {
   .mobile-brand {

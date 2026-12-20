@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { Image, Platform, StyleSheet, useWindowDimensions } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import { Platform, StyleSheet, useWindowDimensions } from "react-native";
+import { FlowBackdrop } from "@/components/FlowBackdrop";
 import Feather from "@expo/vector-icons/Feather";
 import { useRouter } from "expo-router";
 import Svg, {
@@ -84,36 +84,7 @@ export function LakeBalanceCard(props: BalanceProps) {
         },
       ]}
     >
-      <Image
-        source={require("../assets/images/lake.webp")}
-        resizeMode="cover"
-        accessible={false}
-        style={s.art}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={[
-          appearance.contrast === "high" ? "#002631e8" : "#00293277",
-          "#00293200",
-        ]}
-        start={{ x: 0, y: 0.75 }}
-        end={{ x: wide ? 0.68 : 0.95, y: 0.55 }}
-        style={StyleSheet.absoluteFill}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={[
-          "#00273500",
-          appearance.contrast === "high"
-            ? "#002735e6"
-            : wide
-              ? "#00273570"
-              : "#002735db",
-        ]}
-        start={{ x: 0, y: splitRows ? 0.21 : 0.39 }}
-        end={{ x: 0, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
+      <FlowBackdrop highContrast={appearance.contrast === "high"} />
       <View style={s.row}>
         <Pressable
           accessibilityRole="button"
@@ -733,7 +704,6 @@ const s = StyleSheet.create({
     borderRadius: 22,
     justifyContent: "center",
   },
-  art: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" },
   row: { flexDirection: "row", alignItems: "center" },
   eye: {
     width: 42,

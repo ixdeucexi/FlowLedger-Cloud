@@ -36,6 +36,7 @@ import {
   type DebtPaymentAppliedDetail,
 } from "@/components/DebtPaymentAppliedModal";
 import { DesktopActivityPage } from "@/components/desktop/DesktopActivityPage";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
@@ -299,6 +300,13 @@ const SOURCE_META: Record<
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+function activityBadgeKind(item: ActivityItem) {
+  if (item.source === "transfer") return "transfer";
+  if (item.source === "extra_payment" || item.debtName || item.category === "Debt") return "debt";
+  if (item.source === "bill_payment") return "bill";
+  return item.source === "income" || item.amount >= 0 ? "income" : "expense";
+}
 
 function formatDate(dateStr: string) {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -2754,14 +2762,15 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             >
               {/* Icon + title */}
               <View style={styles.sheetHeader}>
-                <View
-                  style={[
-                    styles.sheetIconWrap,
-                    { backgroundColor: meta.color + "20" },
-                  ]}
-                >
-                  <Feather name={meta.icon} size={26} color={meta.color} />
-                </View>
+                <MerchantBadge
+                  name={detailItem.label}
+                  category={detailItem.category}
+                  kind={activityBadgeKind(detailItem)}
+                  size={52}
+                  fallbackIcon={meta.icon}
+                  fallbackColor={meta.color}
+                  fallbackBackground={meta.color + "20"}
+                />
                 <View style={{ flex: 1 }}>
                   <Text
                     style={[styles.sheetName, { color: c.foreground }]}
@@ -3466,6 +3475,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             amount: item.amount,
             label: item.label,
             category: item.category,
+            badgeKind: activityBadgeKind(item),
             source: item.source,
             editable: item.editable,
             pending: item.pending,
@@ -3611,19 +3621,15 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     { backgroundColor: sourceMeta.color },
                   ]}
                 />
-                {/* Source icon */}
-                <View
-                  style={[
-                    styles.sourceIcon,
-                    { backgroundColor: sourceMeta.color + "20" },
-                  ]}
-                >
-                  <Feather
-                    name={sourceMeta.icon}
-                    size={19}
-                    color={sourceMeta.color}
-                  />
-                </View>
+                <MerchantBadge
+                  name={item.label}
+                  category={item.category}
+                  kind={activityBadgeKind(item)}
+                  size={38}
+                  fallbackIcon={sourceMeta.icon}
+                  fallbackColor={sourceMeta.color}
+                  fallbackBackground={sourceMeta.color + "20"}
+                />
 
                 {/* Middle */}
                 <View style={styles.txMid}>
@@ -5683,14 +5689,6 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   rowAccent: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3 },
-  sourceIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    flexShrink: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   txMid: { flex: 1, minWidth: 0 },
   txNote: { fontSize: 14, fontFamily: "Inter_800ExtraBold", marginBottom: 4 },
   txMetaLine: { fontSize: 10, fontFamily: "Inter_500Medium", lineHeight: 15 },
@@ -5760,13 +5758,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: 14,
     marginBottom: 18,
-  },
-  sheetIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: "center",
-    justifyContent: "center",
   },
   sheetName: {
     fontSize: 20,

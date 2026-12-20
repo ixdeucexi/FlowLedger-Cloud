@@ -6,6 +6,7 @@ import React, { useMemo, useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
 
 import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import {
   CardHeader,
@@ -408,10 +409,8 @@ function UpcomingBills({
                 ]}
               >
                 <View style={styles.upcomingBillCell}>
-                  <View style={styles.billIcon}>
-                    <Feather name="file-text" size={15} color={palette.purple} />
-                  </View>
-                  <View style={styles.upcomingName}>
+                  <MerchantBadge name={row.bill.name} category={row.bill.category} kind="bill" size={34} />
+                  <View style={styles.merchantCopy}>
                     <Text style={styles.rowStrong} numberOfLines={1}>{row.bill.name}</Text>
                     <Text style={styles.rowMuted} numberOfLines={1}>{row.bill.category}</Text>
                   </View>
@@ -586,9 +585,12 @@ function BillsTable({
               onPress={() => onOpen(row.bill)}
               style={({ pressed }) => [table.row, pressed && styles.pressed]}
             >
-              <View style={styles.colBill}>
-                <Text style={table.cellStrong}>{row.bill.name}</Text>
-                <Text style={styles.rowMuted}>{row.bill.category}</Text>
+              <View style={[styles.colBill, styles.merchantCell]}>
+                <MerchantBadge name={row.bill.name} category={row.bill.category} kind="bill" size={30} />
+                <View style={styles.merchantCopy}>
+                  <Text style={table.cellStrong}>{row.bill.name}</Text>
+                  <Text style={styles.rowMuted}>{row.bill.category}</Text>
+                </View>
               </View>
               <View style={styles.colCategory}>
                 <StatusBadge label={row.bill.category} tone="green" />
@@ -831,15 +833,9 @@ function DebtsDesktop({
                 onPress={() => onOpen(bill)}
                 style={({ pressed }) => [table.row, pressed && styles.pressed]}
               >
-                <View style={[styles.debtColName, styles.debtNameCell]}>
-                  <View style={styles.billIcon}>
-                    <Feather
-                      name="credit-card"
-                      size={15}
-                      color={palette.purple}
-                    />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
+                <View style={[styles.debtColName, styles.merchantCell]}>
+                  <MerchantBadge name={bill.name} category={bill.category} kind="debt" size={30} />
+                  <View style={styles.merchantCopy}>
                     <Text style={table.cellStrong}>{bill.name}</Text>
                     <Text style={styles.rowMuted}>
                       {bill.is_recurring ? "Recurring debt" : "Debt"}
@@ -982,15 +978,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
-  billIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: palette.purpleSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  upcomingName: { flex: 1, minWidth: 0 },
+  merchantCell: { flexDirection: "row", alignItems: "center", gap: 9 },
+  merchantCopy: { flex: 1, minWidth: 0 },
   upcomingDate: { width: 180, minWidth: 0 },
   upcomingAmountColumn: { width: 130 },
   upcomingAmount: {
@@ -1138,7 +1127,6 @@ const styles = StyleSheet.create({
   debtExtraText: { color: palette.green, fontSize: 11, marginTop: 2 },
   debtColDue: { flex: 0.95, minWidth: 82 },
   debtColStatus: { flex: 0.9, minWidth: 76 },
-  debtNameCell: { flexDirection: "row", alignItems: "center", gap: 9 },
   miniTrack: {
     width: 76,
     height: 4,

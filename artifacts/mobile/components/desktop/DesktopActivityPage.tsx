@@ -18,6 +18,7 @@ import {
   desktopTableStyles as table,
 } from "@/components/desktop/DesktopUI";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { exportActivityCsv } from "@/lib/activityCsv";
 import {
   countsInDisplayedCashFlow,
@@ -31,6 +32,7 @@ export type DesktopActivityRow = {
   amount: number;
   label: string;
   category: string;
+  badgeKind: React.ComponentProps<typeof MerchantBadge>["kind"];
   source:
     | "transaction"
     | "bank_transaction"
@@ -627,31 +629,12 @@ export function DesktopActivityPage({
                       <View
                         style={[styles.colDescription, styles.descriptionCell]}
                       >
-                        <View
-                          style={[
-                            styles.activityIcon,
-                            {
-                              backgroundColor:
-                                row.amount >= 0
-                                  ? palette.greenSoft
-                                  : palette.purpleSoft,
-                            },
-                          ]}
-                        >
-                          <Feather
-                            name={
-                              row.source === "transfer"
-                                ? "repeat"
-                                : row.amount >= 0
-                                  ? "trending-up"
-                                  : "shopping-bag"
-                            }
-                            size={14}
-                            color={
-                              row.amount >= 0 ? palette.green : palette.purple
-                            }
-                          />
-                        </View>
+                        <MerchantBadge
+                          name={row.label}
+                          category={row.category}
+                          kind={row.badgeKind}
+                          size={28}
+                        />
                         <View style={styles.descriptionCopy}>
                           <Text style={table.cellStrong} numberOfLines={1}>
                             {row.label}
@@ -1067,13 +1050,6 @@ const styles = StyleSheet.create({
   colAction: { width: 24, alignItems: "flex-end" },
   descriptionCell: { flexDirection: "row", alignItems: "center", gap: 7 },
   descriptionCopy: { flex: 1, minWidth: 0 },
-  activityIcon: {
-    width: 27,
-    height: 27,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   sortHeader: { flexDirection: "row", alignItems: "center", gap: 3 },
   loadMoreState: {
     minHeight: 66,

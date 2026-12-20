@@ -38,6 +38,7 @@ import { useBudget } from "@/context/BudgetContext";
 import { useAuth } from "@/context/AuthContext";
 import { MobileBrandHeader, mobileProfile } from "@/components/MobileBrandHeader";
 import { BalanceForecast, LakeBalanceCard } from "@/components/LakeDashboard";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { useDashboardFinancialSnapshot } from "@/context/DashboardFinancialSnapshotContext";
 import { useMembership } from "@/context/MembershipContext";
 import { useColors } from "@/hooks/useColors";
@@ -1315,9 +1316,12 @@ overview: (<View style={styles.overview}>
                   onPress={() => router.push({ pathname: "/(tabs)/monthly", params: { openDate, openDateAt: String(Date.now()) } })}
                   style={({ pressed }) => [styles.upcomingRow, { borderTopWidth: index ? 1 : 0, borderTopColor: c.border, opacity: pressed ? 0.75 : 1 }]}
                 >
-                  <View style={[styles.paymentIcon, { backgroundColor: payment.isDebt ? c.secondary : c.warning + "15" }]}>
-                    <Feather name={payment.isDebt ? "credit-card" : "file-text"} size={18} color={payment.isDebt ? c.secondaryForeground : c.warning} />
-                  </View>
+                  <MerchantBadge
+                    name={payment.name}
+                    category={payment.category}
+                    kind={payment.isDebt ? "debt" : "bill"}
+                    size={38}
+                  />
                   <View style={styles.rowCopy}>
                     <AppText style={[styles.rowName, { color: c.foreground }]} numberOfLines={1}>{payment.name}</AppText>
                     <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{label}{payment.pending ? " · Pending at bank" : ""}</AppText>
@@ -2099,7 +2103,6 @@ const styles = StyleSheet.create({
   upcomingHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   upcomingRow: { flexDirection: "row", alignItems: "center", minHeight: 65, paddingVertical: 10, gap: 10 },
   allBills: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 5 },
-  paymentIcon: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
   savingsPanel: { padding: 15, borderRadius: 20, borderWidth: 1, marginBottom: 15 },
   floLink: { flexDirection: "row", alignItems: "center", gap: 12, padding: 16, minHeight: 76, borderRadius: 20 },
   setupCard: { borderWidth: 1, borderRadius: 18, padding: 14, marginBottom: 12 },

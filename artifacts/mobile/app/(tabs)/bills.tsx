@@ -12,6 +12,7 @@ import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { DesktopBillsDebtsPage } from "@/components/desktop/DesktopBillsDebtsPage";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
@@ -64,21 +65,6 @@ const CAT_COLORS: Record<string, string> = {
   Savings: "#22c55e",
   Debt: "#e11d48",
   Other: "#94a3b8",
-};
-
-const CATEGORY_ICONS: Partial<Record<string, React.ComponentProps<typeof Feather>["name"]>> = {
-  Housing: "home",
-  Utilities: "zap",
-  Insurance: "shield",
-  Transportation: "truck",
-  Food: "coffee",
-  Groceries: "shopping-cart",
-  Restaurant: "coffee",
-  Entertainment: "play-circle",
-  Health: "heart",
-  Education: "book-open",
-  Savings: "target",
-  Debt: "credit-card",
 };
 
 function summaryMoney(value: number) {
@@ -780,13 +766,8 @@ export default function BillsScreen() {
           { backgroundColor: c.card, borderColor: c.border, borderRadius: 16, opacity: pressed ? 0.88 : 1 },
         ]}
       >
-        <View
-          style={[
-            styles.categoryIcon,
-            { backgroundColor: catColor + "20" },
-          ]}
-        >
-          <Feather name={CATEGORY_ICONS[item.category] ?? "file-text"} size={18} color={catColor} />
+        <View style={styles.merchantColumn}>
+          <MerchantBadge name={item.name} category={item.category} kind="bill" size={38} />
         </View>
         <View style={styles.cardBody}>
           <View style={styles.cardTop}>
@@ -920,16 +901,19 @@ export default function BillsScreen() {
           },
         ]}
       >
-        <View
-          style={[
-            styles.priorityBadge,
-            { backgroundColor: priorityColor + "16", borderColor: priorityColor + "32" },
-          ]}
-        >
-          {isPaidOff ? <Feather name="check" size={14} color={priorityColor} /> : null}
-          <Text style={[styles.priorityNum, { color: priorityColor }]}>
-            {isPaidOff ? "PAID" : isExcluded ? "OFF" : isUnranked ? "WAIT" : `#${strategyRank}`}
-          </Text>
+        <View style={styles.merchantColumn}>
+          <MerchantBadge name={item.name} category={item.category} kind="debt" size={32} />
+          <View
+            style={[
+              styles.priorityBadge,
+              { backgroundColor: priorityColor + "16", borderColor: priorityColor + "32" },
+            ]}
+          >
+            {isPaidOff ? <Feather name="check" size={14} color={priorityColor} /> : null}
+            <Text style={[styles.priorityNum, { color: priorityColor }]}>
+              {isPaidOff ? "PAID" : isExcluded ? "OFF" : isUnranked ? "WAIT" : `#${strategyRank}`}
+            </Text>
+          </View>
         </View>
         <View style={styles.cardBody}>
           <View style={styles.cardTop}>
@@ -1815,18 +1799,18 @@ export default function BillsScreen() {
                           ]}
                         >
                           <View style={styles.debtAlgoHeader}>
-                            <View
-                              style={[
-                                styles.dataIcon,
-                                { backgroundColor: c.primary + "18" },
-                              ]}
-                            >
-                              <Feather
-                                name="target"
-                                size={17}
-                                color={c.primary}
+                            {activeDebtTarget ? (
+                              <MerchantBadge
+                                name={activeDebtTarget.name}
+                                category={activeDebtTarget.category}
+                                kind="debt"
+                                size={36}
                               />
-                            </View>
+                            ) : (
+                              <View style={[styles.dataIcon, { backgroundColor: c.primary + "18" }]}>
+                                <Feather name="target" size={17} color={c.primary} />
+                              </View>
+                            )}
                             <View style={styles.debtTargetCopy}>
                               <Text
                                 style={[
@@ -2523,6 +2507,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   cardBody: { flex: 1, minWidth: 0, paddingHorizontal: 10, paddingVertical: 12 },
+  merchantColumn: { marginLeft: 12, alignItems: "center", gap: 6 },
   cardTop: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" },
   cardLeft: { flex: 1, flexBasis: "50%", minWidth: 0 },
   cardRight: {
@@ -2570,14 +2555,6 @@ const styles = StyleSheet.create({
   },
 
   // Bills-specific
-  categoryIcon: {
-    width: 38,
-    height: 38,
-    marginLeft: 12,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   billName: {
     fontSize: 14,
     fontFamily: "Inter_800ExtraBold",
@@ -2823,8 +2800,8 @@ const styles = StyleSheet.create({
   debtCard: { minHeight: 104 },
   priorityBadge: {
     width: 32,
-    minHeight: 36,
-    marginLeft: 12,
+    minHeight: 21,
+    paddingVertical: 3,
     borderWidth: 1,
     borderRadius: 15,
     alignItems: "center",

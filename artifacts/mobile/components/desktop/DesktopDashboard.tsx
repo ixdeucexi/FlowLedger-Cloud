@@ -26,6 +26,7 @@ import { DashboardFavoriteActions } from "@/components/DashboardFavoriteActions"
 import { DashboardLayoutStatus } from "@/components/DashboardLayoutStatus";
 import { DashboardCustomizer } from "@/components/DashboardCustomizer";
 import { BalanceForecast, LakeBalanceCard } from "@/components/LakeDashboard";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { desktopPalette as palette } from "@/components/desktop/DesktopUI";
 import { useAppDiscovery } from "@/context/AppDiscoveryContext";
 import { compactDateLabel, dateOnlyToLocalDate } from "@/lib/dateLabels";
@@ -593,15 +594,12 @@ function DesktopDashboardContent({
                     { opacity: pressed ? 0.72 : 1 },
                   ]}
                 >
-                  <View
-                    style={[styles.timelineIcon, { backgroundColor: bill.isDebt ? palette.blueSoft : palette.amberSoft }]}
-                  >
-                    <Feather
-                      name={bill.isDebt ? "credit-card" : "file-text"}
-                      size={19}
-                      color={bill.isDebt ? palette.blue : palette.amber}
-                    />
-                  </View>
+                  <MerchantBadge
+                    name={bill.name}
+                    category={bill.category}
+                    kind={bill.isDebt ? "debt" : "bill"}
+                    size={36}
+                  />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.timelineName} numberOfLines={1}>
                       {bill.name}
@@ -637,26 +635,23 @@ function DesktopDashboardContent({
             recentActivity.map((transaction, index) => {
               const positive = transaction.amount >= 0;
               const selectedDebt = transactionDebt(transaction, bills);
+              const name = transactionName(transaction);
               return (
                 <Pressable
                   key={transaction.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open ${transactionName(transaction)}`}
+                  accessibilityLabel={`Open ${name}`}
                   onPress={() => router.push(desktopActivityDestination(transaction.id, String(Date.now())) as never)}
                   style={[styles.activityRow, index > 0 && styles.rowDivider]}
                 >
-                  <View
-                    style={[styles.activityIcon, { backgroundColor: positive ? palette.greenSoft : palette.purpleSoft }]}
-                  >
-                    <Feather
-                      name={positive ? "arrow-down-left" : "shopping-bag"}
-                      size={15}
-                      color={positive ? palette.green : palette.purpleDark}
-                    />
-                  </View>
+                  <MerchantBadge
+                    name={name}
+                    category={transaction.category}
+                    kind={transaction.review_status === "transfer" ? "transfer" : selectedDebt ? "debt" : positive ? "income" : "expense"}
+                  />
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.activityName} numberOfLines={1}>
-                      {transactionName(transaction)}
+                      {name}
                     </Text>
                     <Text style={styles.activityMeta} numberOfLines={1}>
                       {transaction.review_status === "needs_review"
@@ -1517,7 +1512,6 @@ const styles = StyleSheet.create({
   activityList: { flexGrow: 1 },
   activityRow: { minHeight: 65, flexDirection: "row", alignItems: "center", gap: 12 },
   rowDivider: { borderTopWidth: 1, borderTopColor: palette.borderSoft },
-  activityIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   activityName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
   activityMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
   activityDebtMeta: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2 },
@@ -1628,7 +1622,6 @@ const styles = StyleSheet.create({
   timelineLabelActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
   timelineList: { flexGrow: 1, marginTop: 6 },
   timelineRow: { minHeight: 53, flexDirection: "row", alignItems: "center", gap: 12 },
-  timelineIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   timelineName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
   timelineMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
   timelineAmount: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },

@@ -168,6 +168,11 @@ function balanceCard() {
       ];
   const main = amount(checking ? s.checking : s.savings).split(".");
   return `<section class="balance">
+    <svg class="balance-art" viewBox="0 0 500 240" preserveAspectRatio="none" aria-hidden="true" fill="#9af7d9">
+      <path d="M200 240C373 214 350 53 500 24V0H481C335 40 367 182 200 240" fill-opacity="0.055"/>
+      <path d="M300 240C395 213 390 85 500 58V109C415 119 414 223 300 240" fill-opacity="0.07"/>
+      <path d="M380 240C457 224 445 157 500 145V194C460 199 471 229 380 240" fill-opacity="0.09"/>
+    </svg>
     <div class="balance-top">
       ${button("accounts", "Switch between checking and savings", (checking ? "Checking" : "Savings") + " balance" + icon("chevron-down", 18), "acct-switch")}
       ${button("privacy", hidden ? "Show balances" : "Hide balances", icon(hidden ? "eye-off" : "eye", 20), "privacy")}
