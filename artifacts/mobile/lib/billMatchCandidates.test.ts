@@ -98,3 +98,17 @@ test("bill candidates preserve reviewed partial budgets and omit closed occurren
   assert.deepEqual(sibling[0]?.occurrenceDates, ["2026-10-23"]);
   assert.equal(sibling[0]?.plannedAmount, 100, "an unpaid sibling keeps its own amount and date");
 });
+
+test("late posting keeps the chosen installment and recomputes its outstanding amount without jumping to a nearer date", () => {
+  const chosen = { id: "match", pending_plaid_transaction_id: "pending", target_type: "bill" as const,
+    target_id: bill.id, target_name: bill.name, planned_amount: 75, pending_amount: 75, occurrence_date: "2026-12-14",
+    pending_transaction_date: "2026-12-14", status: "ready_review" as const, created_at: "", updated_at: "" };
+  const options = (paid: number, days = [7, 14, 21, 28]) => adjacentBillMatchCandidates(
+    "2027-02-09", () => [{ ...bill, frequency: "weekly" }], () => days,
+    (_, date) => date === chosen.occurrence_date ? 85 : 99, undefined, chosen,
+    (_, month, year) => month === 11 && year === 2026 ? { paid_amount: paid, paid_date: chosen.occurrence_date } : undefined,
+  );
+  assert.deepEqual(options(5), [{ billId: "card", name: bill.name, category: bill.category, plannedAmount: 80, occurrenceDates: ["2026-12-14"] }]);
+  assert.deepEqual(options(85), []);
+  assert.deepEqual(options(0, [7, 21]), []);
+});

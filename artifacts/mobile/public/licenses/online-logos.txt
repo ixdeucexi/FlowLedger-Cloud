@@ -1,0 +1,12 @@
+FlowLedger online logo search
+
+Dashboard Icons (https://github.com/homarr-labs/dashboard-icons)
+Copyright Dashboard Icons contributors. Licensed under Apache 2.0.
+See dashboard-icons.txt in this directory. Icons are resized and re-encoded as PNG for display.
+
+Simple Icons (https://simpleicons.org)
+The collection is distributed under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/).
+Icon shapes are rendered as PNG for display. Individual logos may have separate terms.
+
+Brand names and marks belong to their respective owners. Logo display is for
+identification and does not imply sponsorship, affiliation or endorsement.

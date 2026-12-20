@@ -13,9 +13,10 @@ const removed = id => ({ removed: [{ transaction_id: id }] });
 // predicates, so an omitted account, state or household guard fails a test.
 function fixture(linkPatch = {}) {
   let budgetReads = 0;
+  const legacy = [];
   const link = { household_id: "home", budget_id: "shared", user_id: "editor", pending_account_id: "bank-row",
     pending_plaid_transaction_id: "hold", target_type: "bucket", target_id: "food", status: "active",
-    pending_amount: 30, posted_transaction_id: null, posted_plaid_transaction_id: null, ...linkPatch };
+    pending_amount: 30, posted_amount: null, posted_transaction_id: null, posted_plaid_transaction_id: null, ...linkPatch };
   const rows = {
     budgets: [{ id: "personal", household_id: "owner-home", is_default: true },
       { id: "other", household_id: "home", is_default: false },
@@ -32,9 +33,9 @@ function fixture(linkPatch = {}) {
       assert.ok(source, "Unexpected financial write or lookup: " + table);
       const filters = [];
       const matches = () => source.filter(row => filters.every(filter => filter(row)));
-      let patch;
+      let patch, columns;
       return {
-        select() { return this; },
+        select(value) { columns = value; return this; },
         limit() { return this; },
         eq(key, value) { filters.push(row => row[key] === value); return this; },
         is(key, value) { return this.eq(key, value); },
@@ -42,7 +43,17 @@ function fixture(linkPatch = {}) {
         async maybeSingle() {
           const data = matches();
           assert.ok(data.length <= 1);
-          return { data: data[0] ? { ...data[0] } : null };
+          const row = data[0] ? { ...data[0] } : null;
+          if (row && columns?.includes("pending_source_id:raw->>pending_transaction_id")) {
+            row.pending_source_id = row.raw?.pending_transaction_id ?? null;
+          }
+          return { data: row };
+        },
+        async single() {
+          const data = matches();
+          assert.equal(data.length, 1);
+          if (patch) Object.assign(data[0], patch);
+          return { data: { ...data[0] } };
         },
         update(data) { patch = data; return this; },
         async insert(data) { source.push({ ...data }); return {}; },
@@ -59,8 +70,9 @@ function fixture(linkPatch = {}) {
         },
       };
     },
-    async rpc(name) {
+    async rpc(name, args) {
       assert.equal(name, "transfer_pending_plaid_bill_match");
+      legacy.push(args);
       return { data: false };
     },
   };
@@ -71,7 +83,7 @@ function fixture(linkPatch = {}) {
     } },
     deliverPending: async () => {},
   });
-  return { link, rows, sync, budgetReads: () => budgetReads };
+  return { link, rows, sync, legacy, budgetReads: () => budgetReads };
 }
 
 test("new purchases use the shared budget once across pages, even when another editor assigned the hold", async () => {
@@ -177,5 +189,117 @@ test("existing manual and bill links still follow the ordinary release and revie
     const unmatched = fixture({ target_type });
     await unmatched.sync(removed("hold"));
     assert.equal(unmatched.link.status, "expired");
+  }
+});
+
+for (const target_type of ["bill", "manual", "bucket"]) {
+  test(`${target_type}: an exact match that posts in place or after removal asks for approval at the posted amount`, async () => {
+    for (const inPlace of [true, false]) {
+      const { link, rows, sync } = fixture({ target_type, occurrence_date: "2026-12-19" });
+      const posted = inPlace ? { ...purchase, transaction_id: "hold", pending_transaction_id: null } : purchase;
+      if (inPlace) await sync({ modified: [posted] });
+      else await sync(removed("hold"), { added: [posted] });
+      assert.equal(link.status, "ready_review");
+      assert.equal(link.occurrence_date, "2026-12-19");
+      assert.equal(link.pending_amount, 30);
+      assert.equal(link.posted_amount, 35.25);
+      assert.equal(link.posted_plaid_transaction_id, posted.transaction_id);
+      assert.equal(link.posted_transaction_id, rows.transactions[0].id);
+      assert.equal(rows.transactions[0].review_status, "needs_review");
+      await sync({ modified: [{ ...posted, pending_transaction_id: null, amount: 28.14 }] });
+      assert.equal(link.posted_amount, 28.14);
+      assert.equal(rows.transactions.length, 1);
+      assert.equal(rows.transactions[0].review_status, "needs_review");
+      await sync(removed(posted.transaction_id));
+      assert.equal(link.status, "expired");
+      await sync({ added: [posted] });
+      assert.equal(link.status, "expired", "a previously posted and removed charge must not revive the old match");
+    }
+  });
+
+  test(`${target_type}: corrections cannot attach a second choice or reopen an approval`, async () => {
+    const { link, rows, sync, legacy } = fixture({ target_type });
+    const second = { ...link, pending_plaid_transaction_id: "another", target_id: "second" };
+    rows.pending_plan_matches.push(second);
+    const otherHold = { ...hold, id: "another-hold", plaid_transaction_id: "another" };
+    rows.plaid_transactions.push(otherHold);
+    await sync({ added: [purchase] });
+    await sync({ modified: [{ ...purchase, pending_transaction_id: "another", amount: 44.07 }] });
+    assert.equal(second.status, "active");
+    assert.equal(otherHold.removed_at, null);
+    assert.deepEqual(legacy, []);
+    assert.equal(link.posted_amount, 44.07);
+    link.status = "completed";
+    rows.transactions[0].review_status = "matched";
+    await sync({ modified: [purchase] });
+    assert.equal(rows.transactions[0].review_status, "matched");
+    assert.equal(link.status, "completed");
+    assert.equal(link.posted_amount, 44.07);
+    assert.equal(rows.transactions.length, 1);
+  });
+
+  test(`${target_type}: ignore unconfirmed identities and treat reversals as released payments`, async () => {
+    for (const patch of [
+      { household_id: "other" }, { pending_account_id: "other" }, { pending_account_id: null },
+      { status: "cancelled" }, { status: "completed" },
+      { status: "expired", posted_transaction_id: "prior" }, { status: "expired", posted_amount: 33 },
+    ]) {
+      const { link, sync } = fixture({ target_type, ...patch });
+      const original = { ...link };
+      await sync({ added: [purchase], ...removed("hold") });
+      assert.deepEqual(link, original);
+    }
+    const differentBudget = fixture({ target_type, budget_id: "other" });
+    await differentBudget.sync({ added: [purchase] });
+    assert.equal(differentBudget.link.posted_transaction_id, null);
+    const unrelated = fixture({ target_type });
+    await unrelated.sync({ added: [{ ...purchase, amount: 30, pending_transaction_id: null }] });
+    assert.equal(unrelated.link.status, "active");
+    const reversed = fixture({ target_type });
+    await reversed.sync({ added: [purchase] }, { modified: [{ ...purchase, amount: -35.25, pending_transaction_id: null }] });
+    assert.equal(reversed.link.status, "expired");
+  });
+}
+
+test("keep the legacy confirmed-payment transfer path when there is no provisional match", async () => {
+  const { rows, sync, legacy } = fixture();
+  rows.pending_plan_matches.length = 0;
+  await sync({ added: [purchase] });
+  assert.deepEqual(legacy, [{
+    p_user_id: "owner", p_pending_plaid_transaction_id: "hold", p_posted_transaction_id: rows.transactions[0].id,
+  }]);
+});
+
+test("a later bank correction keeps the exact pending ID for cross-month approval without creating a new match", async () => {
+  const { rows, link, sync } = fixture({ target_type: "manual", occurrence_date: "2026-12-31" });
+  const replacement = { ...purchase, date: "2027-01-01" };
+  await sync({ added: [replacement] });
+  const bank = rows.plaid_transactions.find(row => row.plaid_transaction_id === "posted");
+  const { pending_transaction_id, ...correction } = { ...replacement, amount: 37.56 };
+  await sync({ modified: [correction] });
+  assert.equal(link.status, "ready_review");
+  assert.equal(link.posted_amount, 37.56);
+  assert.deepEqual(bank.raw, { ...correction, pending_transaction_id });
+  assert.equal(correction.pending_transaction_id, undefined);
+  link.status = "active";
+  link.posted_transaction_id = link.posted_plaid_transaction_id = link.posted_amount = null;
+  await sync({ modified: [{ ...correction, pending_transaction_id: null }] });
+  assert.equal(bank.raw.pending_transaction_id, "hold");
+  assert.equal(link.status, "active", "remembered raw identity alone cannot promote a hold");
+  await sync({ modified: [{ ...correction, pending_transaction_id: "different" }] });
+  assert.equal(bank.raw.pending_transaction_id, "different", "do not overwrite an explicit new ID");
+});
+
+test("an unrelated, removed, or pending bank row cannot supply a missing pending ID", async () => {
+  for (const change of [
+    { plaid_account_id: "other" }, { flowledger_transaction_id: "other" },
+    { pending: true }, { removed_at: "2026-12-28" },
+  ]) {
+    const { rows, sync } = fixture({ target_type: "manual" });
+    await sync({ added: [purchase] });
+    const bank = rows.plaid_transactions.find(row => row.plaid_transaction_id === "posted");
+    Object.assign(bank, change);
+    await sync({ modified: [{ ...purchase, pending_transaction_id: null }] });
+    assert.equal(bank.raw.pending_transaction_id, null);
   }
 });

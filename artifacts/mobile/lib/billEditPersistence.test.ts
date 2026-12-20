@@ -592,7 +592,7 @@ test("bill type preserves legacy null, explicit false, sparse conflicts and Auto
 test("legacy bills default to automatic artwork and selected logos survive reload and sparse updates", () => {
   const automatic = bill({ merchant_logo_ref: null });
   assert.deepEqual(changedBillEditableFields(bill({ merchant_logo_ref: undefined }), automatic), []);
-  for (const ref of ["builtin:chatgpt", "shared:bc92e838-4faa-462e-9048-1b761c359125"]) {
+  for (const ref of ["builtin:chatgpt", "shared:bc92e838-4faa-462e-9048-1b761c359125", "online:bc92e838-4faa-462e-9048-1b761c359125"]) {
     const selected = bill({ merchant_logo_ref: ref });
     const fields = changedBillEditableFields(automatic, selected);
     assert.deepEqual(fields, ["merchant_logo_ref"]);

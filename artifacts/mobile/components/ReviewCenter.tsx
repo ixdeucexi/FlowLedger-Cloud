@@ -34,7 +34,8 @@ import { applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, forgott
 import { subscriptionLinkKeys } from "@/lib/competitiveGrowth";
 import { createForgottenBillAndReconcile } from "@/lib/atomicFinancialMutations";
 import { assertFinancialMutationOnline } from "@/lib/networkStatus";
-import { prioritizePendingPlanTarget } from "@/lib/pendingPlanMatches";
+import { PostedApprovalCard } from "@/components/PostedApprovalCard";
+import { matchesPendingTarget, postedPendingApproval, prioritizePendingPlanTarget } from "@/lib/pendingPlanMatches";
 import { reviewBucketTargets } from "@/lib/reviewBucketTargets";
 import { bucketAvailability, bucketEffectiveRouteDate, requestedBucketCloseGoal, spendingBucketSummary } from "@/lib/spendingBuckets";
 import { removeBucketRemainderFundingSource, replaceBucketRemainderFundingSource } from "@/lib/snowballFunding";
@@ -55,7 +56,12 @@ function displayDate(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-type VarianceChoice = { transaction: Transaction; target: RankedReviewTarget; direction: "lower" | "higher" };
+type VarianceChoice = { scope: string; transaction: Transaction; target: RankedReviewTarget; direction: "lower" | "higher" };
+
+function sameReviewTarget(left: RankedReviewTarget, right: RankedReviewTarget) {
+  return left.type === right.type && left.id === right.id && left.isDebt === right.isDebt
+    && left.occurrenceDate === right.occurrenceDate && left.plannedAmount === right.plannedAmount;
+}
 
 type RoutedSurplus = {
   transactionId: string;
@@ -124,8 +130,8 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   const { user } = useAuth();
   const handledCloseRequestRef = useRef<string | null>(null);
   const {
-    activeHousehold, startupCoreReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions,
-    getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getDailyBalances,
+    activeHousehold, startupCoreReady, accountForecastReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions,
+    getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride, getDailyBalances,
     createSpendingBucketForTransaction, addGoal, updateGoal, deleteGoal, closeSpendingBucket, closeSpendingBucketAndRouteRemainder, reopenSpendingBucket,
     archiveSpendingBucket, restoreArchivedSpendingBucket,
     reconcileTransaction, undoTransactionReconciliation, refreshBankData, retryBudgetLoad,
@@ -162,7 +168,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
     && (reviewFilter === "all" || (reviewFilter === "income" ? transaction.amount > 0 : transaction.amount < 0))
   ), focusTransactionId), [focusTransactionId, fullQueue, reviewFilter, reviewAccountRef, resolveTransactionAccountRef]);
   const [saving, setSaving] = useState(false);
-  const [variance, setVariance] = useState<VarianceChoice | null>(null);
+  const [varianceChoice, setVariance] = useState<VarianceChoice | null>(null);
   const [splitCategory, setSplitCategory] = useState<string | null>(null);
   const [unplannedChargeVisible, setUnplannedChargeVisible] = useState(false);
   const [forgottenBillVisible, setForgottenBillVisible] = useState(false);
@@ -192,12 +198,14 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   const availableQueue = useMemo(() => reviewQueueAfterSkips(queue, skippedIds), [queue, skippedIds]);
   const current = availableQueue[0] ?? null;
   const targetFilterScope = `${bucketScope}:${activeHousehold?.budgetId ?? "personal"}:${viewMode}:${current?.id ?? ""}`;
+  const [changeScope, setChangeScope] = useState<string | null>(null);
   const [targetSelection, setTargetSelection] = useState<MatchTargetSelection>(null);
   const targetKind = selectedMatchTargetKind(targetSelection, targetFilterScope);
   const [bucketManagerSelection, setBucketManagerSelection] = useState<{ scope: string; expanded: boolean } | null>(null);
   const bucketManagerExpanded = bucketsOnly || (bucketManagerSelection?.scope === targetFilterScope ? bucketManagerSelection.expanded : !current);
   useEffect(() => {
     setTargetSelection(null);
+    setChangeScope(null);
     setShowOtherAccounts(false);
     setBucketManagerSelection(null);
   }, [targetFilterScope]);
@@ -240,6 +248,13 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
     () => reviewBucketTargets(current, goals, pendingPlanMatches, pendingBankTransactions, transactions),
     [current, goals, pendingPlanMatches, pendingBankTransactions, transactions],
   );
+  const linked = useMemo(() => current ? postedPendingApproval(current, pendingPlanMatches, forecastAccounts) : undefined,
+    [current, pendingPlanMatches, forecastAccounts]);
+  const approvalScope = JSON.stringify([targetFilterScope, current?.amount, current?.date, current?.plaid_transaction_id,
+    current?.plaid_account_id, linked?.id, linked?.updated_at, linked?.target_type, linked?.target_id, linked?.occurrence_date]);
+  const changingMatch = Boolean(linked && changeScope === approvalScope);
+  const assigned = changingMatch || (linked?.target_type === "bucket" && linked.id !== reviewBuckets.assignment?.id)
+    ? undefined : linked;
   const targets = useMemo(() => {
     if (!current) return [];
     const [year, monthNumber] = current.date.split("-").map(Number);
@@ -256,9 +271,12 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
         getBillOccurrencesInMonth,
         getBillOccurrenceAmount,
         (bill, date) => billMatches.get(occurrenceKey(bill.id, date)),
+        assigned,
+        getOverride,
       ).forEach((candidate) => {
         candidate.occurrenceDates
-          .filter((occurrenceDate) => dateOnlyDistanceDays(occurrenceDate, current.date) <= 14)
+          .filter((occurrenceDate) => dateOnlyDistanceDays(occurrenceDate, current.date) <= 14
+            || (assigned && matchesPendingTarget(assigned, { type: "bill", id: candidate.billId, occurrenceDate })))
           .forEach((occurrenceDate) => {
             const [occurrenceYear, occurrenceMonthNumber] = occurrenceDate
               .split("-")
@@ -272,7 +290,11 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             const previous = billMatches.get(
               occurrenceKey(bill.id, occurrenceDate),
             );
-            const remaining = resolveBillOccurrencePayment({ occurrenceDate, scheduledAmount: plannedAmount, frequency: bill.frequency, match: previous }).remainingAmount;
+            const override = getOverride?.(bill.id, occurrenceMonth, occurrenceYear);
+            const remaining = resolveBillOccurrencePayment({
+              occurrenceDate, scheduledAmount: plannedAmount, frequency: bill.frequency, match: previous,
+              monthlyPaidAmount: override?.paid_amount, monthlyPaidDate: override?.paid_date,
+            }).remainingAmount;
             if (remaining <= 0.005) return;
             candidates.push({
               type: "bill",
@@ -316,8 +338,10 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
         snowballTargets.set(occurrenceKey(target.id, target.occurrenceDate), target);
       });
       candidates.push(...snowballTargets.values());
+      // Only the verified payer and replacement may carry a manual entry across months.
+      const manualLinks = assigned?.target_type === "manual" ? [assigned] : [];
       const manualTransactionById = new Map(transactions.map(transaction => [transaction.id, transaction]));
-      manualActivityMatchCandidates(transactions, current.date, current.id, bills, true, pendingPlanMatches)
+      manualActivityMatchCandidates(transactions, current.date, current.id, bills, true, manualLinks)
         .forEach(target => {
           const transaction = manualTransactionById.get(target.billId);
           candidates.push({
@@ -351,17 +375,58 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       .map(key => subscriptionBillLinks[key])
       .find(Boolean);
     const linkedRanking = prioritizeSavedBillTarget(learnedRanking, savedBillId);
-    return prioritizePendingPlanTarget(linkedRanking, current.id, reviewBuckets.rankingMatches);
-  }, [bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, goals, incomes, pendingPlanMatches, reviewBuckets, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
+    return assigned ? prioritizePendingPlanTarget(linkedRanking, current.id, [assigned]) : linkedRanking;
+  }, [assigned, bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, getOverride, goals, incomes, reviewBuckets, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
   const groupedTargets = useMemo(() => groupReviewTargets(targets), [targets]);
   const filteredTargets = useMemo(() => reviewTargetsForKind(targets, targetKind), [targets, targetKind]);
   const suggestion = targets[0];
-  const assigned = reviewBuckets.assignment;
-  const assignedTarget = assigned ? targets.find(target => target.type === "goal" && target.id === assigned.target_id) : undefined;
-  const assignedSummary = assigned ? reviewBuckets.amounts.get(assigned.target_id) : undefined;
-  const assignedGoal = assigned ? goals.find(goal => goal.id === assigned.target_id) : undefined;
+  const assignedTargets = assigned ? targets.filter(target => matchesPendingTarget(assigned, target)
+    && (target.type !== "manual" || Math.abs(target.plannedAmount - assigned.planned_amount) < 0.005)) : [];
+  const assignedTarget = assignedTargets.length === 1 ? assignedTargets[0] : undefined;
+  const assignedBucket = assigned?.target_type === "bucket" ? assigned : undefined;
+  const assignedSummary = assignedBucket ? reviewBuckets.amounts.get(assignedBucket.target_id) : undefined;
+  const assignedGoal = assignedBucket ? goals.find(goal => goal.id === assignedBucket.target_id) : undefined;
   const assignedOverage = assignedSummary && current ? Math.abs(current.amount) - assignedSummary.available : 0;
-  const assignedAction = assignedOverage > 0.005 ? "Review difference" : `Confirm ${money(current?.amount ?? 0)}`;
+  const assignedDebt = assigned?.target_type === "bill" && (assignedTarget?.isDebt ?? bills.find(bill => bill.id === assigned.target_id)?.is_debt);
+  const approvalNote = () => {
+    if (!assignedTarget) {
+      if (!assignedBucket) return "This match is unavailable. Check the account and payment date or choose another entry.";
+      if (assignedSummary && assignedSummary.held > 0 && assignedOverage > 0.005) {
+        return `Other charges are reserved here. Only ${money(assignedSummary.available)} is available. Adjust the budget or choose another match.`;
+      }
+      if (assignedSummary && assignedGoal?.funding_account_ref && !showOtherAccounts
+        && resolveForecastAccountReference(assignedGoal.funding_account_ref, forecastAccounts)) {
+        return "This bucket belongs to another account. Turn on Include plans from other accounts to review it.";
+      }
+      return "This bucket is unavailable. Check your accounts and bucket budget or choose another match.";
+    }
+    if (assignedSummary && current) {
+      return assignedOverage > 0.005
+        ? `${money(assignedOverage)} over the bucket budget. Review the difference before matching.`
+        : `${money(assignedSummary.available - Math.abs(current.amount))} available after this charge.`;
+    }
+    if (assignedTarget.type === "manual") {
+      return `Replaces the ${money(assignedTarget.plannedAmount)} entry so it counts once.`;
+    }
+    if (assignedTarget.amountDifference > 0.005) {
+      return `Planned ${money(assignedTarget.plannedAmount)}. Choose how to handle the difference next.`;
+    }
+  };
+
+  // A refresh can replace the charge or settle the installment while the variance sheet is open.
+  const reviewScope = JSON.stringify([approvalScope, changingMatch, showOtherAccounts, canEditHousehold, startupCoreReady, accountForecastReady]);
+  const liveReview = useRef({ scope: reviewScope, targets });
+  liveReview.current = { scope: reviewScope, targets };
+  const targetStillOpen = (target: RankedReviewTarget) => liveReview.current.scope === reviewScope
+    && liveReview.current.targets.some(row => sameReviewTarget(row, target));
+  const variance = varianceChoice?.scope === reviewScope && targets.some(row => sameReviewTarget(row, varianceChoice.target))
+    ? varianceChoice : null;
+  useEffect(() => {
+    if (varianceChoice && !variance) {
+      setVariance(null);
+      setSplitCategory(null);
+    }
+  }, [varianceChoice, variance]);
   const varianceBucket = variance?.target.type === "goal" ? reviewBuckets.amounts.get(variance.target.id) : undefined;
   const otherHeld = varianceBucket?.held ?? 0;
   const spendingBuckets = useMemo(() => goals
@@ -766,16 +831,15 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       : isBucket ? `${target.name} bucket updated`
       : `${target.name} paid`;
     const bucket = target.type === "goal" ? reviewBuckets.amounts.get(target.id) : undefined;
-    if (target.type === "goal" && (!bucket || variance && (variance.transaction.id !== current.id
-      || variance.transaction.amount !== current.amount) || !targets.some(candidate => candidate.type === "goal"
-        && candidate.id === target.id && candidate.plannedAmount === target.plannedAmount
-        && candidate.occurrenceDate === target.occurrenceDate))) {
+    if (!targetStillOpen(target) || (target.type === "goal" && !bucket)) {
       setVariance(null);
       setSplitCategory(null);
-      privacyAlert("Bucket or charge changed", "Review the latest amounts before matching.");
+      privacyAlert("Payment or plan changed", "Review the latest amounts before matching.");
       return false;
     }
-    const notice = bucket
+    const notice = target.type === "manual"
+      ? `${target.name} replaced with the posted ${money(actual)} charge`
+      : bucket
       ? `${target.name} updated · ${money(Math.max(0, bucket.available - actual))} available`
       : isBucket
       ? settlement === "partial"
@@ -815,9 +879,15 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   };
 
   const chooseTarget = (target: RankedReviewTarget) => {
-    if (!current || saving) return;
+    if (!current || saving || reviewInFlightRef.current || !canManageCurrentBuckets() || !startupCoreReady
+      || !accountForecastReady || !targetStillOpen(target)) return;
     const actual = Math.abs(current.amount);
-    if (target.type === "goal" && assigned?.target_id === target.id && actual < target.plannedAmount - 0.005) {
+    // A manual replacement retires the original entry. It cannot be split or left partially open.
+    if (target.type === "manual") {
+      void resolveTarget(target, Math.abs(actual - target.plannedAmount) < 0.005 ? "exact" : "full");
+      return;
+    }
+    if (target.type === "goal" && assignedBucket?.target_id === target.id && actual < target.plannedAmount - 0.005) {
       void resolveTarget(target, "partial");
       return;
     }
@@ -825,7 +895,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
       void resolveTarget(target, "exact");
       return;
     }
-    setVariance({ transaction: current, target, direction: actual < target.plannedAmount ? "lower" : "higher" });
+    setVariance({ scope: reviewScope, transaction: current, target, direction: actual < target.plannedAmount ? "lower" : "higher" });
     setSplitCategory(null);
   };
 
@@ -1221,44 +1291,38 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
           </View>
 
           {!resolveTransactionAccountRef(current) ? <Text style={[styles.sectionCopy, { color: c.warning }]}>This bank account needs to be refreshed before matching.</Text> : null}
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: showOtherAccounts }} aria-checked={showOtherAccounts} onPress={() => setShowOtherAccounts(value => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
-            <Feather name={showOtherAccounts ? "check-square" : "square"} size={20} color={c.primary} />
-            <Text style={{ flex: 1, color: c.foreground }}>Include plans from other accounts</Text>
-          </Pressable>
-          {assigned ? (
-            <View style={[styles.assignedBucket, { borderColor: c.primary + "55", backgroundColor: c.primary + "0D" }]}>
-              <View style={styles.bucketNameRow}>
-                <BucketThumbnail goalId={assigned.target_id} name={assignedGoal?.name ?? assigned.target_name} size={36} />
-                <View style={styles.optionCopy}>
-                  <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>Assigned while pending</Text>
-                  <Text style={[styles.optionTitle, { color: c.foreground }]}>{assignedGoal?.name ?? assigned.target_name}</Text>
-                </View>
-              </View>
-              {Math.abs(assigned.pending_amount - Math.abs(current.amount)) > 0.005 ? (
-                <Text style={[styles.optionDescription, { color: c.foreground }]}>Pending {money(assigned.pending_amount)} · Posted {money(current.amount)}</Text>
-              ) : null}
-              {assignedTarget && assignedSummary ? <>
-                <Text style={[styles.optionDescription, { color: assignedOverage > 0.005 ? c.warning : c.foreground }]}>
-                  {assignedOverage > 0.005
-                    ? `${money(assignedOverage)} over the bucket budget. Review the difference before matching.`
-                    : `${money(assignedSummary.available - Math.abs(current.amount))} available after this charge.`}
-                </Text>
-                <Pressable accessibilityRole="button" disabled={saving} onPress={() => chooseTarget(assignedTarget)}
-                  accessibilityLabel={`${assignedAction} for ${assignedTarget.name}`}
-                  style={({ pressed }) => [styles.primaryButton, { backgroundColor: c.primary, opacity: saving ? 0.5 : pressed ? 0.75 : 1 }]}>
-                  <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{assignedAction}</Text>
-                </Pressable>
-              </> : (
-                <Text style={[styles.optionDescription, { color: c.warning }]}>
-                  {assignedSummary && assignedSummary.held > 0 && assignedOverage > 0.005
-                    ? `Other charges are reserved here. Only ${money(assignedSummary.available)} is available. Adjust the budget or choose another match.`
-                    : assignedSummary && assignedGoal?.funding_account_ref && !showOtherAccounts && resolveTransactionAccountRef(current)
-                      && resolveForecastAccountReference(assignedGoal.funding_account_ref, forecastAccounts)
-                      ? "This bucket belongs to another account. Turn on Include plans from other accounts to review it."
-                      : "This bucket is unavailable. Check your accounts and bucket budget or choose another match."}
-                </Text>
-              )}
-            </View>
+          {!assignedTarget ? (
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: showOtherAccounts }} aria-checked={showOtherAccounts} onPress={() => setShowOtherAccounts(value => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 12 }}>
+              <Feather name={showOtherAccounts ? "check-square" : "square"} size={20} color={c.primary} />
+              <Text style={{ flex: 1, color: c.foreground }}>Include plans from other accounts</Text>
+            </Pressable>
+          ) : null}
+          {linked && (!startupCoreReady || !accountForecastReady) ? (
+            <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>Checking the saved match…</Text>
+          ) : assigned ? (
+            <PostedApprovalCard
+              title={assignedTarget?.name ?? assignedGoal?.name ?? assigned.target_name}
+              type={assignedDebt ? "debt" : assigned.target_type}
+              bucketId={assignedBucket?.target_id}
+              dateLabel={assignedBucket ? undefined : displayDate(assigned.occurrence_date)}
+              pendingAmount={assigned.pending_amount}
+              postedAmount={Math.abs(current.amount)}
+              note={approvalNote()}
+              available={Boolean(assignedTarget)}
+              approving={saving}
+              canEdit={canEditHousehold}
+              onApprove={() => { if (assignedTarget) chooseTarget(assignedTarget); }}
+              onChange={() => {
+                setTargetSelection(null);
+                setChangeScope(approvalScope);
+              }}
+            />
+          ) : changingMatch ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Back to pending match" disabled={saving}
+              onPress={() => { setTargetSelection(null); setChangeScope(null); }}
+              style={[styles.secondaryButton, { borderColor: c.border }]}>
+              <Text style={[styles.secondaryButtonText, { color: c.foreground }]}>Back to pending match</Text>
+            </Pressable>
           ) : <>
             {suggestion && suggestion.score >= 78 ? (
               <Pressable
@@ -1288,6 +1352,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             ) : null}
           </>}
 
+          {!assigned ? <>
           {current.amount < 0 ? (
             <MatchTypeFilters
               selected={targetKind}
@@ -1302,10 +1367,10 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>{groupedTargets.income.length ? "Choose the income this deposit belongs to." : "No expected income was found for this month."}</Text>
             {groupedTargets.income.map(renderTarget)}
           </> : <>
-            <Text style={[styles.sectionTitle, { color: c.foreground }]}>{targetKind ? matchTargetKindLabels[targetKind] : assigned ? "Choose a different match" : suggestion && suggestion.score >= 78 ? "Choose a type for other entries" : "Choose a match type"}</Text>
+            <Text style={[styles.sectionTitle, { color: c.foreground }]}>{targetKind ? matchTargetKindLabels[targetKind] : changingMatch ? "Choose a different match" : suggestion && suggestion.score >= 78 ? "Choose a type for other entries" : "Choose a match type"}</Text>
             <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
               {!targetKind
-                ? assigned ? "You can still choose a different entry for the posted charge."
+                ? changingMatch ? "Choose the entry this payment covered. Your original match stays in place until you confirm a new one."
                 : suggestion && suggestion.score >= 78
                   ? "Use the suggestion above, or choose Bill, Debt, Manual transaction, or Buckets to see other entries. Nothing is matched until you choose an entry."
                   : "Choose Bill, Debt, Manual transaction, or Buckets to see matching entries. Nothing is matched until you choose an entry."
@@ -1375,6 +1440,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
             </View>
             <Feather name="chevron-right" size={17} color={c.mutedForeground} />
           </Pressable>
+          </> : null}
           <Pressable accessibilityRole="button" accessibilityLabel="Skip this transaction for now" disabled={saving} onPress={skipCurrent} style={({ pressed }) => [styles.skipButton, { opacity: saving ? 0.55 : pressed ? 0.7 : 1 }]}>
             <Feather name="clock" size={16} color={c.mutedForeground} /><Text style={[styles.skipText, { color: c.mutedForeground }]}>Skip for now</Text>
           </Pressable>
@@ -1588,7 +1654,6 @@ const styles = StyleSheet.create({
   transactionCopy: { flexGrow: 1, flexBasis: 160, minWidth: 0 },
   transactionName: { fontSize: 17, fontFamily: "Inter_800ExtraBold" }, transactionMeta: { fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 4 },
   transactionAmount: { flexShrink: 0, maxWidth: "100%", marginLeft: "auto", fontSize: 17, fontFamily: "Inter_800ExtraBold" },
-  assignedBucket: { borderWidth: 1, borderRadius: 15, padding: 14, gap: 7, marginBottom: 12 },
   floSuggestion: { minHeight: 62, borderWidth: 1, borderRadius: 15, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
   useSuggestionText: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
   sectionTitle: { fontSize: 16, fontFamily: "Inter_800ExtraBold", marginTop: 4 },

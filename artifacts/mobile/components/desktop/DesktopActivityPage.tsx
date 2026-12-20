@@ -43,6 +43,7 @@ export type DesktopActivityRow = {
     | "transfer";
   editable: boolean;
   pending?: boolean;
+  awaitingApproval?: boolean;
   countsInCashFlow: boolean;
   detail?: string;
   accountName?: string;
@@ -619,7 +620,7 @@ export function DesktopActivityPage({
                     <Pressable
                       key={row.id}
                       accessibilityRole="button"
-                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : ""}`}
+                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.awaitingApproval ? ", awaiting approval" : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
@@ -685,10 +686,10 @@ export function DesktopActivityPage({
                       <View style={styles.colType}>
                         <StatusBadge
                           label={
-                            row.pending ? "Pending" : sourceLabel(row.source)
+                            row.pending ? "Pending" : row.awaitingApproval ? "To approve" : sourceLabel(row.source)
                           }
                           tone={
-                            row.pending
+                            row.pending || row.awaitingApproval
                               ? "amber"
                               : row.source === "transfer"
                                 ? "blue"

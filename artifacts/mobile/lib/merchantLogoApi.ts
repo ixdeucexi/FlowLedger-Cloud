@@ -26,7 +26,7 @@ async function accessToken(userId: string) {
   return session.access_token;
 }
 
-async function request(userId: string, body: Record<string, string>, signal?: AbortSignal) {
+async function request(userId: string, body: Record<string, string | string[]>, signal?: AbortSignal) {
   const token = await accessToken(userId);
   if (signal?.aborted) throw new Error("Logo request cancelled.");
   const controller = new AbortController();
@@ -54,6 +54,11 @@ async function request(userId: string, body: Record<string, string>, signal?: Ab
   }
 }
 
+function validPng(image: unknown): image is string {
+  return typeof image === "string" && image.length <= pngPrefix.length + 65_536
+    && image.startsWith(pngPrefix + "iVBORw0KGgo") && /^[A-Za-z0-9+/]+={0,2}$/.test(image.slice(pngPrefix.length));
+}
+
 // Only display the server's bounded, re-encoded PNG. In particular, a catalog
 // response must never cause a device to fetch a remote image URL.
 function logoRow(row: MerchantLogo, scope: LogoScope): MerchantLogo {
@@ -64,8 +69,7 @@ function logoRow(row: MerchantLogo, scope: LogoScope): MerchantLogo {
     throw new Error(invalidResponse);
   }
   const active = status === "approved" || status === "pending";
-  if (active && (typeof image !== "string" || image.length > pngPrefix.length + 65_536 ||
-      !image.startsWith(pngPrefix + "iVBORw0KGgo") || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.slice(pngPrefix.length)))) {
+  if (active && !validPng(image)) {
     throw new Error(invalidResponse);
   }
   return { id, name, image: active ? image : null, status, createdAt };
@@ -109,4 +113,56 @@ export async function changeMerchantLogo(
   id: string,
 ): Promise<void> {
   await request(userId, { action: `logo_${action}`, id });
+}
+
+export type OnlineLogo = { id: string; name: string; source: string; image: string };
+const searchId = /^(si|di)-[a-z0-9][a-z0-9_-]{0,79}$/;
+
+function onlineLogo(row: OnlineLogo, saved = false): OnlineLogo {
+  const { id, name, source, image } = row ?? {};
+  if (typeof id !== "string" || !(saved ? uuid : searchId).test(id)
+    || typeof name !== "string" || !name.trim() || name.length > 60
+    || !["Simple Icons", "Dashboard Icons"].includes(source) || !validPng(image)) throw new Error(invalidResponse);
+  return { id, name, image, source };
+}
+
+export async function searchOnlineLogos(userId: string, query: string, signal?: AbortSignal): Promise<OnlineLogo[]> {
+  const { logos } = await request(userId, { action: "logo_online_search", query: query.trim() }, signal);
+  if (!Array.isArray(logos) || logos.length > 6) throw new Error(invalidResponse);
+  return logos.map(row => onlineLogo(row));
+}
+
+type Selection = (userId: string, logo: OnlineLogo) => void;
+const selectionListeners = new Set<Selection>();
+export function onOnlineLogoSaved(listener: Selection) {
+  selectionListeners.add(listener);
+  return () => { selectionListeners.delete(listener); };
+}
+
+export async function saveOnlineLogo(userId: string, selected: OnlineLogo): Promise<string> {
+  const { id } = onlineLogo(selected);
+  const { logo } = await request(userId, { action: "logo_online_use", id });
+  const saved = onlineLogo(logo, true);
+  if (saved.name !== selected.name || saved.source !== selected.source || saved.image !== selected.image) {
+    throw new Error("The logo changed. Search again to preview the latest version.");
+  }
+  for (const notify of selectionListeners) notify(userId, saved);
+  return "online:" + saved.id;
+}
+
+// Resolve only explicit opaque artwork IDs, without sending bills, names or amounts.
+export async function loadOnlineLogos(userId: string, ids: string[], signal?: AbortSignal): Promise<OnlineLogo[]> {
+  const result: OnlineLogo[] = [];
+  for (let i = 0; i < ids.length; i += 30) {
+    const page = ids.slice(i, i + 30);
+    if (page.some(id => !uuid.test(id))) throw new Error(invalidResponse);
+    const { logos } = await request(userId, { action: "logo_online_load", ids: page }, signal);
+    if (!Array.isArray(logos) || logos.length > page.length) throw new Error(invalidResponse);
+    for (const item of logos) {
+      const logo = onlineLogo(item, true);
+      if (!page.includes(logo.id)) throw new Error(invalidResponse);
+      result.push(logo);
+    }
+  }
+  return result;
 }

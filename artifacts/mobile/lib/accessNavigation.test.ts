@@ -44,11 +44,11 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     getExtraPayment: () => null, getRemainingDebtPlanForMonth: () => null,
     refreshBankData: async () => {}, previewDebtSnowball: () => ({ safeMaximum: 0, selectedExtra: 0, months: [], allocations: [] }),
     addGoal: async () => { added++; },
-    forecastAccounts: [{ ref: "bank:11111111-1111-4111-8111-111111111111", aliases: ["bank:11111111-1111-4111-8111-111111111111", "provider:fictional-provider-checking"], source: "bank", name: "Checking", type: "checking", active: true }],
+    forecastAccounts: [{ ref: "bank:11111111-1111-4111-8111-111111111111", aliases: ["bank:11111111-1111-4111-8111-111111111111", "row:11111111-1111-4111-8111-111111111111", "provider:fictional-provider-checking"], source: "bank", name: "Checking", type: "checking", active: true }],
     accountForecastReady: true,
     resolveTransactionAccountRef: (transaction: any) => accountForecasts.transactionForecastAccountRef(transaction, budget.forecastAccounts),
   };
-  const React = { createElement: (type: any, props: any, ...children: any[]) => ({ type, props: { ...props, children } }) };
+  const React = { createElement: (type: any, props: any, ...children: any[]) => typeof type === "function" ? type(props) : ({ type, props: { ...props, children } }) };
   const hooks = {
     __esModule: true, default: React,
     useState: (initial: any) => { const index = cursor++; if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial; return [states[index], (next: any) => { const value = typeof next === "function" ? next(states[index]) : next; if (!Object.is(value, states[index])) { states[index] = value; dirty = true; } }]; },
@@ -58,7 +58,7 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
   };
   const modules: Record<string, any> = { accountForecasts, transactionNames, reviewBucketTargets, reviewCenter: reviewTools, matchTargetFilters: targetFilters, spendingBuckets: bucketTools, pendingPlanMatches: pendingTools, billMatching, billMatchCandidates: candidateTools, billOccurrencePayment, competitiveGrowth: competitiveTools, billSurplusRouting: surplusRouting, snowballFunding, forecastDisplay };
   const js = transpileModule(readFileSync("components/ReviewCenter.tsx", "utf8"), { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.React, esModuleInterop: true } }).outputText;
-  new Function("exports", "require", js)(exported, (name: string) => {
+  const requireStub = (name: string): any => {
     const privacyModule = revealedPrivacyModule(name);
     if (privacyModule) return privacyModule;
     if (name === "react") return hooks;
@@ -66,6 +66,12 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     const leaf = name.split("/").at(-1)!;
     if (leaf === "BucketVisual") return { BucketThumbnail: "BucketThumbnail" };
     if (leaf === "AccountForecastPicker") return { AccountForecastPicker: "AccountForecastPicker", accountForecastLabel: (account: any) => `${account.name}${account.mask ? ` · ••${account.mask}` : ""}` };
+    if (leaf === "PostedApprovalCard") {
+      const card = transpileModule(readFileSync("components/PostedApprovalCard.tsx", "utf8"), { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.React, esModuleInterop: true } });
+      const approval = {};
+      new Function("exports", "require", card.outputText)(approval, requireStub);
+      return approval;
+    }
     if (name.includes("/components/")) return { [leaf]: leaf };
     if (leaf === "BudgetContext") return { useBudget: () => budget };
     if (leaf === "BucketPersonalizationContext") return { useBucketPersonalization: () => ({ available: true, unavailableReason: null, open() {} }) };
@@ -75,7 +81,8 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     if (leaf === "launchMode") return { FOUNDING_FREE_LAUNCH: true };
     if (leaf === "haptics") return { impactAsync() {}, notificationAsync() {}, ImpactFeedbackStyle: {}, NotificationFeedbackType: {} };
     return modules[leaf] ?? {};
-  });
+  };
+  new Function("exports", "require", js)(exported, requireStub);
   const render = (mode: "review" | "buckets" = "buckets") => {
     let tree: any;
     for (let attempt = 0; attempt < 5; attempt++) { cursor = 0; dirty = false; tree = exported.ReviewCenter({ viewMode: mode }); effects.splice(0).forEach(fn => fn()); if (!dirty) break; }
@@ -245,7 +252,7 @@ function assignedBucketReview(goal = open) {
   const pendingCharge = {
     id: "assignment", status: "ready_review", target_type: "bucket", target_id: goal.id,
     target_name: "Former name", pending_plaid_transaction_id: "hold", pending_amount: 42,
-    pending_account_id: "11111111-1111-4111-8111-111111111111",
+    pending_account_id: "11111111-1111-4111-8111-111111111111", occurrence_date: "2026-10-21", pending_transaction_date: "2026-10-21",
     posted_transaction_id: pending.id, posted_plaid_transaction_id: "posted", posted_amount: 50,
   };
   h.budget.transactions = [{ ...pending, plaid_transaction_id: "posted" }];
@@ -261,7 +268,7 @@ test("assigned charge requires explicit confirmation and uses its posted amount 
   assert.match(text(tree), /Assigned while pending.*Holiday.*Pending\s+\$42.00.*Posted\s+\$50.00.*\$100.00 available after this charge/);
   assert.doesNotMatch(text(tree), /Former name|Flo suggests/);
   assert.equal(h.calls.length, 0);
-  flatten(tree).find(node => node.props.accessibilityLabel === "Confirm $50.00 for Holiday").props.onPress();
+  flatten(tree).find(node => node.props.accessibilityLabel === "Approve match for Holiday").props.onPress();
   await Promise.resolve();
   assert.deepEqual(h.calls, [{
     transactionId: pending.id, resolution: "goal", targetId: open.id, occurrenceDate: open.target_date,
@@ -275,7 +282,7 @@ test("assignment respects the account filter and never exposes a closed or overc
   const h = assignedBucketReview({ ...open, funding_account_ref: otherRef } as typeof open);
   h.budget.forecastAccounts.push({ ...h.budget.forecastAccounts[0], ref: otherRef, aliases: [otherRef], name: "Other account" });
   let tree = h.render("review");
-  const confirmable = (tree: unknown) => flatten(tree).some(node => node.props.accessibilityLabel === "Confirm $50.00 for Holiday");
+  const confirmable = (tree: unknown) => flatten(tree).some(node => node.props.accessibilityLabel === "Approve match for Holiday");
   assert.match(text(tree), /belongs to another account/);
   assert.equal(confirmable(tree), false);
   flatten(tree).find(node => node.props.accessibilityRole === "checkbox" && /Include plans/.test(text(node))).props.onPress();
@@ -294,5 +301,148 @@ test("assignment respects the account filter and never exposes a closed or overc
   tree = h.render("review");
   assert.match(text(tree), /bucket is unavailable/);
   assert.equal(confirmable(tree), false);
+  assert.equal(h.calls.length, 0);
+});
+
+function postedBillReview(isDebt = false, amount = 50) {
+  const h = assignedBucketReview();
+  const selected = { id: "saved", name: "Saved payment", amount, category: "Other", frequency: "weekly", is_debt: isDebt };
+  const similar = { ...selected, id: "similar", name: "Bank charge", amount: 50 };
+  h.budget.bills = [selected, similar];
+  h.budget.getMonthlyBills = (month: number, year: number) => year === 2026 && month === 9 ? h.budget.bills : [];
+  h.budget.getBillOccurrencesInMonth = (bill: typeof selected) => bill.id === selected.id ? [2, 9, 16, 23, 30] : [23];
+  h.budget.getBillOccurrenceAmount = (bill: typeof selected, date: string) => date === "2026-10-02" ? bill.amount : 50;
+  Object.assign(h.pendingCharge, { target_type: "bill", target_id: selected.id, occurrence_date: "2026-10-02",
+    planned_amount: amount, pending_amount: 50, pending_transaction_date: "2026-10-03" });
+  return h;
+}
+
+test("review shows only the saved bill or debt installment for approval, even when another payment is closer", async () => {
+  for (const debt of [false, true]) {
+    const h = postedBillReview(debt);
+    let tree = h.render("review");
+    assert.match(text(tree), /Matched while pending.*Saved payment.*Oct 2, 2026.*Pending\s+\$50.00.*Posted\s+\$50.00/);
+    assert.match(text(tree), debt ? /Debt payment/ : /Bill/);
+    assert.doesNotMatch(text(tree), /Choose a match type|What did this payment cover|Flo suggests|Other options/);
+    assert.equal(flatten(tree).some(node => node.type === "MatchTypeFilters"), false);
+    flatten(tree).find(node => node.props.accessibilityLabel === "Change match").props.onPress();
+    tree = h.render("review");
+    assert.equal(flatten(tree).some(node => node.type === "MatchTypeFilters"), true);
+    assert.doesNotMatch(text(tree), /Approve match/);
+    assert.equal(h.calls.length, 0);
+    flatten(tree).find(node => node.props.accessibilityLabel === "Back to pending match").props.onPress();
+    tree = h.render("review");
+    const approve = flatten(tree).find(node => node.props.accessibilityLabel === "Approve match for Saved payment");
+    approve.props.onPress();
+    approve.props.onPress();
+    await Promise.resolve();
+    assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "bill", targetId: "saved", occurrenceDate: "2026-10-02",
+      plannedAmount: 50, settlement: "exact", extraCategory: undefined }]);
+  }
+});
+
+test("approved manual matches replace the original entry once on the posted date without a false remainder", async () => {
+  for (const plannedAmount of [42, 50, 55]) {
+    const h = assignedBucketReview();
+    h.budget.transactions.push({ id: "original", note: "Grocery receipt", date: "2026-10-21", source: "manual",
+      category: "Other", amount: -plannedAmount });
+    Object.assign(h.pendingCharge, { target_type: "manual", target_id: "original", planned_amount: plannedAmount });
+    const tree = h.render("review");
+    assert.match(text(tree), /Manual transaction.*Pending\s+\$42.00.*Posted\s+\$50.00.*Replaces/);
+    assert.equal(h.calls.length, 0);
+    flatten(tree).find(node => node.props.accessibilityLabel === "Approve match for Grocery receipt").props.onPress();
+    await Promise.resolve();
+    assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "manual", targetId: "original", occurrenceDate: pending.date,
+      plannedAmount, settlement: plannedAmount === 50 ? "exact" : "full", extraCategory: undefined }]);
+  }
+});
+
+test("approving a changed amount still asks how to settle the bill and discards a stale payment choice", async () => {
+  const h = postedBillReview(true, 65);
+  const tree = h.render("review");
+  const approve = flatten(tree).find(node => node.props.accessibilityLabel === "Approve match for Saved payment");
+  approve.props.onPress();
+  const choice = h.render("review");
+  assert.match(text(choice), /Was \$50.00 the full payment for Saved payment/);
+  const partial = flatten(choice).find(node => node.type === "Pressable" && text(node).trim() === "No, keep the rest open");
+  assert.equal(h.calls.length, 0);
+  h.budget.transactions = [{ ...h.budget.transactions[0], amount: -49 }];
+  const updated = h.render("review");
+  assert.doesNotMatch(text(updated), /Was \$50.00 the full payment|Approve match/);
+  partial.props.onPress();
+  approve.props.onPress();
+  await Promise.resolve();
+  assert.equal(h.calls.length, 0);
+  h.pendingCharge.posted_amount = 49;
+  const refreshed = h.render("review");
+  flatten(refreshed).find(node => node.props.accessibilityLabel === "Approve match for Saved payment").props.onPress();
+  flatten(h.render("review")).find(node => node.type === "Pressable" && text(node).trim() === "No, keep the rest open").props.onPress();
+  await Promise.resolve();
+  assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "bill", targetId: "saved", occurrenceDate: "2026-10-02",
+    plannedAmount: 65, settlement: "partial", extraCategory: undefined }]);
+});
+
+test("missing or moved targets, other users and duplicates do not get an approval shortcut", () => {
+  const h = postedBillReview();
+  const original = h.render("review");
+  const captured = flatten(original).find(node => node.props.accessibilityLabel === "Approve match for Saved payment");
+  const cannotApprove = () => {
+    assert.doesNotMatch(text(h.render("review")), /Approve match/);
+    captured.props.onPress();
+    assert.equal(h.calls.length, 0);
+  };
+  h.budget.canEditHousehold = false;
+  cannotApprove();
+  h.budget.canEditHousehold = true;
+  h.budget.pendingPlanMatches.push({ ...h.pendingCharge, id: "duplicate" });
+  cannotApprove();
+  h.budget.pendingPlanMatches.pop();
+  h.budget.getBillOccurrencesInMonth = () => [23];
+  cannotApprove();
+  h.budget.bills = [];
+  cannotApprove();
+});
+
+test("a prior-month manual approval requires the exact payer and cannot fall back to a cross-account suggestion", async () => {
+  const h = assignedBucketReview();
+  const bank = h.pendingCharge.pending_account_id;
+  h.budget.transactions.push({ id: "prev", note: "September receipt", date: "2026-09-30", source: "manual",
+    category: "Other", amount: -50 });
+  Object.assign(h.pendingCharge, { target_type: "manual", target_id: "prev", occurrence_date: "2026-09-30",
+    pending_transaction_date: "2026-09-30", planned_amount: 50, pending_account_id: "wrong-bank" });
+  let tree = h.render("review");
+  assert.doesNotMatch(text(tree), /September receipt|Approve match/);
+  flatten(tree).find(node => node.type === "MatchTypeFilters").props.onChange("manual");
+  tree = h.render("review");
+  assert.doesNotMatch(text(tree), /September receipt|Approve match/);
+  h.pendingCharge.pending_account_id = bank;
+  tree = h.render("review");
+  flatten(tree).find(node => node.props.accessibilityLabel === "Approve match for September receipt").props.onPress();
+  await Promise.resolve();
+  assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "manual", targetId: "prev", occurrenceDate: pending.date,
+    plannedAmount: 50, settlement: "exact", extraCategory: undefined }]);
+});
+
+test("a legacy payment on the selected date reduces or retires that installment without shifting approval to next week", () => {
+  const h = postedBillReview(false, 90);
+  h.budget.getOverride = (id: string) => id === "saved" ? { paid_amount: 90, paid_date: "2026-10-02" } : undefined;
+  const paid = h.render("review");
+  assert.doesNotMatch(text(paid), /Approve match/);
+  assert.match(text(paid), /This match is unavailable/);
+  h.budget.getOverride = (id: string) => id === "saved" ? { paid_amount: 40, paid_date: "2026-10-02" } : undefined;
+  const partial = h.render("review");
+  flatten(partial).find(node => node.props.accessibilityLabel === "Approve match for Saved payment").props.onPress();
+  assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "bill", targetId: "saved", occurrenceDate: "2026-10-02",
+    plannedAmount: 50, settlement: "exact", extraCategory: undefined }]);
+});
+
+test("a manual amount edited after the pending choice must be reviewed again", () => {
+  const h = assignedBucketReview();
+  h.budget.transactions.push({ id: "original", note: "Grocery receipt", date: "2026-10-21", source: "manual",
+    category: "Other", amount: -45 });
+  Object.assign(h.pendingCharge, { target_type: "manual", target_id: "original", planned_amount: 42 });
+  const tree = h.render("review");
+  assert.doesNotMatch(text(tree), /Approve match/);
+  assert.match(text(tree), /This match is unavailable|Change match/);
   assert.equal(h.calls.length, 0);
 });

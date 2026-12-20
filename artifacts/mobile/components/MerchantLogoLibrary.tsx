@@ -4,6 +4,7 @@ import { ActivityIndicator, Image, KeyboardAvoidingView, Modal, Platform, Scroll
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "@/components/AppText";
 import { matchesMerchantSearch } from "@/lib/merchantArtwork";
+import { OnlineLogoSearch } from "@/components/OnlineLogoSearch";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import {
   PrivacyPressable as Pressable,
@@ -230,33 +231,36 @@ function Library({ userId, demo, admin, initialReview, onClose }: {
                     value={search} onChangeText={value => { setSearch(value); setChoice(null); }}
                     style={[s.input, { color: c.foreground }]} autoCapitalize="none" autoCorrect={false} />
                 </View>
-                {loading ? <ActivityIndicator accessibilityLabel="Updating logos" color={c.primary} /> : null}
-                {error && !demo ? (
-                  <View style={s.stack}>
-                    <Message text={error} error />
-                    <ActionButton label="Retry" icon="refresh-cw" onPress={() => void refresh()} />
-                  </View>
-                ) : null}
-                {!loading && !rows.length ? (
-                  <Text style={[s.caption, { color: c.mutedForeground }]}>No logos match this search.</Text>
-                ) : null}
-                {rows.length > 0 ? (
-                  <View style={[s.card, { backgroundColor: c.card, borderColor: c.border }]}>
-                    {rows.map(({ name, logo }, index) => (
-                      <View key={logo?.id ?? name} style={[s.catalogRow, { borderTopColor: c.border, borderTopWidth: index ? 1 : 0 }]}>
-                        <View style={s.row}>
-                          <MerchantBadge name={name} size={40} />
-                          <View style={s.fill}>
-                            <Text style={[s.name, { color: c.foreground }]}>{name}</Text>
-                            <Text style={[s.detail, { color: c.mutedForeground }]}>{logo ? "Community" : "Built in"}</Text>
+                <OnlineLogoSearch query={search} disabled={busy} kind="library"
+                  onSent={() => navigate("mine", "Logo sent for review. Only you and the reviewer can see it until approval.")}>
+                  {loading ? <ActivityIndicator accessibilityLabel="Updating logos" color={c.primary} /> : null}
+                  {error && !demo ? (
+                    <View style={s.stack}>
+                      <Message text={error} error />
+                      <ActionButton label="Retry" icon="refresh-cw" onPress={() => void refresh()} />
+                    </View>
+                  ) : null}
+                  {!loading && !rows.length ? (
+                    <Text style={[s.caption, { color: c.mutedForeground }]}>No logos match this search.</Text>
+                  ) : null}
+                  {rows.length > 0 ? (
+                    <View style={[s.card, { backgroundColor: c.card, borderColor: c.border }]}>
+                      {rows.map(({ name, logo }, index) => (
+                        <View key={logo?.id ?? name} style={[s.catalogRow, { borderTopColor: c.border, borderTopWidth: index ? 1 : 0 }]}>
+                          <View style={s.row}>
+                            <MerchantBadge name={name} size={40} />
+                            <View style={s.fill}>
+                              <Text style={[s.name, { color: c.foreground }]}>{name}</Text>
+                              <Text style={[s.detail, { color: c.mutedForeground }]}>{logo ? "Community" : "Built in"}</Text>
+                            </View>
+                            {logo && admin && choice?.logo.id !== logo.id ? controls(logo, ["remove"]) : null}
                           </View>
-                          {logo && admin && choice?.logo.id !== logo.id ? controls(logo, ["remove"]) : null}
+                          {logo && admin && choice?.logo.id === logo.id ? controls(logo, ["remove"]) : null}
                         </View>
-                        {logo && admin && choice?.logo.id === logo.id ? controls(logo, ["remove"]) : null}
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
+                      ))}
+                    </View>
+                  ) : null}
+                </OnlineLogoSearch>
               </>
             ) : page === "submit" && !demo ? (
               <SubmitForm userId={userId} onSent={() => navigate("mine", "Logo submitted for review. Only you and the reviewer can see it until approval.")} />

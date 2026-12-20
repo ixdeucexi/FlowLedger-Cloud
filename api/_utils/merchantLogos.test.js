@@ -85,7 +85,7 @@ async function sample(format = "png", width = 120, height = 60) {
 
 test("signed-out and anonymous users never access catalog, uploads or moderation", async () => {
   const { request, state } = setup();
-  for (const action of ["catalog", "mine", "queue", "submit", "approve", "reject", "withdraw", "remove"]) {
+  for (const action of ["catalog", "mine", "queue", "submit", "approve", "reject", "withdraw", "remove", "online_search", "online_use", "online_load"]) {
     assert.equal((await request(null, action)).code, 401);
     assert.equal((await request({ ...owner, is_anonymous: true }, action)).code, 403);
   }

@@ -1,3 +1,5 @@
+import { pendingApprovalIdentity } from "./pendingApprovalIdentity";
+import { transactionForecastAccountRef, type ForecastAccountDescriptor } from "./accountForecasts";
 import type { DebtSourceCommitment } from "./debtPlanDomain";
 import { isInferredPendingBankHold } from "./plaidActivity";
 
@@ -205,6 +207,44 @@ export function pendingOccurrenceKeySet(
 export function pendingMatchStatusLabel(match: PendingPlanMatch): string {
   if (match.target_type === "bucket") return match.status === "ready_review" ? "REVIEW BUCKET" : "BUCKET ASSIGNED";
   return match.status === "ready_review" ? "REVIEW PAYMENT" : "PAYMENT PENDING";
+}
+
+type ApprovalTransaction = PostedTransactionIdentity & {
+  amount: number;
+  source?: string;
+  plaid_account_id?: string | null;
+  forecast_account_ref?: string | null;
+  pending?: boolean;
+  removed_at?: string | null;
+  deleted_at?: string | null;
+};
+
+/** Only an exact link carried by bank sync can skip the normal match picker.
+ * A suggestion, merchant name or similar amount is never sufficient. */
+export function postedPendingApproval(
+  transaction: ApprovalTransaction | null | undefined,
+  matches: readonly PendingPlanMatch[],
+  accounts?: readonly ForecastAccountDescriptor[],
+): PendingPlanMatch | undefined {
+  const link = pendingApprovalIdentity(transaction, matches);
+  if (!link || !transaction) return;
+  if (accounts) {
+    // The hold stores a bank row UUID, the final debit stores a provider ID.
+    const payer = transactionForecastAccountRef(transaction, accounts);
+    if (!payer || !link.pending_account_id || payer !== transactionForecastAccountRef({
+      source: "plaid", plaid_account_id: link.pending_account_id,
+    }, accounts)) return;
+  }
+  return link;
+}
+
+export function matchesPendingTarget(
+  link: PendingPlanMatch | null | undefined,
+  target: { type: string; id: string; occurrenceDate?: string } | null | undefined,
+): boolean {
+  if (!link || !target || link.status !== "ready_review" || target.id !== link.target_id) return false;
+  if (link.target_type === "bucket") return target.type === "goal";
+  return target.type === link.target_type && target.occurrenceDate === link.occurrence_date;
 }
 
 export function prioritizePendingPlanTarget<T extends {

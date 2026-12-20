@@ -38,6 +38,7 @@
     "lib/merchantLogoKey.js",
     "lib/merchantLogoKey.test.ts",
     "lib/merchantLogoApi.test.ts",
+    "lib/onlineLogoUi.test.ts",
     "lib/customColors.test.ts",
     "lib/calendarPresentation.test.ts",
     "lib/bucketAppearance.test.ts",

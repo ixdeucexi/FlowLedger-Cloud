@@ -199,13 +199,16 @@ test("Activity opening another transaction or closing clears its selected match 
   let selected: unknown = { scope: "old", kind: "bucket" };
   let transaction: unknown;
   let includeOtherAccounts = true;
-  const set = new Function("useCallback", "setMatchTargetSelection", "setMatchTxState", "setShowOtherMatchAccounts", `${javascript}; return setMatchTx;`)(
-    (callback: unknown) => callback, (value: unknown) => { selected = value; }, (value: unknown) => { transaction = value; }, (value: boolean) => { includeOtherAccounts = value; },
+  let changing = true;
+  const set = new Function("useCallback", "setMatchTargetSelection", "setMatchTxState", "setShowOtherMatchAccounts", "setChangingMatch", `${javascript}; return setMatchTx;`)(
+    (callback: unknown) => callback, (value: unknown) => { selected = value; }, (value: unknown) => { transaction = value; }, (value: boolean) => { includeOtherAccounts = value; }, (value: boolean) => { changing = value; },
   );
   for (const value of [{ id: "a" }, null, { id: "b" }]) {
     selected = { scope: "old", kind: "debt" };
     includeOtherAccounts = true;
+    changing = true;
     set(value);
+    assert.equal(changing, false, "reopening a saved match offers approval first");
     assert.equal(selected, null);
     assert.equal(transaction, value);
     assert.equal(includeOtherAccounts, false, "cross-account intent resets for every open and close");

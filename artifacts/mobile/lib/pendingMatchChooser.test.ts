@@ -392,3 +392,64 @@ test("a pending bucket assignment saves the exact household, debit and previous 
   assert.equal(rows.length, 0);
   assert.equal(calls.length, 4);
 });
+
+test("Activity approval uses the saved target only on request and resists repeat taps and stale household scope", async () => {
+  for (const target_type of ["bill", "manual", "bucket"]) {
+    const calls: unknown[][] = [];
+    const save = (kind: string) => async (...args: unknown[]) => { calls.push([kind, ...args]); };
+    const approve = (overrides = {}) => extract("approvePostedMatch", "handleMatchBill", {
+      matchTx: { id: "posted" }, approval: { target_type, target_id: "saved", occurrence_date: "2026-12-28" },
+      approvalOption: { billId: "saved" }, savingMatch: false, approvingMatch: { current: false },
+      approvalEnabled: true, liveAssignmentScope: { current: "family" }, assignmentScope: "family",
+      liveApproval: { current: "expected" }, approvalScope: "expected",
+      handleMatchBill: save("bill"), handleMatchManual: save("manual"), handleMatchBucket: save("bucket"),
+      ...overrides,
+    });
+    for (const invalid of [{ approval: undefined }, { approvalOption: undefined }, { savingMatch: true },
+      { approvalEnabled: false }, { liveAssignmentScope: { current: "different" } }, { liveApproval: { current: "updated" } }, { matchTx: null }]) {
+      await approve(invalid)();
+    }
+    const accept = approve();
+    assert.equal(calls.length, 0);
+    await Promise.all([accept(), accept()]);
+    assert.deepEqual(calls, [[target_type, "saved", ...(target_type === "bill" ? ["2026-12-28"] : [])]]);
+  }
+});
+
+test("approval settles the selected installment and never moves it to the nearest posting date", async () => {
+  const { isMatchedPaymentLowerThanPlanned } = await import("./billMatching");
+  const payments: unknown[][] = [];
+  const prompts: unknown[] = [];
+  const handle = extract("handleMatchBill", "handleAssignPendingBucket", {
+    savingMatch: false, matchTx: { id: "posted", amount: -95, date: "2027-01-04" },
+    bills: [{ id: "weekly", name: "Weekly charge", frequency: "weekly" }],
+    billMatchOptions: [
+      { billId: "weekly", nearestOccurrenceDate: "2027-01-04", plannedAmount: 80 },
+      { billId: "weekly", nearestOccurrenceDate: "2026-12-28", plannedAmount: 100 },
+    ],
+    isMatchedPaymentLowerThanPlanned, setSavingMatch() {}, setMatchTx() {},
+    setQueuedFullPaymentPrompt: (prompt: unknown) => prompts.push(prompt),
+    matchTransactionToBill: async (...args: unknown[]) => { payments.push(args); },
+  });
+  await handle("weekly", "2026-12-21");
+  assert.equal(payments.length, 0, "a removed installment cannot pay a different one");
+  await handle("weekly", "2026-12-28");
+  assert.deepEqual(payments, [["posted", "weekly", "2026-12-28", 100]]);
+  assert.deepEqual(prompts, [null], "no monthly override after an explicit partial approval");
+});
+
+test("manual approval uses the bank date and the remaining manual amount without creating a new expense", async () => {
+  const decisions: unknown[] = [];
+  for (const amount of [-95, -100]) {
+    const save = extract("handleMatchManual", "handleMatchBucket", {
+      matchTx: { id: "posted", amount, date: "2027-01-04" }, savingMatch: false,
+      manualMatchOptions: [{ billId: "entry", plannedAmount: 100, nearestOccurrenceDate: "2026-12-28" }],
+      setSavingMatch() {}, setMatchTx() {}, reconcileTransaction: async (decision: unknown) => { decisions.push(decision); },
+    });
+    await save("entry");
+  }
+  assert.deepEqual(decisions, ["full", "exact"].map(settlement => ({
+    transactionId: "posted", resolution: "manual", targetId: "entry", occurrenceDate: "2027-01-04",
+    plannedAmount: 100, settlement,
+  })));
+});

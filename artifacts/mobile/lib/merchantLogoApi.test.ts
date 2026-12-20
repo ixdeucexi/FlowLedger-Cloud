@@ -138,11 +138,12 @@ test("approved badges take priority and a failed shared image falls back to bund
 
 test("provider scopes its in-memory catalog by user, skips demo mode and throttles app resume", async () => {
   let auth = { user: { id: "owner" }, demoMode: false };
-  let online = true, refetches = 0, updatedAt = Date.now();
+  let online = true, refetches = 0, updatedAt = Date.now(), artError = false, artFetches = 0;
   let resume: ((state: string) => void) | undefined;
   let query: { enabled: boolean; queryKey: unknown[]; gcTime: number };
   const React = {
     createContext(value: unknown) { return { Provider: { value } }; },
+    useState: (initial: unknown) => [initial, () => {}],
     useContext: (ctx: { Provider: { value: unknown } }) => ctx.Provider.value,
     createElement(provider: { value: unknown }, props: { value: unknown }) { provider.value = props.value; },
     useMemo: (get: () => unknown) => get(),
@@ -155,13 +156,20 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
     "@/hooks/useNetworkStatus": { useNetworkStatus: () => ({ online }) },
     "@/context/AuthContext": { useAuth: () => auth },
     "@/lib/demoMode": { DEV_DEMO_USER_ID: "demo" },
-    "@/lib/merchantLogoApi": {},
+    "@/context/BudgetContext": { useBudget: () => ({ bills: [{ merchant_logo_ref: "online:" + second }] }) },
+    "@/lib/merchantLogoApi": { onOnlineLogoSaved: () => () => {} },
     "@/lib/merchantLogoKey": { merchantLogoKey: (name: string) => name.trim().toLowerCase() },
     "@tanstack/react-query": { useQuery: (options: typeof query) => {
       query = options;
       return {
-        data: options.queryKey.includes("owner") ? [row] : undefined,
-        dataUpdatedAt: updatedAt, errorUpdatedAt: 0, refetch: async () => { refetches++; },
+        data: options.queryKey[0] === "merchant-logo-artwork"
+          ? options.enabled && auth.user.id === "owner" ? [{ id: second, name: "Private choice", image: row.image, source: "Simple Icons" }] : undefined
+          : options.queryKey.includes("owner") ? [row] : undefined,
+        isError: options.queryKey[0] === "merchant-logo-artwork" && artError,
+        dataUpdatedAt: updatedAt, errorUpdatedAt: 0, refetch: async () => {
+          if (options.queryKey[0] === "merchant-logo-artwork") artFetches++;
+          else refetches++;
+        },
       };
     } },
   });
@@ -173,6 +181,8 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
   assert.equal(provider.useApprovedMerchantArtwork("Northside Water Co"), undefined);
   assert.equal(provider.useApprovedMerchantArtwork("Different bill", `shared:${row.id}`).source.uri, row.image);
   assert.equal(provider.useApprovedMerchantArtwork("Different bill", "shared:missing"), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("Private choice"), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("Northside Water", "online:" + second).id, second);
   resume!("active");
   assert.equal(refetches, 0);
   await provider.useMerchantLogos().refresh();
@@ -184,6 +194,7 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
   auth = { user: { id: "other-owner" }, demoMode: false };
   render();
   assert.equal(provider.useApprovedMerchantArtwork(row.name), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("Private choice", "online:" + second), undefined);
   assert.equal(provider.useApprovedMerchantArtwork("Different bill", `shared:${row.id}`), undefined);
   for (const [userId, demoMode, connected] of [["owner", false, false], ["demo", false, true], ["owner", true, true]] as const) {
     auth = { user: { id: userId }, demoMode };
@@ -193,4 +204,40 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
     await provider.useMerchantLogos().refresh();
   }
   assert.equal(refetches, 2);
+  assert.equal(artFetches, 0);
+  auth = { user: { id: "owner" }, demoMode: false };
+  online = true;
+  artError = true;
+  render();
+  await provider.useMerchantLogos().refresh();
+  assert.equal(artFetches, 1);
+});
+
+test("online search, choosing artwork and sharing it are separate actions with minimal payloads", async () => {
+  const { api, state } = harness();
+  const preview = { id: "si-verizon", name: "Verizon", image: row.image, source: "Simple Icons" };
+  const saved = { ...preview, id: second };
+  state.reply = () => ({ ok: true, logos: [{ ...preview, extra: "ignore" }] });
+  assert.deepEqual(await api.searchOnlineLogos("owner", " Verizon "), [preview]);
+  const seen: unknown[] = [];
+  const unsubscribe = api.onOnlineLogoSaved((id: string, logo: unknown) => seen.push([id, logo]));
+  state.reply = () => ({ ok: true, logo: saved });
+  assert.equal(await api.saveOnlineLogo("owner", preview), "online:" + second);
+  assert.deepEqual(seen, [["owner", saved]]);
+  unsubscribe();
+  state.reply = () => ({ ok: true, logos: [saved] });
+  assert.deepEqual(await api.loadOnlineLogos("owner", [second]), [saved]);
+  assert.deepEqual(state.requests, [
+    { action: "logo_online_search", query: "Verizon" },
+    { action: "logo_online_use", id: "si-verizon" },
+    { action: "logo_online_load", ids: [second] },
+  ]);
+  await assert.rejects(api.loadOnlineLogos("owner", [first]), /unexpected response/);
+  for (const patch of [{ image: "https://example.org/image.png" }, { name: "" }, { source: "outside" }, { id: "si-../" }]) {
+    state.reply = () => ({ ok: true, logos: [{ ...preview, ...patch }] });
+    await assert.rejects(api.searchOnlineLogos("owner", "Verizon"), /unexpected response/);
+  }
+  state.reply = () => ({ ok: true, logo: { ...saved, name: "other" } });
+  await assert.rejects(api.saveOnlineLogo("owner", preview), /logo changed/);
+  assert.equal(seen.length, 1);
 });

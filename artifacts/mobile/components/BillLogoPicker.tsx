@@ -2,6 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { useMemo, useState } from "react";
 import { FlatList, StyleSheet } from "react-native";
 import { AppText } from "@/components/AppText";
+import { OnlineLogoSearch } from "@/components/OnlineLogoSearch";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import {
   PrivacyPressable as Pressable,
@@ -28,18 +29,20 @@ const bundled = BUILT_IN_MERCHANT_NAMES.flatMap((name) => {
 });
 
 function useOptions() {
-  const { logos } = useMerchantLogos();
+  const { logos, onlineLogos } = useMerchantLogos();
   return useMemo(() => [
     ...bundled,
+    ...(onlineLogos ?? []).map((logo) => ({ ref: `online:${logo.id}`, name: logo.name })),
     ...logos.filter((logo) => logo.status === "approved" && logo.image)
       .map((logo) => ({ ref: `shared:${logo.id}`, name: logo.name })),
-  ].sort((a, b) => a.name.localeCompare(b.name)), [logos]);
+  ].sort((a, b) => a.name.localeCompare(b.name)), [logos, onlineLogos]);
 }
 
 export function BillLogoButton({ name, category, isDebt, value, disabled, onPress }: Props & { onPress: () => void }) {
   const c = useColors();
   const options = useOptions();
-  const choice = value ? options.find((option) => option.ref === value)?.name : automatic.name;
+  const choice = value ? options.find((option) => option.ref === value)?.name
+    ?? (value.startsWith("online:") ? "Online logo" : undefined) : automatic.name;
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel="Change logo" accessibilityHint={choice ?? "Selected logo unavailable"}
@@ -83,33 +86,35 @@ export function BillLogoPicker({ name, category, isDebt, value, disabled, onChan
           </Pressable>
         )}
       </View>
-      {error && <AppText style={[s.caption, { color: c.mutedForeground }]}>{error} Built-in logos are still available.</AppText>}
-      <FlatList
-        key={search.trim()} data={results} keyExtractor={(item) => item.ref ?? "automatic"}
-        keyboardShouldPersistTaps="handled" style={s.list}
-        ListEmptyComponent={<AppText style={[s.caption, { color: c.mutedForeground }]}>
-          {loading ? "Loading shared logos…" : "No matching logos. Try another name or submit a logo from the Bills library."}
-        </AppText>}
-        renderItem={({ item }) => {
-          const selected = value === item.ref;
-          const shared = item.ref?.startsWith("shared:");
-          const description = shared ? `${item.name}, shared logo` : item.name;
-          return (
-            <Pressable
-              accessibilityRole="button" accessibilityLabel={`Use ${description}`}
-              accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onChange(item.ref)}
-              style={({ pressed }) => [s.item, { backgroundColor: selected || pressed ? c.secondary : "transparent" }]}
-            >
-              <MerchantBadge name={item.ref ? item.name : name} logoRef={item.ref} category={category} kind={isDebt ? "debt" : "bill"} size={36} />
-              <View style={s.copy}>
-                <AppText style={[s.name, { color: c.foreground }]}>{item.name}</AppText>
-                {shared && <AppText style={[s.caption, { color: c.mutedForeground }]}>Community</AppText>}
-              </View>
-              {selected && <Feather name="check-circle" color={c.primary} size={19} />}
-            </Pressable>
-          );
-        }}
-      />
+      <OnlineLogoSearch query={search} disabled={disabled} kind={isDebt ? "debt" : "bill"} onChoose={onChange}>
+        {error && <AppText style={[s.caption, { color: c.mutedForeground }]}>{error} Built-in logos are still available.</AppText>}
+        <FlatList
+          key={search.trim()} data={results} keyExtractor={(item) => item.ref ?? "automatic"}
+          keyboardShouldPersistTaps="handled" style={s.list}
+          ListEmptyComponent={<AppText style={[s.caption, { color: c.mutedForeground }]}>
+            {loading ? "Loading shared logos…" : "No matching logos in your library. Try another name."}
+          </AppText>}
+          renderItem={({ item }) => {
+            const selected = value === item.ref;
+            const origin = item.ref?.startsWith("shared:") ? "Community" : item.ref?.startsWith("online:") ? "Online" : null;
+            const description = origin === "Community" ? `${item.name}, shared logo` : origin ? `${item.name}, online logo` : item.name;
+            return (
+              <Pressable
+                accessibilityRole="button" accessibilityLabel={`Use ${description}`}
+                accessibilityState={{ selected, disabled }} disabled={disabled} onPress={() => onChange(item.ref)}
+                style={({ pressed }) => [s.item, { backgroundColor: selected || pressed ? c.secondary : "transparent" }]}
+              >
+                <MerchantBadge name={item.ref ? item.name : name} logoRef={item.ref} category={category} kind={isDebt ? "debt" : "bill"} size={36} />
+                <View style={s.copy}>
+                  <AppText style={[s.name, { color: c.foreground }]}>{item.name}</AppText>
+                  {origin && <AppText style={[s.caption, { color: c.mutedForeground }]}>{origin}</AppText>}
+                </View>
+                {selected && <Feather name="check-circle" color={c.primary} size={19} />}
+              </Pressable>
+            );
+          }}
+        />
+      </OnlineLogoSearch>
     </View>
   );
 }

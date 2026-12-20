@@ -131,6 +131,9 @@ async function manageMerchantLogos(db, user, body, res) {
     return res.status(403).json({ error: "LOGO_ACCOUNT_REQUIRED", message: "Sign in to your FlowLedger account to access the logo library." });
   }
   const { action } = body;
+  if (["logo_online_search", "logo_online_use", "logo_online_load"].includes(action)) {
+    return require("./onlineLogoLibrary").onlineLogoRequest(db, user.id, body, res, cleanLogo);
+  }
   const list = ["logo_catalog", "logo_mine", "logo_queue"].includes(action);
   if (!list && action !== "logo_submit" && !Object.hasOwn(transitions, action)) return invalid(res);
   const fields = list ? ["action", "after"] : action === "logo_submit" ? ["action", "name", "image"] : ["action", "id"];

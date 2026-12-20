@@ -104,7 +104,7 @@ test("pending charges can create one prefilled replacement-safe Activity transac
   assert.match(mobileActivity, /creationContext=\{/);
   assert.match(
     mobileActivity,
-    /When it posts, FlowLedger will replace this entry so it is not counted twice\./,
+    /When it posts, approve the match to replace this entry and count the charge once\./,
   );
 });
 

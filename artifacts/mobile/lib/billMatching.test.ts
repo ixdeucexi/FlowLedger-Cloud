@@ -207,3 +207,39 @@ test("manual debt replacement keeps its debt application link without settling a
   assert.equal(confirmedBillMatchId(bank), null);
   assert.equal(isConfirmedBillMatch(bank), false);
 });
+
+test("only the exact manual entry matched while pending can follow a debit across New Year", () => {
+  const manual = { id: "market", amount: -101, date: "2026-12-30", category: "Groceries", source: "manual" };
+  const second = { ...manual, id: "similar" };
+  const posted = { id: "payment", amount: -102.43, source: "plaid", date: "2027-01-02", category: "Food",
+    plaid_transaction_id: "posted", plaid_account_id: "provider-account", review_status: "needs_review" };
+  const match = {
+    id: "link", status: "ready_review" as const, pending_plaid_transaction_id: "hold", pending_account_id: "account",
+    posted_transaction_id: posted.id, posted_plaid_transaction_id: posted.plaid_transaction_id,
+    target_type: "manual" as const, target_id: manual.id, target_name: "Market", occurrence_date: manual.date,
+    pending_transaction_date: "2026-12-31", pending_amount: 100, planned_amount: 101,
+    posted_amount: 102.43, created_at: manual.date, updated_at: posted.date,
+  };
+  type Match = import("./pendingPlanMatches").PendingPlanMatch;
+  const offers = (links: Match[], bank = posted, target = manual) => manualActivityMatchCandidates(
+    [target, second, bank], posted.date, posted.id, [], true, links,
+  ).map(item => item.billId);
+  assert.deepEqual(offers([match]), ["market"]);
+  assert.deepEqual(offers([{ ...match, pending_plaid_transaction_id: "posted" }]), ["market"]);
+  assert.deepEqual(offers([]), []);
+  assert.deepEqual(offers([match, { ...match, id: "conflict", target_id: second.id }]), []);
+  const invalid: Partial<Match>[] = [
+    { target_type: "bill" }, { target_type: "bucket" }, { target_id: "other" }, { status: "cancelled" },
+    { status: "active" }, { status: "expired" }, { status: "completed" }, { posted_transaction_id: "other" },
+    { posted_plaid_transaction_id: "other" }, { posted_amount: 100 }, { posted_amount: undefined },
+    { pending_plaid_transaction_id: "pending-hold:account" }, { pending_transaction_date: "2026-11-30" },
+    { planned_amount: 100.99 }, { occurrence_date: "2026-12-31" }, { pending_account_id: undefined },
+  ];
+  for (const item of invalid) assert.deepEqual(offers([{ ...match, ...item }]), [], JSON.stringify(item));
+  for (const item of [{ amount: 102.43 }, { date: "2027-01-03" }, { review_status: "matched" }, { source: "manual" }]) {
+    assert.deepEqual(offers([match], { ...posted, ...item }), []);
+  }
+  for (const item of [{ amount: -100 }, { date: "2026-12-31" }, { source: "statement" }, { category: "Transfer" }]) {
+    assert.deepEqual(offers([match], posted, { ...manual, ...item }), []);
+  }
+});

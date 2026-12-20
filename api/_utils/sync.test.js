@@ -256,7 +256,8 @@ test("a Plaid unique-key race refreshes the row that won the insert", async () =
   };
   const updateBuilder = {
     eq() { return this; },
-    then(resolve) { resolve({ error: null }); },
+    select() { return this; },
+    async single() { return { data: { id: "existing-row", budget_id: "retained-budget", review_status: "matched" } }; },
   };
   const db = {
     from() {
@@ -273,9 +274,11 @@ test("a Plaid unique-key race refreshes the row that won the insert", async () =
     household_id: "house-1",
     plaid_transaction_id: "transaction-1",
     amount: -12,
+    review_status: "needs_review",
   };
 
-  await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1", getBudgetId: async () => "budget" });
+  const saved = await persistCanonicalPlaidTransaction({ db, existing: null, canonicalRow, userId: "user-1", getBudgetId: async () => "budget" });
+  assert.deepEqual(saved, { id: "existing-row", budget_id: "retained-budget", review_status: "matched" });
 
   assert.deepEqual(updates, [{
     user_id: "user-1",

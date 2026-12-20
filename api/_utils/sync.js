@@ -699,47 +699,81 @@ async function syncLiabilities({ client, userId, item, accessToken, accounts }) 
   };
 }
 
-// Only carry a bucket choice across an exact provider identity on the original
-// bank account. A household editor may differ from the connection owner. A
-// posted purchase still needs the existing review flow to spend from a bucket.
-async function syncPendingBucketMatch(db, row, previous, reviewStatus) {
-  const accountId = row.plaid_account_id;
-  const pendingId = row.raw.pending_transaction_id || row.plaid_transaction_id;
-  if (!accountId || (!previous && !row.raw.pending_transaction_id)) return;
-  const update = values => db.from("pending_plan_matches")
-    .update({ ...values, updated_at: row.updated_at })
-    .eq("household_id", row.household_id)
-    .eq("target_type", "bucket")
-    .eq("pending_account_id", accountId);
+// A different household editor may have made the match. The pending account
+// is the internal bank row UUID, not the provider ID on the posted transaction.
+function updatePendingPlanMatch(db, householdId, accountId, updatedAt, values) {
+  return db.from("pending_plan_matches")
+    .update({ ...values, updated_at: updatedAt })
+    .eq("household_id", householdId)
+    .eq("pending_account_id", accountId)
+    .in("target_type", ["bill", "manual", "bucket"]);
+}
 
+async function syncPendingPlanMatch(db, row, previous, posted) {
+  if (!row.plaid_account_id || (!previous && !row.raw.pending_transaction_id)) return;
   const debit = !row.removed_at && Number.isFinite(row.amount) && row.amount < -0.005;
   if (row.pending && debit) return;
-  const reviewable = debit && !row.pending && row.flowledger_transaction_id && reviewStatus === "needs_review";
-  const posted = {
-    posted_transaction_id: row.flowledger_transaction_id,
-    posted_plaid_transaction_id: row.plaid_transaction_id,
-    posted_amount: Math.abs(row.amount),
+  const reviewable = debit && !row.pending && posted && !posted.deleted_at && posted.review_status === "needs_review";
+  const update = values => {
+    const query = updatePendingPlanMatch(db, row.household_id, row.plaid_account_id, row.updated_at, values);
+    if (!posted) return query;
+    return posted.budget_id == null ? query.is("budget_id", null) : query.eq("budget_id", posted.budget_id);
   };
 
-  // A removal can precede its replacement on another sync page. An expired
-  // hold may therefore be linked once, but a cancelled or prior post cannot.
-  const { error } = await update(reviewable ? { status: "ready_review", ...posted } : { status: "expired" })
-    .eq("pending_plaid_transaction_id", pendingId)
-    .in("status", ["active", "expired"])
-    .is("posted_transaction_id", null)
-    .is("posted_plaid_transaction_id", null);
-  if (error) throw error;
-
-  // Subsequent corrections need not repeat the original pending ID. Never
-  // reopen a completed review, or hold a refund against the spending bucket.
-  if (previous && !previous.pending && row.flowledger_transaction_id) {
-    const { error: correctionError } = await update(reviewable
-      ? { posted_amount: posted.posted_amount }
+  // A correction can omit or even change the original pending ID. The exact
+  // posted pair wins, so an adjustment cannot collect a second pending match.
+  if (previous && !previous.pending && posted) {
+    const { data, error } = await update(reviewable
+      ? { posted_amount: Math.abs(row.amount) }
       : { status: "expired" })
       .eq("posted_plaid_transaction_id", row.plaid_transaction_id)
-      .eq("posted_transaction_id", row.flowledger_transaction_id)
-      .eq("status", "ready_review");
-    if (correctionError) throw correctionError;
+      .eq("posted_transaction_id", posted.id)
+      .eq("status", "ready_review")
+      .select("id");
+    if (error) throw error;
+    if (data?.length) return;
+  }
+
+  const replacementId = !row.pending && row.raw.pending_transaction_id;
+  if (replacementId) {
+    // Retire only the original bank row before linking its replacement. If
+    // this was a correction, the exact posted pair above already handled it.
+    const { error } = await db.from("plaid_transactions")
+      .update({ removed_at: row.updated_at, updated_at: row.updated_at })
+      .eq("user_id", row.user_id)
+      .eq("household_id", row.household_id)
+      .eq("plaid_account_id", row.plaid_account_id)
+      .eq("plaid_transaction_id", replacementId)
+      .eq("pending", true);
+    if (error) throw error;
+  }
+
+  // The provider may replace the hold or post it in place. A removal can
+  // precede posting on a different page. Only a never-posted hold can move
+  // into review. Approval remains a separate action by a household editor.
+  const { data: linked, error } = await update(reviewable ? {
+    status: "ready_review",
+    posted_transaction_id: posted.id,
+    posted_plaid_transaction_id: row.plaid_transaction_id,
+    posted_amount: Math.abs(row.amount),
+  } : { status: "expired" })
+    .eq("pending_plaid_transaction_id", replacementId || row.plaid_transaction_id)
+    .in("status", ["active", "expired"])
+    .is("posted_transaction_id", null)
+    .is("posted_plaid_transaction_id", null)
+    .is("posted_amount", null)
+    .select("id");
+  if (error) throw error;
+
+  // Only older deployments could have confirmed a bill on a pending bank
+  // transaction. Never auto-apply one of today's provisional matches.
+  if (reviewable && replacementId && !linked?.length) {
+    await transferPendingPlaidBillMatch({
+      db,
+      userId: row.user_id,
+      pendingPlaidTransactionId: replacementId,
+      postedTransactionId: posted.id,
+    });
   }
 }
 
@@ -766,7 +800,7 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
   // Never overwrite an explicitly edited/manual FlowLedger transaction.
   const { data: existing, error: existingError } = await db
     .from("transactions")
-    .select("id,source,date,category,note,match_reason,review_status,user_edited_at,removed_at")
+    .select("id,source,date,category,note,match_reason,user_edited_at,removed_at")
     .eq("user_id", userId)
     .eq("household_id", householdId)
     .eq("plaid_transaction_id", plaidTransactionId)
@@ -775,7 +809,7 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
 
   const { data: existingPlaid, error: existingPlaidError } = await db
     .from("plaid_transactions")
-    .select("id,removed_at,pending")
+    .select("id,removed_at,pending,plaid_account_id,flowledger_transaction_id,pending_source_id:raw->>pending_transaction_id")
     .eq("user_id", userId)
     .eq("household_id", householdId)
     .eq("plaid_transaction_id", plaidTransactionId)
@@ -821,7 +855,7 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
   }
   const isNewPosted = shouldImport && !existing;
   let flowledgerId = shouldImport && existing ? existing.id : null;
-  let reviewStatus = null;
+  let posted = null;
 
   // Keep pending Plaid activity in the import ledger only. It must not affect
   // FlowLedger balances, forecasts, matching, or transaction totals until the
@@ -862,12 +896,10 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
       plaid_category_detailed: personalCategory.detailed || null,
       iso_currency_code: transaction.iso_currency_code || "USD",
       removed_at: removedAt || null,
-      review_status: existing && existing.review_status && existing.review_status !== "needs_review"
-        ? existing.review_status
-        : autoTransfer ? "transfer" : "needs_review",
+      review_status: autoTransfer ? "transfer" : "needs_review",
     };
-    flowledgerId = await persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId, getBudgetId });
-    reviewStatus = canonicalRow.review_status;
+    posted = await persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId, getBudgetId });
+    flowledgerId = posted.id;
   }
 
   const plaidRow = {
@@ -890,57 +922,24 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
     raw: transaction,
     updated_at: now,
   };
-  const { error: importedError } = await db.from("plaid_transactions").upsert(plaidRow, {
+  // A correction can omit the bank's original replacement ID. Retain that
+  // evidence for manual approval across months, only on the same live posted
+  // pair. Matching below must still use exactly what this update supplied.
+  const preserveSource = (transaction.pending_transaction_id == null || transaction.pending_transaction_id === "")
+    && !plaidRow.pending && !plaidRow.removed_at && posted && !posted.deleted_at
+    && existingPlaid?.pending === false && !existingPlaid.removed_at
+    && plaidRow.plaid_account_id && existingPlaid.plaid_account_id === plaidRow.plaid_account_id
+    && existingPlaid.flowledger_transaction_id === posted.id
+    && typeof existingPlaid.pending_source_id === "string" && existingPlaid.pending_source_id.length > 0;
+  const ledgerRow = preserveSource
+    ? { ...plaidRow, raw: { ...transaction, pending_transaction_id: existingPlaid.pending_source_id } }
+    : plaidRow;
+  const { error: importedError } = await db.from("plaid_transactions").upsert(ledgerRow, {
     onConflict: "user_id,plaid_transaction_id",
   });
   if (importedError) throw importedError;
 
-  // Plaid can replace a pending transaction with a new posted transaction ID.
-  // Carry a user's confirmed bill match forward so the posted row does not
-  // become a second expense while the removed pending row keeps the paid bill.
-  const pendingTransactionId = transaction.pending_transaction_id;
-  if (!transaction.pending && pendingTransactionId) {
-    const { error: retirePendingError } = await db
-      .from("plaid_transactions")
-      .update({ removed_at: now, updated_at: now })
-      .eq("user_id", userId)
-      .eq("household_id", householdId)
-      .eq("plaid_account_id", accountRow.id)
-      .eq("plaid_transaction_id", pendingTransactionId)
-      .eq("pending", true);
-    if (retirePendingError) throw retirePendingError;
-
-    if (flowledgerId) {
-      let pendingPlanUpdate = db
-        .from("pending_plan_matches")
-        .update({
-          status: "ready_review",
-          posted_transaction_id: flowledgerId,
-          posted_plaid_transaction_id: plaidTransactionId,
-          posted_amount: Math.abs(amount),
-          updated_at: now,
-        })
-        .eq("pending_plaid_transaction_id", pendingTransactionId)
-        .in("target_type", ["bill", "manual"])
-        .eq("status", "active");
-      pendingPlanUpdate = householdId
-        ? pendingPlanUpdate.eq("household_id", householdId)
-        : pendingPlanUpdate.eq("user_id", userId);
-      const { error: carryPendingPlanError } = await pendingPlanUpdate;
-      if (carryPendingPlanError) throw carryPendingPlanError;
-    }
-  }
-
-  await syncPendingBucketMatch(db, plaidRow, existingPlaid, reviewStatus);
-
-  if (!transaction.pending && pendingTransactionId && flowledgerId) {
-    await transferPendingPlaidBillMatch({
-      db,
-      userId,
-      pendingPlaidTransactionId: pendingTransactionId,
-      postedTransactionId: flowledgerId,
-    });
-  }
+  await syncPendingPlanMatch(db, plaidRow, existingPlaid, posted);
   return {
     flowledgerId,
     plaidTransactionId,
@@ -952,16 +951,22 @@ async function upsertPlaidTransaction({ db, userId, householdId, accountRow, tra
 async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, userId, householdId = canonicalRow.household_id,
   getBudgetId = () => defaultBudgetId(db, householdId) }) {
   if (!householdId) throw new Error("PLAID_HOUSEHOLD_REQUIRED");
-  if (existing) {
-    const { error } = await db
-      .from("transactions")
-      .update(canonicalRow)
-      .eq("id", existing.id)
+  // Review belongs to the household, not the bank refresh. Never restore a
+  // stale needs_review value after approval. Read the authoritative state
+  // and budget back on both ordinary updates and insert conflict recovery.
+  async function refresh(id) {
+    const { id: _incomingId, review_status: _initialStatus, ...fields } = canonicalRow;
+    const { data, error } = await db.from("transactions")
+      .update(fields)
+      .eq("id", id)
       .eq("user_id", userId)
-      .eq("household_id", householdId);
+      .eq("household_id", householdId)
+      .select("id,budget_id,review_status,deleted_at")
+      .single();
     if (error) throw error;
-    return existing.id;
+    return data;
   }
+  if (existing) return refresh(existing.id);
 
   // The insert trigger replaces both fields with the owner's personal scope
   // if either is absent. Keep this default off updates and race recovery.
@@ -970,7 +975,7 @@ async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, us
   const { error } = await db.from("transactions").insert({
     ...canonicalRow, household_id: householdId, budget_id: budgetId,
   });
-  if (!error) return canonicalRow.id;
+  if (!error) return { id: canonicalRow.id, budget_id: budgetId, review_status: canonicalRow.review_status };
   if (error.code !== "23505") throw error;
 
   // Two Plaid webhooks can overlap, and older imports can have a different
@@ -990,15 +995,7 @@ async function persistCanonicalPlaidTransaction({ db, existing, canonicalRow, us
     throw conflictError;
   }
 
-  const { id: _incomingId, ...canonicalFields } = canonicalRow;
-  const { error: updateError } = await db
-    .from("transactions")
-    .update(canonicalFields)
-    .eq("id", conflicting.id)
-    .eq("user_id", userId)
-    .eq("household_id", householdId);
-  if (updateError) throw updateError;
-  return conflicting.id;
+  return refresh(conflicting.id);
 }
 
 async function syncTransactions({ client, userId, item, accessToken, webhookHistoricalComplete = false,
@@ -1104,24 +1101,12 @@ async function syncTransactions({ client, userId, item, accessToken, webhookHist
         .eq("household_id", item.household_id)
         .eq("plaid_transaction_id", transaction.transaction_id);
       if (transactionError) throw transactionError;
-      const { error: pendingPlanError } = await db
-        .from("pending_plan_matches")
-        .update({ status: "expired", updated_at: now })
-        .eq("household_id", item.household_id)
-        .eq("pending_plaid_transaction_id", transaction.transaction_id)
-        .in("target_type", ["bill", "manual"])
-        .eq("status", "active");
-      if (pendingPlanError) throw pendingPlanError;
       for (const row of removedRows || []) {
         if (!row.plaid_account_id || (!row.pending && !row.flowledger_transaction_id)) continue;
-        const bucket = db.from("pending_plan_matches")
-          .update({ status: "expired", updated_at: now })
-          .eq("household_id", item.household_id)
-          .eq("target_type", "bucket")
-          .eq("pending_account_id", row.plaid_account_id);
+        const links = updatePendingPlanMatch(db, item.household_id, row.plaid_account_id, now, { status: "expired" });
         const { error } = await (row.pending
-          ? bucket.eq("pending_plaid_transaction_id", transaction.transaction_id).eq("status", "active")
-          : bucket.eq("posted_transaction_id", row.flowledger_transaction_id)
+          ? links.eq("pending_plaid_transaction_id", transaction.transaction_id).eq("status", "active")
+          : links.eq("posted_transaction_id", row.flowledger_transaction_id)
             .eq("posted_plaid_transaction_id", transaction.transaction_id)
             .eq("status", "ready_review"));
         if (error) throw error;

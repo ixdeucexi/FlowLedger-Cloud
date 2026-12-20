@@ -1,3 +1,4 @@
+import { pendingApprovalIdentity } from "./pendingApprovalIdentity";
 import type { PendingPlanMatch } from "./pendingPlanMatches";
 import { isBucketLinkedManualPurchase } from "./bucketPurchases";
 export interface BillMatchTransaction {
@@ -22,6 +23,8 @@ export interface ManualActivityMatchCandidate {
   category: string;
   note?: string | null;
   source?: string | null;
+  plaid_transaction_id?: string | null;
+  plaid_account_id?: string | null;
   import_hash?: string | null;
   transfer_group_id?: string | null;
   pending?: boolean | null;
@@ -51,7 +54,15 @@ export function manualActivityMatchCandidates(
   pendingMatches: readonly PendingPlanMatch[] = [],
 ): BillMatchCandidate[] {
   const monthPrefix = transactionDate.slice(0, 7);
-  const explicitManualIds = new Set(pendingMatches.filter(match => match.status === "ready_review" && match.target_type === "manual" && match.posted_transaction_id === excludedTransactionId).map(match => match.target_id));
+  // Posting in a later month is allowed only for this precise, unchanged
+  // manual plan. Other prior-month entries stay out of the normal picker.
+  const posted = excludedTransactionId && pendingMatches.length
+    ? transactions.find(row => row.id === excludedTransactionId && row.date === transactionDate)
+    : undefined;
+  const link = pendingApprovalIdentity(posted, pendingMatches);
+  const priorManual = link?.target_type === "manual" && link.pending_account_id && link.posted_amount != null
+    && posted?.plaid_account_id && link.pending_transaction_date.slice(0, 7) === link.occurrence_date.slice(0, 7)
+    ? link : undefined;
   const debtIds = new Set(bills.filter(bill => bill.is_debt).map(bill => bill.id));
   return transactions
     .filter(transaction =>
@@ -60,7 +71,9 @@ export function manualActivityMatchCandidates(
       && !transaction.import_hash
       && !transaction.transfer_group_id
       && transaction.amount < 0
-      && (transaction.date.startsWith(monthPrefix) || (includeBucketPurchases && explicitManualIds.has(transaction.id) && isBucketLinkedManualPurchase(transaction)))
+      && (transaction.date.startsWith(monthPrefix) || (priorManual?.target_id === transaction.id
+        && priorManual.occurrence_date === transaction.date && priorManual.planned_amount === -transaction.amount
+        && (transaction.source == null || transaction.source === "manual")))
       && transaction.pending !== true
       && !transaction.removed_at
       && !transaction.deleted_at

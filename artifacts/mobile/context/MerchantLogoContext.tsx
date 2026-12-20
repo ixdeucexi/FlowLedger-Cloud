@@ -1,22 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import React, { createContext, useCallback, useContext, useEffect, useMemo } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { AppState, Platform } from "react-native";
 
+import { useBudget } from "@/context/BudgetContext";
 import { useAuth } from "@/context/AuthContext";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { DEV_DEMO_USER_ID } from "@/lib/demoMode";
-import { loadApprovedLogos, type MerchantLogo } from "@/lib/merchantLogoApi";
+import { loadApprovedLogos, loadOnlineLogos, onOnlineLogoSaved, type OnlineLogo, type MerchantLogo } from "@/lib/merchantLogoApi";
 import { merchantLogoKey } from "@/lib/merchantLogoKey";
 
 type Library = {
   logos: MerchantLogo[];
+  onlineLogos: OnlineLogo[];
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
 };
 
 const empty: MerchantLogo[] = [];
-const LibraryContext = createContext<Library>({ logos: empty, loading: false, error: null, refresh: async () => {} });
+const LibraryContext = createContext<Library>({ logos: empty, onlineLogos: [], loading: false, error: null, refresh: async () => {} });
 type ApprovedArtwork = { id: string; source: { uri: string }; scale: number };
 const ArtworkContext = createContext<ReadonlyMap<string, ApprovedArtwork>>(new Map());
 const resumeInterval = 60_000;
@@ -27,6 +29,31 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
   const userId = !loading && !demoMode && !user?.is_anonymous && user?.id !== DEV_DEMO_USER_ID
     ? user?.id : undefined;
   const enabled = !!userId && online === true;
+  const { bills, activeHousehold } = useBudget();
+  const scope = JSON.stringify([userId, activeHousehold?.householdId, activeHousehold?.budgetId]);
+  const ids = useMemo(() => [...new Set(bills.flatMap(bill => {
+    const ref = bill.merchant_logo_ref;
+    return ref && /^online:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) ? [ref.slice(7)] : [];
+  }))].sort(), [bills]);
+  const { data: assets, isError: assetError, refetch: reloadAssets } = useQuery({
+    queryKey: ["merchant-logo-artwork", scope, ids],
+    queryFn: ({ signal }) => loadOnlineLogos(userId!, ids, signal),
+    enabled: enabled && ids.length > 0,
+    gcTime: 0, staleTime: Infinity, retry: 1,
+  });
+  // Preview the last selection before the bill is saved. A choice can only
+  // render by its explicit reference, never by matching another bill name.
+  const [preview, setPreview] = useState<{ scope: string; logo: OnlineLogo } | null>(null);
+  useEffect(() => onOnlineLogoSaved((owner, logo) => {
+    if (userId && owner === userId) setPreview({ scope, logo });
+  }), [userId, scope]);
+  const onlineLogos = useMemo(() => {
+    if (!userId) return [];
+    const rows = assets ?? [];
+    return preview?.scope === scope && !rows.some(row => row.id === preview.logo.id)
+      ? [...rows, preview.logo] : rows;
+  }, [assets, userId, scope, preview]);
+
   // This query contains only approved artwork. Queue and personal submission
   // pages are fetched separately by the library, never shared with the app.
   const { data, dataUpdatedAt, errorUpdatedAt, isFetching, isError, refetch } = useQuery({
@@ -40,8 +67,9 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
     refetchOnReconnect: false,
   });
   const refresh = useCallback(async () => {
-    if (enabled) await refetch();
-  }, [enabled, refetch]);
+    if (!enabled) return;
+    await Promise.all([refetch(), ids.length && assetError ? reloadAssets() : undefined]);
+  }, [enabled, refetch, ids.length, assetError, reloadAssets]);
 
   useEffect(() => {
     if (!enabled || isFetching) return;
@@ -71,18 +99,22 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
       if (key && logo.status === "approved" && logo.image) {
         const art = { id: logo.id, source: { uri: logo.image }, scale: 0.82 };
         entries.set(key, art);
-        // Name keys never contain a colon. A saved selection can only resolve
+        // Name keys never contain a colon. A shared selection can only resolve
         // to an image still present in the approved catalog.
         entries.set(`shared:${logo.id}`, art);
       }
     }
+    for (const logo of onlineLogos) {
+      entries.set("online:" + logo.id, { id: logo.id, source: { uri: logo.image }, scale: 0.82 });
+    }
     return entries;
-  }, [logos]);
+  }, [logos, onlineLogos]);
   const library = useMemo<Library>(() => ({
-    logos, loading: enabled && isFetching, refresh,
+    logos, onlineLogos, loading: enabled && isFetching, refresh,
     error: userId && online === false ? "Reconnect to refresh the logo library."
-      : isError ? "Could not load shared logos. Please try again." : null,
-  }), [logos, enabled, isFetching, refresh, userId, online, isError]);
+      : isError ? "Could not load shared logos. Please try again."
+      : assetError ? "Could not load selected online logos. Please try again." : null,
+  }), [logos, onlineLogos, enabled, isFetching, refresh, userId, online, isError, assetError]);
 
   return (
     <LibraryContext.Provider value={library}>
@@ -98,6 +130,6 @@ export function useMerchantLogos() {
 export function useApprovedMerchantArtwork(label?: string | null, logoRef?: string | null) {
   const artwork = useContext(ArtworkContext);
   if (!artwork.size) return undefined;
-  const selected = logoRef?.startsWith("shared:") ? artwork.get(logoRef) : undefined;
+  const selected = logoRef && (logoRef.startsWith("shared:") || logoRef.startsWith("online:")) ? artwork.get(logoRef) : undefined;
   return selected ?? (label ? artwork.get(merchantLogoKey(label)) : undefined);
 }

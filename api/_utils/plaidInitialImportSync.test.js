@@ -15,6 +15,9 @@ function transactionHarness(pages) {
         in() { return chain; }, update(value) { state.update = value; return chain; },
         then(resolve) {
           if (state.update) writes.push(state);
+          if (table === "plaid_transactions" && state.update) {
+            return Promise.resolve({ data: [{ plaid_account_id: "account-row", pending: true }] }).then(resolve);
+          }
           const active = state.filters.find(([key]) => key === "is_active")?.[1];
           return Promise.resolve({ data: table === "plaid_accounts" && active === true
             ? [{ id: "account-row", plaid_account_id: "checking", account_type: "depository", account_subtype: "checking" }] : [], error: null }).then(resolve);
@@ -88,6 +91,7 @@ test("older modifications and removals still reach the existing reconciliation p
   assert.equal(h.imported[0].transaction.date, "2025-01-01"); assert.equal(result.removed, 1);
   assert.deepEqual(h.writes.map(w => w.table), ["plaid_transactions", "transactions", "pending_plan_matches"]);
   assert(h.writes.every(w => w.filters.some(([key, value]) => key === "household_id" && value === "house")));
+  assert(h.writes[2].filters.some(([key, value]) => key === "pending_account_id" && value === "account-row"));
 });
 
 test("queued sync rechecks removed status inside the unlink lease before using any provider token", async () => {

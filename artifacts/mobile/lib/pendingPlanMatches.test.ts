@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activePendingPlanMatches,
+  postedPendingApproval,
+  matchesPendingTarget,
   debtSourceCommitmentsForDebts,
   debtSourceCommitmentsFromPendingMatches,
   livePendingPlanMatchForOccurrence,
@@ -200,4 +202,31 @@ test("bucket identity wins over suggested bills on the actual posted charge only
   assert.equal(prioritizePendingPlanTarget(targets, "posted-1", [{ ...assigned, status:"cancelled" }]), targets);
   assert.equal(pendingPlanMatchForOccurrence([assigned], [], "spend", assigned.occurrence_date), undefined);
   assert.deepEqual(debtSourceCommitmentsFromPendingMatches([assigned], [], [{ id:"posted-1" }]), []);
+});
+
+test("one verified posting offers approval of the chosen installment, even when the amount changed", () => {
+  const tx = { id: "tx", source: "plaid", review_status: "needs_review", plaid_transaction_id: "final",
+    amount: -102.47, plaid_account_id: "provider-id" };
+  const link = match({ status: "ready_review", pending_account_id: "row-id", posted_transaction_id: "tx",
+    posted_plaid_transaction_id: "final", posted_amount: 102.47 });
+  const accounts = [{ active: true, name: "Checking", currentBalance: null, availableBalance: null,
+    aliases: ["provider:provider-id", "row:row-id"], source: "bank" as const, ref: "bank:row-id" as const, type: "checking" as const,
+    asOfDate: null, safetyFloor: null, savingsApy: null }];
+  const approved = postedPendingApproval(tx, [link], accounts);
+  assert.equal(approved, link);
+  const intended = { type: "bill", id: "bill-1", occurrenceDate: "2026-07-29" };
+  assert.equal(matchesPendingTarget(approved, intended), true);
+  assert.equal(matchesPendingTarget(approved, { ...intended, occurrenceDate: "2026-08-05" }), false);
+  assert.equal(matchesPendingTarget(approved, { ...intended, type: "manual" }), false);
+  assert.equal(matchesPendingTarget({ ...link, target_type: "bucket" }, { ...intended, type: "goal", occurrenceDate: "2026-08-05" }), true);
+  assert.equal(postedPendingApproval(tx, [link, link], accounts), undefined);
+  for (const patch of [{ id: "different" }, { plaid_transaction_id: "different" }, { amount: 102.47 },
+    { amount: -99 }, { pending: true }, { removed_at: "2026-08-05" }, { source: "manual" },
+    { review_status: "matched" }, { plaid_account_id: "wrong-account" }]) {
+    assert.equal(postedPendingApproval({ ...tx, ...patch }, [link], accounts), undefined);
+  }
+  for (const patch of [{ status: "cancelled" }, { status: "completed" }, { pending_account_id: "other" },
+    { posted_plaid_transaction_id: undefined }, { pending_plaid_transaction_id: "pending-hold:checking" }] as const) {
+    assert.equal(postedPendingApproval(tx, [{ ...link, ...patch }], accounts), undefined);
+  }
 });
