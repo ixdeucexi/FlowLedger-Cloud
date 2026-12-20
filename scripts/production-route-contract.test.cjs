@@ -36,7 +36,9 @@ test("Vercel SPA fallback excludes API and Expo assets without blocking app rout
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8"));
   const fallback = config.rewrites.find(r => r.destination === "/index.html");
   const pattern = new RegExp(`^/${fallback.source.slice("/:path(".length, -1)}$`);
-  for (const route of ["/", "/bills", "/auth/callback", "/delete-account", "/legal"]) assert.equal(pattern.test(route), true, route);
-  for (const route of ["/api", "/api/healthz", "/api/does-not-exist", "/_expo/static/js/missing.js", "/_expo"]) assert.equal(pattern.test(route), false, route);
+  for (const route of ["/", "/bills", "/auth/callback", "/delete-account", "/legal", "/preview-other"]) assert.equal(pattern.test(route), true, route);
+  for (const route of ["/api", "/api/healthz", "/api/does-not-exist", "/_expo/static/js/missing.js", "/_expo", "/preview", "/preview/index.html", "/preview/missing.js"]) assert.equal(pattern.test(route), false, route);
+  assert.equal(config.rewrites.find(r => r.source === "/preview")?.destination, "/preview/index.html");
+  assert.ok(config.headers.find(r => r.source === "/preview/:path*").headers.some(h => h.key === "X-Robots-Tag" && h.value.includes("noindex")));
   assert.ok(config.headers.find(r => r.source === "/push-sw.js").headers.some(h => h.key === "Cache-Control" && h.value === "no-store"));
 });
