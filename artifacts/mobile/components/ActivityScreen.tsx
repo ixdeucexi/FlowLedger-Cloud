@@ -61,6 +61,7 @@ import type {
 } from "@/context/BudgetContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useMembership } from "@/context/MembershipContext";
+import { mixColor } from "@/lib/appearance";
 import { calendarHighlightText } from "@/lib/calendarAppearance";
 import { useColors } from "@/hooks/useColors";
 import { useLocalDay } from "@/hooks/useLocalDay";
@@ -397,6 +398,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
 
   const c = useColors();
   const mint = c.isDark ? "#46d7be" : c.primary;
+  const pendingAccent = c.isDark ? mint : mixColor(mint, "#000000", 0.14);
+  const pendingSurface = mixColor(c.background, mint, c.isDark ? 0.17 : 0.08);
   const onPrimary = calendarHighlightText(c.primary);
   const isDesktop = useDesktopExperience();
   const insets = useSafeAreaInsets();
@@ -3439,7 +3442,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       </Pressable>
 
       {activityReviewCount > 0 || pendingActivityCount > 0 ? (
-        <View style={[styles.attentionStack, { backgroundColor: c.card, borderColor: c.border }]}>
+        <View style={styles.attentionStack}>
           {activityReviewCount > 0 ? (
             <Pressable
               accessibilityRole="button"
@@ -3451,7 +3454,10 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   params: { section: "review" },
                 } as any)
               }
-              style={({ pressed }) => [styles.attentionCard, { opacity: pressed ? 0.75 : 1 }]}
+              style={({ pressed }) => [
+                styles.attentionCard,
+                { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
+              ]}
             >
               <View
                 style={[
@@ -3478,39 +3484,36 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             </Pressable>
           ) : null}
 
-          {activityReviewCount > 0 && pendingActivityCount > 0 ? (
-            <View style={[styles.attentionDivider, { backgroundColor: c.border }]} />
-          ) : null}
           {pendingActivityCount > 0 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${pendingAttentionTitle}. ${pendingAttentionBody} ${PENDING_MATCH_HELP}`}
               accessibilityHint="Opens pending match options"
               onPress={openFirstUnmatchedPending}
-              style={({ pressed }) => [styles.attentionCard, { opacity: pressed ? 0.75 : 1 }]}
+              style={({ pressed }) => [
+                styles.attentionCard,
+                {
+                  backgroundColor: pendingSurface,
+                  borderColor: pendingAccent + (c.isDark ? "AA" : "CC"),
+                  opacity: pressed ? 0.8 : 1,
+                },
+              ]}
             >
-              <View
-                style={[
-                  styles.attentionIcon,
-                  { backgroundColor: mint + "1F" },
-                ]}
-              >
-                <Feather name="clock" size={18} color={mint} />
+              <View style={[styles.attentionIcon, { backgroundColor: pendingAccent }]}>
+                <Feather name="clock" size={20} color={calendarHighlightText(pendingAccent)} />
               </View>
               <View style={styles.attentionCopy}>
-                <Text style={[styles.attentionEyebrow, { color: mint }]}>
+                <Text style={[styles.attentionEyebrow, { color: pendingAccent }]}>
                   MATCH PENDING
                 </Text>
                 <Text style={[styles.attentionTitle, { color: c.foreground }]}>
                   {pendingAttentionTitle}
                 </Text>
-                <Text
-                  style={[styles.attentionBody, { color: c.mutedForeground }]}
-                >
+                <Text style={[styles.attentionBody, { color: mixColor(c.foreground, pendingSurface, 0.22) }]}>
                   {pendingAttentionBody}
                 </Text>
               </View>
-              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
+              <Feather name="chevron-right" size={19} color={pendingAccent} />
             </Pressable>
           ) : null}
         </View>
@@ -5360,17 +5363,17 @@ const styles = StyleSheet.create({
   attentionStack: {
     marginHorizontal: 16,
     marginBottom: 12,
+    gap: 10,
+  },
+  attentionCard: {
     borderWidth: 1,
     borderRadius: 19,
     paddingHorizontal: 13,
-  },
-  attentionCard: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 12,
     gap: 10,
   },
-  attentionDivider: { height: 1 },
   attentionIcon: {
     width: 36,
     height: 36,
