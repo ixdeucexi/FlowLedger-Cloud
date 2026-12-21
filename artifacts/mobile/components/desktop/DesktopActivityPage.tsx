@@ -33,6 +33,7 @@ export type DesktopActivityRow = {
   label: string;
   category: string;
   badgeKind: React.ComponentProps<typeof MerchantBadge>["kind"];
+  transaction?: boolean;
   logoRef?: string | null;
   source:
     | "transaction"
@@ -636,6 +637,7 @@ export function DesktopActivityPage({
                         style={[styles.colDescription, styles.descriptionCell]}
                       >
                         <MerchantBadge
+                          transaction={row.transaction}
                           name={row.label}
                           category={row.category}
                           logoRef={row.logoRef}

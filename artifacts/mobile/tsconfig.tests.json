@@ -12,6 +12,8 @@
     "outDir": ".test-dist"
   },
   "include": [
+    "lib/forecastMonthLayout.test.ts",
+    "lib/transactionMerchant.test.ts",
     "lib/householdNicknames.test.ts",
     "lib/autoPendingApproval.test.ts",
     "lib/budgetMatching.test.ts",

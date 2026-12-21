@@ -12,6 +12,7 @@ new Function("require", "module", "exports", compiled)((name: string) => {
   if (name === "@expo/vector-icons/Feather") return "Icon";
   if (name === "react-native") return { StyleSheet: { create: (value: unknown) => value } };
   if (name.endsWith("PrivacyPrimitives")) return { PrivacyPressable: "Pressable", PrivacyText: "Text", PrivacyView: "View" };
+  if (name.endsWith("MerchantBadge")) return { MerchantBadge: "MerchantBadge" };
   if (name.endsWith("useColors")) return { useColors: () => ({}) };
   throw new Error(`Unexpected dependency: ${name}`);
 }, componentModule, componentModule.exports);
@@ -74,6 +75,9 @@ test("local Pending/Posted interactions preserve the surrounding draft and invok
   const review = React.createElement("review-fixture", { draft });
   const props = { tab, onTabChange: (value: string) => { tab = value; }, pending: [{ id: "bank-charge", name: "Grocer", amount: "−$48.00", date: "Nov 16", account: "Checking", unavailable: false }], postedCount: 1, ready: true, canEdit: true, onOpenPending: (id: string) => opened.push(id), accountPicker: null, children: review };
   let tree = Panel(props);
+  const badge = nodes(tree).find(node => node.type === "MerchantBadge");
+  assert.equal(badge.props.name, "Grocer");
+  assert.equal(badge.props.transaction, true);
   labelled(tree, "Match pending payment Grocer").onPress();
   assert.deepEqual(opened, ["bank-charge"]);
   labelled(tree, "Show posted budget activity").onPress();

@@ -1971,6 +1971,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     ? bills.find(bill => bill.id === matchSuggestion.billId)?.is_debt ? "debt" : "bill"
     : matchSuggestion?.targetType;
   const transactionName = useMemo(() => createTransactionNameResolver(bills, incomes), [bills, incomes]);
+  const matchingLogoRefs = useMemo(() => matchingOnly
+    ? new Map(bills.map(bill => [bill.id, bill.merchant_logo_ref]))
+    : null, [matchingOnly, bills]);
   const matchedBillIdForModal = matchTx ? confirmedBillMatchId(matchTx) : null;
   const matchedBillForModal = matchedBillIdForModal
     ? bills.find((bill) => bill.id === matchedBillIdForModal)
@@ -3049,6 +3052,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               {/* Icon + title */}
               <View style={styles.sheetHeader}>
                 <MerchantBadge
+                  transaction={Boolean(detailItem.rawTx || detailItem.rawPending)}
                   name={detailItem.label}
                   category={detailItem.category}
                   logoRef={detailItem.logoRef}
@@ -3718,7 +3722,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   onPress={() => setMatchTx(row)}
                   style={[styles.matchRow, { borderColor: c.border, marginTop: 8, marginBottom: 0 }]}
                 >
-                  <View style={{ flex: 1 }}>
+                  <MerchantBadge transaction name={name} logoRef={matchingLogoRefs?.get(confirmedBillMatchId(row) ?? "")} category={row.category} size={30} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={[styles.matchRowTitle, { color: c.foreground }]}>{name}</Text>
                     <Text style={[styles.matchRowMeta, { color: c.mutedForeground }]}>{detail}</Text>
                   </View>
@@ -3730,7 +3735,14 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           pending={matchingExpanded && matchingTab === "pending" ? inlinePendingRows.map(row => {
             const ref = transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts);
             const match = inlineLiveMatches.find(item => item.pending_plaid_transaction_id === row.plaid_transaction_id);
-            return { id: row.plaid_transaction_id, name: row.merchant_name || row.name, amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date), account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref, bucket: match?.target_type === "bucket" && match.status === "active" ? match.target_name : undefined, status: match ? pendingMatchStatusLabel(match) : undefined };
+            return {
+              id: row.plaid_transaction_id, name: row.merchant_name || row.name, category: row.category,
+              logoRef: match?.target_type === "bill" ? matchingLogoRefs?.get(match.target_id) : null,
+              amount: `−$${formatActivityMoney(row.amount)}`, date: formatDate(row.transaction_date),
+              account: ref ? accountLabel(ref) : "Account unavailable", unavailable: !ref,
+              bucket: match?.target_type === "bucket" && match.status === "active" ? match.target_name : undefined,
+              status: match ? pendingMatchStatusLabel(match) : undefined,
+            };
           }) : []}
           postedCount={inlinePostedRows.length}
           onAssignBucket={id => {
@@ -3763,6 +3775,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             label: item.label,
             category: item.category,
             badgeKind: activityBadgeKind(item),
+            transaction: Boolean(item.rawTx || item.rawPending),
             logoRef: item.logoRef,
             source: item.source,
             editable: item.editable,
@@ -3918,6 +3931,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   ]}
                 />
                 <MerchantBadge
+                  transaction={Boolean(item.rawTx || item.rawPending)}
                   name={item.label}
                   category={item.category}
                   logoRef={item.logoRef}

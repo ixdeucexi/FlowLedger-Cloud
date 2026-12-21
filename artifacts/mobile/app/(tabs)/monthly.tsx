@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AddTransactionModal } from "@/components/AddTransactionModal";
 import { BillSurplusModal } from "@/components/BillSurplusModal";
+import { ForecastSizeButton, useForecastFrame } from "@/components/ForecastMonthControls";
 import { CalendarView } from "@/components/CalendarView";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { ConfirmActionOverlay } from "@/components/ConfirmActionModal";
@@ -439,8 +440,12 @@ export default function MonthlyScreen() {
   const isDesktop = useDesktopExperience();
   const { width: viewportWidth, height: viewportHeight, fontScale } = useWindowDimensions();
   const isNarrowForecastLayout = !isDesktop && viewportWidth <= 390;
-  const stackForecastHeader = isNarrowForecastLayout && fontScale > 1.35;
-  const compactSimulator = viewportWidth / fontScale < 350;
+  const stackForecastHeader = isNarrowForecastLayout && (fontScale > 1.35 || viewportWidth / fontScale < 300);
+  const compactSimulator = viewportWidth / fontScale < 392;
+  const frame = useForecastFrame();
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const shortScreen = viewportHeight < 640;
+  const smallMonthPicker = viewportWidth / fontScale < 380 || viewportHeight < 680;
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { isFeatureLocked } = useMembership();
@@ -473,6 +478,10 @@ export default function MonthlyScreen() {
 
   const [month, setMonth] = useState(householdCurrentMonth);
   const [activeTab] = useState<TabView>("calendar");
+  useEffect(() => {
+    setOptionsOpen(false);
+    frame.scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [month, selectedYear, frame.scroll]);
   const [txModalVisible, setTxModalVisible] = useState(false);
   const [plannedTransferEditor, setPlannedTransferEditor] = useState<PlannedAccountTransfer | null>(null);
   const [plannedTransferDate, setPlannedTransferDate] = useState<{ id: string; date: string } | null>(null);
@@ -1863,7 +1872,163 @@ export default function MonthlyScreen() {
     }
   };
 
-  const webTopPad = Platform.OS === "web" ? 4 : 0;
+  const forecastToolbar = !isDesktop && !selectedForecastAccountRef ? (
+    <>
+      <View style={[styles.header, { paddingTop: insets.top + (shortScreen ? 4 : 10) }, stackForecastHeader && styles.stackedHeader]}>
+        <View style={[styles.headerCopy, stackForecastHeader && styles.stackedHeaderCopy]}>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={[styles.calendarScreenLabel, viewportWidth / fontScale < 340 && { fontSize: 21 }, { color: c.foreground }]}
+          >
+            Forecast
+          </Text>
+          {!shortScreen && viewportWidth / fontScale >= 350 ? <Text style={[styles.forecastTag, { color: c.mutedForeground }]}>
+            {isFuture ? "Projected balances" : "Daily balances"}
+          </Text> : null}
+        </View>
+        <View style={[
+          styles.headerActions,
+          isNarrowForecastLayout && styles.narrowHeaderActions,
+          stackForecastHeader && styles.stackedHeaderActions,
+        ]}>
+          <Pressable
+            nativeID="guided-tour-monthly"
+            onPress={() => router.push("/plan-simulator")}
+            accessibilityRole="button"
+            accessibilityLabel={`${isFeatureLocked("plan_simulator") ? "Locked Pro " : ""}Plan Simulator`}
+            style={({ pressed }) => [
+              styles.simulatorButton,
+              compactSimulator && styles.narrowSimulatorButton,
+              { borderColor: c.secondary, backgroundColor: c.secondary, opacity: pressed ? 0.72 : 1 },
+            ]}
+          >
+            <Feather name={isFeatureLocked("plan_simulator") ? "lock" : "sliders"} size={15} color={c.secondaryForeground} />
+            {!compactSimulator ? <Text style={[styles.simulatorButtonText, { color: c.secondaryForeground }]}>Simulator</Text> : null}
+          </Pressable>
+          <Pressable
+            onPress={jumpToToday}
+            accessibilityRole="button"
+            accessibilityLabel="Jump to today"
+            style={({ pressed }) => [
+              styles.todayChip,
+              {
+                borderColor: isCurrentMonth ? c.primary : c.border,
+                backgroundColor: isCurrentMonth ? c.primary : c.card,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.todayChipText, { color: isCurrentMonth ? c.primaryForeground : c.foreground }]}>
+              {todayDayNumber}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Forecast options"
+            accessibilityState={{ expanded: optionsOpen }}
+            aria-expanded={optionsOpen}
+            onPress={() => setOptionsOpen(open => !open)}
+            style={({ pressed }) => [
+              styles.simulatorButton,
+              { backgroundColor: optionsOpen ? c.secondary : c.card, borderColor: optionsOpen ? c.primary : c.border, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={[styles.simulatorButtonText, { color: c.foreground }]}>Options</Text>
+            <Feather name={optionsOpen ? "chevron-up" : "chevron-down"} size={15} color={c.primary} />
+          </Pressable>
+        </View>
+      </View>
+      {optionsOpen && <View style={styles.optionsPanel}>
+        <MobileBrandHeader />
+        <AccountForecastPicker
+          label="Forecast account" compact includeHousehold visibleOnly allowUnassigned={false}
+          value={selectedForecastAccountRef} onChange={value => { setOptionsOpen(false); setSelectedForecastAccountRef(value); }}
+        />
+        <View style={styles.forecastControls}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Safety floor days for the year"
+            onPress={openSafetyYear}
+            style={({ pressed }) => [styles.safetyDaysButton, { borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.72 : 1 }]}
+          >
+            <Feather name="shield" size={17} color={c.primary} />
+            <Text style={[styles.safetyDaysText, { color: c.foreground }]}>Safety floor</Text>
+          </Pressable>
+          {settings.zeroBasedBudgetEnabled && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${MONTH_FULL[month]} ${selectedYear} zero-based budget`}
+              onPress={() => router.push({ pathname: "/(tabs)/category-budget", params: { budgetMonth: String(month), budgetYear: String(selectedYear) } } as any)}
+              style={({ pressed }) => [styles.budgetMonthButton, { flex: 1, borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.72 : 1 }]}
+            >
+              <Feather name="pie-chart" size={17} color={c.primary} />
+              <Text style={[styles.safetyDaysText, { color: c.foreground }]}>Budget</Text>
+            </Pressable>
+          )}
+          <ForecastSizeButton
+            expanded={frame.expanded} showLabel
+            toggle={() => { frame.toggle(); setOptionsOpen(false); }}
+          />
+        </View>
+      </View>}
+      <DataFreshnessLabel inset compact />
+
+      <View
+        style={[
+          styles.calendarMonthBar,
+          isDesktop && styles.desktopMonthBar,
+          {
+            backgroundColor: "transparent",
+            borderColor: c.border,
+          },
+        ]}
+      >
+        <Pressable
+          onPress={() => changeMonth(-1)}
+          accessibilityRole="button"
+          accessibilityLabel="Previous forecast month"
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.monthArrowBtn,
+            {
+              backgroundColor: "transparent",
+              borderColor: c.border,
+              opacity: pressed ? 0.55 : 1,
+            },
+          ]}
+        >
+          <Feather name="chevron-left" size={24} color={c.mutedForeground} />
+        </Pressable>
+        <Pressable
+          onPress={openMonthSearch}
+          accessibilityRole="button"
+          accessibilityLabel={`Search months. Current month is ${MONTH_FULL[month]} ${selectedYear}`}
+          style={({ pressed }) => [styles.monthCenterLabel, pressed && styles.monthCenterPressed]}
+        >
+          <Text style={[styles.monthShortTitle, { color: c.foreground }]}>{MONTH_FULL[month]} {selectedYear}</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => changeMonth(1)}
+          accessibilityRole="button"
+          accessibilityLabel="Next forecast month"
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.monthArrowBtn,
+            {
+              backgroundColor: "transparent",
+              borderColor: c.border,
+              opacity: pressed ? 0.55 : 1,
+            },
+          ]}
+        >
+          <Feather name="chevron-right" size={24} color={c.mutedForeground} />
+        </Pressable>
+      </View>
+    </>
+  ) : null;
 
   return (
     <View style={[styles.screen, { backgroundColor: c.background }]}>
@@ -1928,132 +2093,7 @@ export default function MonthlyScreen() {
         />
       ) : (
         <>
-      <View style={{ paddingTop: insets.top + 12 + webTopPad, paddingHorizontal: 16 }}>
-        {viewportHeight >= 720 && fontScale <= 1.35 ? <MobileBrandHeader /> : null}
-      </View>
-      <View style={[styles.header, stackForecastHeader && styles.stackedHeader]}>
-        <View style={[styles.headerCopy, stackForecastHeader && styles.stackedHeaderCopy]}>
-          <Text
-            accessibilityRole="header"
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={[styles.calendarScreenLabel, { color: c.foreground }]}
-          >
-            Forecast
-          </Text>
-          <Text style={[styles.forecastTag, { color: c.mutedForeground }]}>
-            {isFuture ? "Projected daily balances" : "Daily balances"}
-          </Text>
-        </View>
-        <View style={[
-          styles.headerActions,
-          isNarrowForecastLayout && styles.narrowHeaderActions,
-          stackForecastHeader && styles.stackedHeaderActions,
-        ]}>
-          <Pressable
-            nativeID="guided-tour-monthly"
-            onPress={() => router.push("/plan-simulator")}
-            accessibilityRole="button"
-            accessibilityLabel={`${isFeatureLocked("plan_simulator") ? "Locked Pro " : ""}Plan Simulator`}
-            style={({ pressed }) => [
-              styles.simulatorButton,
-              compactSimulator && styles.narrowSimulatorButton,
-              { borderColor: c.secondary, backgroundColor: c.secondary, opacity: pressed ? 0.72 : 1 },
-            ]}
-          >
-            <Feather name={isFeatureLocked("plan_simulator") ? "lock" : "sliders"} size={15} color={c.secondaryForeground} />
-            {!compactSimulator ? <Text style={[styles.simulatorButtonText, { color: c.secondaryForeground }]}>Simulator</Text> : null}
-          </Pressable>
-          <Pressable
-            onPress={jumpToToday}
-            accessibilityRole="button"
-            accessibilityLabel="Jump to today"
-            style={({ pressed }) => [
-              styles.todayChip,
-              {
-                borderColor: isCurrentMonth ? c.primary : c.border,
-                backgroundColor: isCurrentMonth ? c.primary : c.card,
-                opacity: pressed ? 0.78 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.todayChipText, { color: isCurrentMonth ? c.primaryForeground : c.foreground }]}>
-              {todayDayNumber}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-      <View style={styles.forecastControls}>
-        <View style={styles.forecastAccount}>
-          <AccountForecastPicker label="Forecast account" compact includeHousehold visibleOnly allowUnassigned={false} value={selectedForecastAccountRef} onChange={setSelectedForecastAccountRef} />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Safety floor days for the year"
-          onPress={openSafetyYear}
-          style={({ pressed }) => [styles.safetyDaysButton, { borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.72 : 1 }]}
-        >
-          <Feather name="shield" size={17} color={c.primary} />
-          <Text style={[styles.safetyDaysText, { color: c.foreground }]}>Safety floor</Text>
-        </Pressable>
-        {settings.zeroBasedBudgetEnabled ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${MONTH_FULL[month]} ${selectedYear} zero-based budget`} onPress={() => router.push({ pathname: "/(tabs)/category-budget", params: { budgetMonth: String(month), budgetYear: String(selectedYear) } } as any)} style={({ pressed }) => [styles.budgetMonthButton, { borderColor: c.border, backgroundColor: c.card, opacity: pressed ? 0.72 : 1 }]}><Feather name="pie-chart" size={17} color={c.primary} /><Text style={[styles.safetyDaysText, { color: c.foreground }]}>Budget</Text></Pressable> : null}
-      </View>
-      <DataFreshnessLabel inset compact />
-
-      <View
-        style={[
-          styles.calendarMonthBar,
-          isDesktop && styles.desktopMonthBar,
-          {
-            backgroundColor: "transparent",
-            borderColor: c.border,
-          },
-        ]}
-      >
-        <Pressable
-          onPress={() => changeMonth(-1)}
-          accessibilityRole="button"
-          accessibilityLabel="Previous forecast month"
-          hitSlop={10}
-          style={({ pressed }) => [
-            styles.monthArrowBtn,
-            {
-              backgroundColor: "transparent",
-              borderColor: c.border,
-              opacity: pressed ? 0.55 : 1,
-            },
-          ]}
-        >
-          <Feather name="chevron-left" size={24} color={c.mutedForeground} />
-        </Pressable>
-        <Pressable
-          onPress={openMonthSearch}
-          accessibilityRole="button"
-          accessibilityLabel={`Search months. Current month is ${MONTH_FULL[month]} ${selectedYear}`}
-          style={({ pressed }) => [styles.monthCenterLabel, pressed && styles.monthCenterPressed]}
-        >
-          <Text style={[styles.monthShortTitle, { color: c.foreground }]}>{MONTH_FULL[month]} {selectedYear}</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => changeMonth(1)}
-          accessibilityRole="button"
-          accessibilityLabel="Next forecast month"
-          hitSlop={10}
-          style={({ pressed }) => [
-            styles.monthArrowBtn,
-            {
-              backgroundColor: "transparent",
-              borderColor: c.border,
-              opacity: pressed ? 0.55 : 1,
-            },
-          ]}
-        >
-          <Feather name="chevron-right" size={24} color={c.mutedForeground} />
-        </Pressable>
-      </View>
-
-      {activeTab === "bills" ? (
+      {activeTab === "bills" ? <>{forecastToolbar}
           <FlatList
             data={billsWithData}
             keyExtractor={item => item.bill.id}
@@ -2368,17 +2408,22 @@ export default function MonthlyScreen() {
               );
             }}
           />
-      ) : (
+      </> : (
         <ScrollView
+          ref={frame.scroll}
+          onLayout={frame.onViewport}
           style={[styles.calFixed, isDesktop && styles.desktopCalFixed]}
-          contentContainerStyle={[styles.calScrollContent, { paddingBottom: isDesktop ? 24 : insets.bottom + 108 }]}
+          contentContainerStyle={[styles.calScrollContent, { paddingBottom: frame.bottom }]}
           showsVerticalScrollIndicator={false}
         >
+          <View onLayout={frame.onToolbar}>{forecastToolbar}</View>
           <View style={[styles.calInner, isDesktop && styles.desktopCalInner]}>
             <View {...(Platform.OS === "web" ? {} : calendarSwipeResponder.panHandlers)}>
               <CalendarView
                 month={month}
                 year={selectedYear}
+                availableHeight={frame.height}
+                expanded={frame.expanded}
                 transactions={calendarTransactions}
                 selectedDate={selectedDate}
                 onDayPress={(date) => selectCalendarDate(date)}
@@ -3158,8 +3203,9 @@ export default function MonthlyScreen() {
               },
             ]}
           >
+            <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: smallMonthPicker ? 14 : 18 }}>
             <View style={styles.monthSearchHeader}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={[styles.monthSearchEyebrow, { color: c.primary }]}>Forecast search</Text>
                 <Text style={[styles.monthSearchTitle, { color: c.foreground }]}>Jump to month</Text>
               </View>
@@ -3218,9 +3264,13 @@ export default function MonthlyScreen() {
                 return (
                   <Pressable
                     key={option.name}
+                    accessibilityRole="button"
+                    accessibilityLabel={option.name}
+                    accessibilityState={{ selected }}
                     onPress={() => chooseMonthFromSearch(option.index)}
                     style={({ pressed }) => [
                       styles.monthSearchOption,
+                      smallMonthPicker && styles.shortMonthOption,
                       {
                         backgroundColor: selected ? c.primary : c.card,
                         borderColor: selected ? c.primary : c.border,
@@ -3231,13 +3281,14 @@ export default function MonthlyScreen() {
                     <Text style={[styles.monthSearchOptionShort, { color: selected ? c.primaryForeground : c.foreground }]}>
                       {option.short}
                     </Text>
-                    <Text style={[styles.monthSearchOptionName, { color: selected ? c.primaryForeground : c.mutedForeground }]}>
+                    {!smallMonthPicker && <Text style={[styles.monthSearchOptionName, { color: selected ? c.primaryForeground : c.mutedForeground }]}>
                       {option.name}
-                    </Text>
+                    </Text>}
                   </Pressable>
                 );
               })}
             </View>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -3529,13 +3580,13 @@ export default function MonthlyScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 4 },
   headerCopy: { flex: 1, minWidth: 0 },
   stackedHeader: { flexDirection: "column", alignItems: "stretch", gap: 10 },
   stackedHeaderCopy: { width: "100%" },
   calendarScreenLabel: { fontSize: 25, fontFamily: "Inter_700Bold", letterSpacing: -0.8 },
-  forecastTag: { fontSize: 13, fontFamily: "Inter_400Regular", lineHeight: 18, marginTop: 3 },
-  headerActions: { flexDirection: "row", alignItems: "center", gap: 10 },
+  forecastTag: { fontSize: 12, fontFamily: "Inter_500Medium", lineHeight: 16 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 7 },
   narrowHeaderActions: { gap: 6 },
   stackedHeaderActions: { alignSelf: "flex-end" },
   simulatorButton: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
@@ -3543,13 +3594,14 @@ const styles = StyleSheet.create({
   simulatorButtonText: { fontSize: 13, fontFamily: "Inter_600SemiBold" },
   todayChip: { width: 44, height: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 2 },
   todayChipText: { fontSize: 17, fontFamily: "Inter_800ExtraBold", lineHeight: 20 },
-  forecastControls: { flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 16, marginBottom: 8 },
+  optionsPanel: { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6 },
+  forecastControls: { flexDirection: "row", alignItems: "stretch", gap: 8, marginTop: 8 },
   forecastAccount: { flex: 1, minWidth: 0 },
   desktopForecastAccount: { maxWidth: 580, minWidth: 320, marginBottom: 14, flexDirection: "row", alignItems: "stretch", gap: 8 },
   budgetMonthButton: { minWidth: 60, minHeight: 60, borderWidth: 1, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 8, alignItems: "center", justifyContent: "center", gap: 5 },
-  safetyDaysButton: { minWidth: 86, maxWidth: 104, minHeight: 60, borderWidth: 1, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 8, alignItems: "center", justifyContent: "center", gap: 5 },
+  safetyDaysButton: { flex: 1, minWidth: 82, minHeight: 60, borderWidth: 1, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 8, alignItems: "center", justifyContent: "center", gap: 5 },
   safetyDaysText: { textAlign: "center", fontSize: 10, lineHeight: 14, fontFamily: "Inter_600SemiBold" },
-  calendarMonthBar: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginHorizontal: 20, marginTop: 0, marginBottom: 10, paddingVertical: 2, gap: 10 },
+  calendarMonthBar: { flexDirection: "row", alignItems: "center", justifyContent: "center", marginHorizontal: 12, marginBottom: 4, gap: 8 },
   desktopMonthBar: { width: "96%", maxWidth: 1440, alignSelf: "center", marginHorizontal: 0 },
   monthArrowBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },
   monthCenterLabel: { flex: 1, minWidth: 0, minHeight: 44, alignItems: "center", justifyContent: "center" },
@@ -3557,7 +3609,7 @@ const styles = StyleSheet.create({
   monthShortTitle: { fontSize: 18, fontFamily: "Inter_700Bold", letterSpacing: -0.4, textAlign: "center" },
   monthSwipeHint: { fontSize: 10, fontFamily: "Inter_500Medium", marginTop: 1 },
   monthSearchBackdrop: { flex: 1, backgroundColor: "rgba(2,6,23,0.72)", justifyContent: "center", paddingHorizontal: 22 },
-  monthSearchSheet: { borderWidth: 1, borderRadius: 20, padding: 18, shadowColor: "#142e36", shadowOpacity: 0.14, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 18 },
+  monthSearchSheet: { maxHeight: "92%", borderWidth: 1, borderRadius: 20, shadowColor: "#142e36", shadowOpacity: 0.14, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 18 },
   monthSearchHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 14, marginBottom: 14 },
   monthSearchEyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.7, textTransform: "uppercase", marginBottom: 4 },
   monthSearchTitle: { fontSize: 25, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.5 },
@@ -3567,8 +3619,9 @@ const styles = StyleSheet.create({
   monthSearchYearRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, marginBottom: 14 },
   monthSearchYearButton: { width: 42, height: 36, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   monthSearchYearText: { minWidth: 72, textAlign: "center", fontSize: 22, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.4 },
-  monthSearchGrid: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
-  monthSearchOption: { width: "30.9%", minHeight: 72, borderRadius: 18, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 10, justifyContent: "center" },
+  monthSearchGrid: { flexDirection: "row", flexWrap: "wrap", columnGap: "2%", rowGap: 8 },
+  shortMonthOption: { minHeight: 48, alignItems: "center", paddingHorizontal: 2, borderRadius: 13 },
+  monthSearchOption: { width: "32%", minHeight: 68, borderRadius: 16, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 10, justifyContent: "center" },
   monthSearchOptionShort: { fontSize: 18, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.4 },
   monthSearchOptionName: { fontSize: 11, fontFamily: "Inter_600SemiBold", marginTop: 4 },
   summaryRow: { flexDirection: "row", padding: 12 },
@@ -3620,7 +3673,7 @@ const styles = StyleSheet.create({
   dueDayInput: { width: 42, height: 30, borderRadius: 6, textAlign: "center", fontSize: 14, fontFamily: "Inter_600SemiBold", borderWidth: 1 },
   calFixed: { flex: 1 },
   calScrollContent: { flexGrow: 1 },
-  calInner: { paddingHorizontal: 12 },
+  calInner: { paddingHorizontal: 6 },
   desktopCalFixed: { paddingTop: 0 },
   desktopCalInner: { width: "96%", maxWidth: 1440, alignSelf: "center", paddingHorizontal: 0 },
   weeklyChip: { flexDirection: "row", alignItems: "center", gap: 5, marginHorizontal: 12, marginTop: 2, marginBottom: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },

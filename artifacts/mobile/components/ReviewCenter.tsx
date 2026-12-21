@@ -4,6 +4,7 @@ import { usePrivacyAlerts } from "@/hooks/usePrivacyAlerts";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { BucketThumbnail } from "@/components/BucketVisual";
 import { useBucketPersonalization } from "@/context/BucketPersonalizationContext";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { createTransactionNameResolver } from "@/lib/transactionNames";
 import { BucketDetailModal } from "@/components/BucketDetailModal";
 
@@ -1279,9 +1280,14 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
           <View style={[styles.progressTrack, { backgroundColor: c.muted }]}><View style={[styles.progressFill, { backgroundColor: c.primary, width: `${total ? Math.max(5, ((completedThisVisit + skippedIds.length) / total) * 100) : 100}%` }]} /></View>
 
           <View style={styles.transactionRow}>
-            <View style={[styles.transactionIcon, { backgroundColor: current.amount < 0 ? c.destructive + "16" : c.success + "16" }]}>
-              <Feather name={current.amount < 0 ? "arrow-up-right" : "arrow-down-left"} size={20} color={current.amount < 0 ? c.destructive : c.success} />
-            </View>
+            <MerchantBadge
+              transaction name={transactionName(current)} category={current.category} size={44}
+              logoRef={assigned?.target_type === "bill" ? bills.find(bill => bill.id === assigned.target_id)?.merchant_logo_ref : null}
+              kind={current.amount < 0 ? "expense" : "income"}
+              fallbackIcon={current.amount < 0 ? "arrow-up-right" : "arrow-down-left"}
+              fallbackColor={current.amount < 0 ? c.destructive : c.success}
+              fallbackBackground={(current.amount < 0 ? c.destructive : c.success) + "16"}
+            />
             <View style={styles.transactionCopy}>
               <Text style={[styles.transactionName, { color: c.foreground }]}>{transactionName(current)}</Text>
               <Text style={[styles.transactionMeta, { color: c.mutedForeground }]}>{displayDate(current.date)} · Posted</Text>
@@ -1650,7 +1656,6 @@ const styles = StyleSheet.create({
   progressText: { fontSize: 12, fontFamily: "Inter_700Bold" },
   progressTrack: { height: 5, borderRadius: 3, overflow: "hidden", marginTop: 7 }, progressFill: { height: 5, borderRadius: 3 },
   transactionRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 11, paddingVertical: 18 },
-  transactionIcon: { width: 44, height: 44, flexShrink: 0, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   transactionCopy: { flexGrow: 1, flexBasis: 160, minWidth: 0 },
   transactionName: { fontSize: 17, fontFamily: "Inter_800ExtraBold" }, transactionMeta: { fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 4 },
   transactionAmount: { flexShrink: 0, maxWidth: "100%", marginLeft: "auto", fontSize: 17, fontFamily: "Inter_800ExtraBold" },

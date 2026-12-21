@@ -2,7 +2,8 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { memo, useState } from "react";
 import { Image, StyleSheet, Text, View, type ImageSourcePropType } from "react-native";
 
-import { useApprovedMerchantArtwork } from "@/context/MerchantLogoContext";
+import { useApprovedMerchantArtwork, useTransactionLogoRef } from "@/context/MerchantLogoContext";
+import { cleanMerchantLabel } from "@/lib/transactionMerchant";
 import { categoryArtwork, merchantForLabel, type BadgeKind, type MerchantId } from "@/lib/merchantArtwork";
 
 // Metro resolves these at build time. Customer data never enters a URL.
@@ -88,6 +89,7 @@ const palette = {
 
 type Props = {
   name?: string | null;
+  transaction?: boolean;
   logoRef?: string | null;
   category?: string | null;
   kind?: BadgeKind;
@@ -98,19 +100,24 @@ type Props = {
 };
 
 export const MerchantBadge = memo(function MerchantBadge({
-  name, logoRef, category, kind = "expense", size = 40, fallbackIcon = "shopping-bag",
+  name, logoRef, category, transaction = false, kind = "expense", size = 40, fallbackIcon = "shopping-bag",
   fallbackColor, fallbackBackground,
 }: Props) {
   const [failed, setFailed] = useState<MerchantId>();
   const [failedShared, setFailedShared] = useState<string>();
   const merchant = kind !== "transfer" && kind !== "goal";
-  const label = merchant ? name : undefined;
-  const key = merchant && logoRef?.startsWith("builtin:") ? logoRef.slice(8) : "";
+  // Resolve each displayed row against the current library. Never copy a
+  // logo or a normalized description into the underlying transaction.
+  const original = merchant ? name : undefined;
+  const label = transaction && original ? cleanMerchantLabel(original) : original;
+  const savedRef = useTransactionLogoRef(transaction && !logoRef ? label : undefined);
+  const ref = merchant ? logoRef ?? savedRef : null;
+  const key = ref?.startsWith("builtin:") ? ref.slice(8) : "";
   const selected = key === "uber" || Object.prototype.hasOwnProperty.call(artwork, key)
     ? key as MerchantId : undefined;
-  const approved = useApprovedMerchantArtwork(selected ? undefined : label, merchant ? logoRef : null);
+  const approved = useApprovedMerchantArtwork(selected ? undefined : label, ref, selected ? undefined : original);
   const shared = approved?.id !== failedShared ? approved : undefined;
-  const id = selected ?? merchantForLabel(label);
+  const id = selected ?? merchantForLabel(label) ?? (original !== label ? merchantForLabel(original) : undefined);
   const brand: Brand | undefined = shared ?? (id && id !== "uber" && id !== failed ? artwork[id] : undefined);
   const badge = brand || id === "uber" ? undefined : categoryArtwork(name, category, kind);
   const [surface, ink] = palette[badge?.[1] ?? "blue"];

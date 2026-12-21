@@ -237,7 +237,9 @@ test("recorded finalized debt cash stays paid and separate from editable same-da
 
 test("desktop recorded debt history cannot fall through into a new payment editor", () => {
   const monthly = readFileSync(path.resolve(process.cwd(), "app/(tabs)/monthly.tsx"), "utf8");
-  const handler = monthly.slice(monthly.indexOf("  const openDesktopCalendarEvent ="), monthly.indexOf("  const webTopPad ="));
+  // Isolate the handler itself, independent of the toolbar that follows it.
+  const handler = monthly.match(/^  const openDesktopCalendarEvent = [\s\S]*?^  };/m)?.[0];
+  assert.ok(handler, "desktop event handler is present");
   const effects: string[] = [];
   const open = new Function("isFinalizedDebtPaymentCash", "Haptics", "openPlannedDebtPaymentEditor", "selectCalendarDate", "setSnowballModalVisible",
     ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + "\nreturn openDesktopCalendarEvent;")(

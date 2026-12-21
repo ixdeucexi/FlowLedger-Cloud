@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { categoryArtwork, merchantForLabel } from "./merchantArtwork";
+import { cleanMerchantLabel } from "./transactionMerchant";
+import { merchantLogoKey } from "./merchantLogoKey";
 import { JsxEmit, ModuleKind, ScriptTarget, transpileModule } from "typescript";
 
 const first = "11111111-1111-4111-8111-111111111111";
@@ -116,7 +119,9 @@ test("approved badges take priority and a failed shared image falls back to bund
     react: React,
     "react-native": { Image: "Image", View: "View", Text: "Text", StyleSheet: { create: (s: unknown) => s } },
     "@expo/vector-icons/Feather": "Feather",
+    "@/lib/transactionMerchant": { cleanMerchantLabel },
     "@/context/MerchantLogoContext": {
+      useTransactionLogoRef: () => undefined,
       useApprovedMerchantArtwork: (label: string) => label === "Netflix" ? { id: first, source: { uri: row.image }, scale: 0.82 } : undefined,
     },
     "@/lib/merchantArtwork": { merchantForLabel: (label: string) => label && "netflix", categoryArtwork: () => ["zap", "gold"] },
@@ -136,8 +141,44 @@ test("approved badges take priority and a failed shared image falls back to bund
   assert.equal(render("bill").props.name, "zap");
 });
 
+test("transaction artwork follows names and catalog refreshes without mutating the original description", () => {
+  const props = { name: "Point Of Sale Withdrawal NETFLIX #1234", transaction: true, category: "Entertainment" };
+  let catalog = false;
+  let selected: string | undefined;
+  const { MerchantBadge } = evaluate("components/MerchantBadge.tsx", {
+    react: {
+      memo: (component: unknown) => component,
+      useState: () => [undefined, () => {}],
+      createElement: (type: string, props: unknown, child: unknown) => ({ type, props, child }),
+    },
+    "react-native": { Image: "Image", View: "View", Text: "Text", StyleSheet: { create: (s: unknown) => s } },
+    "@expo/vector-icons/Feather": "Feather",
+    "@/context/MerchantLogoContext": {
+      useTransactionLogoRef: (name?: string) => name === "Netflix" ? selected : undefined,
+      useApprovedMerchantArtwork: (name?: string) => catalog && name === "Netflix" ? { id: first, source: { uri: row.image }, scale: 0.82 } : undefined,
+    },
+    "@/lib/transactionMerchant": { cleanMerchantLabel },
+    "@/lib/merchantArtwork": { merchantForLabel, categoryArtwork },
+  });
+  const icon = (changes = {}) => MerchantBadge({ ...props, ...changes }).child.props;
+  assert.equal(icon().source, "../assets/merchants/netflix.png");
+  assert.equal(icon({ name: "POS SQ *Spotify" }).source, "../assets/merchants/spotify.png");
+  assert.equal(icon({ name: "POS Netflixish" }).name, "film");
+  catalog = true;
+  assert.equal(icon().source.uri, row.image);
+  selected = "builtin:chatgpt";
+  assert.equal(icon().source, "../assets/merchants/chatgpt.png");
+  assert.equal(icon({ logoRef: "builtin:costco" }).source, "../assets/merchants/costco.png");
+  assert.equal(icon({ kind: "transfer" }).name, "repeat");
+  assert.equal(icon({ kind: "goal", category: "Other" }).name, "target");
+  assert.equal(icon({ name: "Netflix", transaction: false }).source.uri, row.image);
+  assert.equal(props.name, "Point Of Sale Withdrawal NETFLIX #1234");
+});
+
 test("provider scopes its in-memory catalog by user, skips demo mode and throttles app resume", async () => {
   let auth = { user: { id: "owner" }, demoMode: false };
+  const bills = [{ name: "City Power", merchant_logo_ref: "online:" + second }];
+  let startupCoreReady = true;
   let online = true, refetches = 0, updatedAt = Date.now(), artError = false, artFetches = 0;
   let resume: ((state: string) => void) | undefined;
   let query: { enabled: boolean; queryKey: unknown[]; gcTime: number };
@@ -156,9 +197,9 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
     "@/hooks/useNetworkStatus": { useNetworkStatus: () => ({ online }) },
     "@/context/AuthContext": { useAuth: () => auth },
     "@/lib/demoMode": { DEV_DEMO_USER_ID: "demo" },
-    "@/context/BudgetContext": { useBudget: () => ({ bills: [{ merchant_logo_ref: "online:" + second }] }) },
+    "@/context/BudgetContext": { useBudget: () => ({ bills, startupCoreReady, activeHousehold: { householdId: "household", budgetId: "budget" } }) },
     "@/lib/merchantLogoApi": { onOnlineLogoSaved: () => () => {} },
-    "@/lib/merchantLogoKey": { merchantLogoKey: (name: string) => name.trim().toLowerCase() },
+    "@/lib/merchantLogoKey": { merchantLogoKey },
     "@tanstack/react-query": { useQuery: (options: typeof query) => {
       query = options;
       return {
@@ -183,6 +224,19 @@ test("provider scopes its in-memory catalog by user, skips demo mode and throttl
   assert.equal(provider.useApprovedMerchantArtwork("Different bill", "shared:missing"), undefined);
   assert.equal(provider.useApprovedMerchantArtwork("Private choice"), undefined);
   assert.equal(provider.useApprovedMerchantArtwork("Northside Water", "online:" + second).id, second);
+  assert.equal(provider.useTransactionLogoRef("city-power"), "online:" + second);
+  assert.equal(provider.useTransactionLogoRef("City Power Cooperative"), undefined);
+  assert.equal(provider.useTransactionLogoRef("Private choice"), undefined);
+  assert.equal(provider.useApprovedMerchantArtwork("City Power"), undefined);
+  bills.push({ name: "City Power", merchant_logo_ref: "builtin:spotify" });
+  render();
+  assert.equal(provider.useTransactionLogoRef("City Power"), null);
+  bills.pop();
+  startupCoreReady = false;
+  render();
+  assert.equal(provider.useTransactionLogoRef("City Power"), undefined);
+  startupCoreReady = true;
+  render();
   resume!("active");
   assert.equal(refetches, 0);
   await provider.useMerchantLogos().refresh();

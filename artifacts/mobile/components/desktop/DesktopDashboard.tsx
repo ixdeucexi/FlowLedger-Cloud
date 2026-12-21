@@ -649,6 +649,7 @@ function DesktopDashboardContent({
                   style={[styles.activityRow, index > 0 && styles.rowDivider]}
                 >
                   <MerchantBadge
+                    transaction
                     logoRef={billId ? bills.find(bill => bill.id === billId)?.merchant_logo_ref : null}
                     name={name}
                     category={transaction.category}

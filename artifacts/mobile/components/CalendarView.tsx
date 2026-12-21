@@ -1,4 +1,3 @@
-import { CalendarEventLabel } from "@/components/CalendarEventLabel";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import React from "react";
 import { StyleSheet, useWindowDimensions } from "react-native";
@@ -16,6 +15,7 @@ import { isSnowballPaymentTransaction, snowballPaymentName } from "@/lib/debtPay
 import { allocationLabel, groupPlannedExpenseAllocations, occurrenceKey } from "@/lib/reviewCenter";
 import { scenarioDates } from "@/lib/decisions";
 import { calendarVisibleForecastEvents, formatCalendarBalance } from "@/lib/forecastDisplay";
+import { forecastMonthLayout } from "@/lib/forecastMonthLayout";
 import { CalendarAmountLabel } from "@/components/CalendarAmountLabel";
 
 const DAY_NAMES = ["S", "M", "T", "W", "T", "F", "S"];
@@ -38,6 +38,8 @@ interface CalendarViewProps {
   overdueBillOccurrenceKeys?: ReadonlySet<string>;
   /** Account projections already supply the exact routed event collection. */
   eventsOnly?: boolean;
+  availableHeight?: number;
+  expanded?: boolean;
 }
 
 function fmt(n: number) {
@@ -59,11 +61,13 @@ export function CalendarView({
   startDate,
   overdueBillOccurrenceKeys = EMPTY_OVERDUE_BILL_KEYS,
   eventsOnly = false,
+  availableHeight = 0,
+  expanded = false,
 }: CalendarViewProps) {
   const c = useColors();
   const calendarColors = useCalendarAppearance();
   const isDesktop = useDesktopExperience();
-  const { height: viewportHeight } = useWindowDimensions();
+  const { height: viewportHeight, fontScale } = useWindowDimensions();
   const calendarTheme = {
     surface: c.card, cell: c.background, selectedBorder: c.primary, line: c.border,
     text: c.foreground, muted: c.mutedForeground, faded: c.mutedForeground,
@@ -121,6 +125,10 @@ export function CalendarView({
   for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
   while (cells.length % 7 !== 0) cells.push(null);
   const calendarRowCount = cells.length / 7;
+  const fit = isDesktop ? null : forecastMonthLayout(availableHeight, calendarRowCount, fontScale);
+  const cellSize = fit ? { minHeight: fit.height, padding: 1 } : undefined;
+  const cellContent = fit ? { ...styles.fitCell, paddingTop: fit.paddingTop } : undefined;
+  const circleSize = fit ? { minWidth: fit.dateHeight, height: fit.dateHeight, paddingHorizontal: 2, borderRadius: 6 } : undefined;
   const desktopCellHeight = Math.max(120, Math.min(152, Math.floor((viewportHeight - 250) / calendarRowCount)));
 
   const dateStr = (day: number) =>
@@ -130,22 +138,31 @@ export function CalendarView({
     <View
       style={[
         styles.container,
+        fit && styles.fitContainer,
         {
           backgroundColor: calendarTheme.surface,
           borderColor: calendarTheme.line,
         },
       ]}
     >
-      <View style={[styles.dayNames, { borderBottomColor: calendarTheme.line }]}>
+      <View style={[styles.dayNames, fit && styles.fitWeekdays, { borderBottomColor: calendarTheme.line }]}>
         {DAY_NAMES.map((d, index) => (
-          <Text key={`${d}-${index}`} style={[styles.dayName, { color: calendarTheme.muted }]}>{d}</Text>
+          <Text key={`${d}-${index}`} style={[styles.dayName, fit && { lineHeight: 18 }, { color: calendarTheme.muted }]}>{d}</Text>
         ))}
       </View>
 
       <>
         <View style={[styles.grid, { backgroundColor: calendarTheme.surface }]}>
           {cells.map((day, i) => {
-          if (!day) return <View key={`empty-${i}`} style={[styles.cellOuter, styles.emptyCell]}><View style={styles.cellInner}><View style={styles.dayTopRow}><View style={styles.todayCircle}><Text style={[styles.dayNum, { color: c.mutedForeground }]}>{new Date(year, month, i - firstDay + 1).getDate()}</Text></View></View></View></View>;
+          if (!day) return (
+            <View key={`empty-${i}`} style={[styles.cellOuter, styles.emptyCell, cellSize]}>
+              <View style={[styles.cellInner, cellContent]}>
+                <View style={[styles.todayCircle, circleSize]}>
+                  <Text style={[styles.dayNum, fit && styles.fitNumber, { color: c.mutedForeground }]}>{new Date(year, month, i - firstDay + 1).getDate()}</Text>
+                </View>
+              </View>
+            </View>
+          );
           const ds = dateStr(day);
           const isBeforeStart = Boolean(startDate && ds < startDate);
           const isToday = ds === todayStr;
@@ -160,11 +177,9 @@ export function CalendarView({
           const ordinaryDayTxs = ungroupedDayTxs.filter(transaction => !isSnowballPaymentTransaction(transaction));
           const displayEvents = calendarVisibleForecastEvents(db?.events ?? []);
           const billEvents = displayEvents
-            .filter(event => event.amount < 0 && !event.debtTargetBillId && (event.sourceType === "bill" || event.kind === "bill"))
-            .slice(0, 3);
+            .filter(event => event.amount < 0 && !event.debtTargetBillId && (event.sourceType === "bill" || event.kind === "bill"));
           const debtEvents = displayEvents
-            .filter(event => event.amount < 0 && (event.sourceType === "extra_payment" || event.kind === "debt_payment" || Boolean(event.debtTargetBillId)))
-            .slice(0, 2);
+            .filter(event => event.amount < 0 && (event.sourceType === "extra_payment" || event.kind === "debt_payment" || Boolean(event.debtTargetBillId)));
           const calendarGoals: CalendarGoalExpense[] = (db?.goalExpenses ?? []).map(goal => ({
             ...goal,
             goal_type: goalTypeById.get(goal.id),
@@ -181,7 +196,7 @@ export function CalendarView({
           const chips: { label: string; kind: ChipKind }[] = [];
 
           if (db && db.scheduledIncome > 0) chips.push({ label: "Payday", kind: "income" });
-          ordinaryDayTxs.filter(tx => tx.amount > 0 && tx.review_status !== "transfer").slice(0, 1).forEach(tx => chips.push({ label: `${allocationLabel(tx) || tx.note || tx.category} +$${fmt(tx.amount)}`, kind: "income" }));
+          ordinaryDayTxs.filter(tx => tx.amount > 0 && tx.review_status !== "transfer").forEach(tx => chips.push({ label: `${allocationLabel(tx) || tx.note || tx.category} +$${fmt(tx.amount)}`, kind: "income" }));
           if (billEvents.length > 0) billEvents.forEach(event => {
             const isOverdue = overdueBillOccurrenceKeys.has(occurrenceKey(event.sourceId, ds));
             const label = event.name || `Bill $${fmt(Math.abs(event.amount))}`;
@@ -198,17 +213,16 @@ export function CalendarView({
           const debtEventSourceIds = new Set(debtEvents.map(event => event.sourceId));
           snowballTransactions
             .filter(transaction => !debtEventSourceIds.has(transaction.id))
-            .slice(0, 2)
             .forEach(transaction => chips.push({
               label: `${snowballPaymentName(transaction)} -$${fmt(transaction.amount)}`,
               kind: "debt",
             }));
-          plannedExpenseGroups.slice(0, 2).forEach(group => chips.push({ label: group.name, kind: "plan" }));
-          ordinaryDayTxs.filter(tx => tx.amount < 0 && tx.review_status !== "transfer").slice(0, 2).forEach(tx => chips.push({
+          plannedExpenseGroups.forEach(group => chips.push({ label: group.name, kind: "plan" }));
+          ordinaryDayTxs.filter(tx => tx.amount < 0 && tx.review_status !== "transfer").forEach(tx => chips.push({
             label: `${allocationLabel(tx) || tx.note || tx.category} -$${fmt(tx.amount)}`,
             kind: isConfirmedBillMatch(tx) ? "bill" : "expense",
           }));
-          ungroupedCalendarGoals.slice(0, 2).forEach(goal => chips.push({
+          ungroupedCalendarGoals.forEach(goal => chips.push({
             label: goal.name,
             kind: goal.goal_type === "planned_expense" ? "plan" : "goal",
           }));
@@ -224,8 +238,13 @@ export function CalendarView({
               chips.push({ label: kind === "estimated_interest" ? "Interest (est.)" : event.name || (event.amount >= 0 ? "Money in" : "Money out"), kind: chipKind });
             });
           }
-          const visibleChips = chips.slice(0, 3);
-          const hiddenCount = chips.length - visibleChips.length;
+          // Never bury an overdue payment behind routine labels on a busy date.
+          const ordered = chips.some(chip => chip.kind === "risk")
+            ? [...chips.filter(chip => chip.kind === "risk"), ...chips.filter(chip => chip.kind !== "risk")]
+            : chips;
+          const visibleChips = ordered.slice(0, expanded ? 6 : (fit?.labels ?? 3));
+          const hiddenCount = ordered.length - visibleChips.length;
+          const eventHint = visibleChips.map(chip => chip.label).join(", ") + (hiddenCount ? `, and ${hiddenCount} more` : "");
 
           return (
             <Pressable
@@ -234,9 +253,11 @@ export function CalendarView({
               onPress={() => onDayPress(ds)}
               accessibilityRole="button"
               accessibilityLabel={`${ds}. ${visibleBalance ? `Balance ${formatCalendarBalance(visibleBalance.balance)}.${isLowRiskDay ? " Below your safety floor." : ""}` : db ? "Closing balance unavailable." : "No forecast available."}`}
+              accessibilityHint={eventHint || undefined}
               accessibilityState={{ disabled: isBeforeStart, selected: isSelected }}
               style={({ pressed }) => [
                 styles.cellOuter,
+                cellSize,
                 isDesktop && { minHeight: desktopCellHeight },
                 { opacity: isBeforeStart ? 0.58 : pressed ? 0.72 : 1 },
               ]}
@@ -244,15 +265,19 @@ export function CalendarView({
               <View
                 style={[
                   styles.cellInner,
+                  cellContent,
                   isDesktop && styles.desktopCellInner,
                   { backgroundColor: isActive ? c.secondary : calendarTheme.cell },
                 ]}
               >
-                <View style={[styles.dayTopRow, isDesktop && styles.desktopDayTopRow]}>
-                  <View style={[styles.todayCircle, (isSelected || isToday) && { backgroundColor: calendarTheme.today }]}>
+                <View style={[styles.dayTopRow, fit && styles.fitTop, isDesktop && styles.desktopDayTopRow]}>
+                  <View style={styles.dateLine}>
+                  {fit && isLowRiskDay ? <Feather name="shield-off" size={9} color={calendarColors.risk.color} accessible={false} /> : null}
+                  <View style={[styles.todayCircle, circleSize, (isSelected || isToday) && { backgroundColor: calendarTheme.today }]}>
                     <Text
                       style={[
                         styles.dayNum,
+                        fit && styles.fitNumber,
                         {
                           color: isToday || isSelected ? calendarHighlightText(c.primary) : calendarTheme.text,
                           fontFamily: isToday || isSelected ? "Inter_700Bold" : "Inter_500Medium",
@@ -262,14 +287,20 @@ export function CalendarView({
                       {day}
                     </Text>
                   </View>
+                  {fit && hiddenCount > 0 ? (
+                    <Text style={[styles.extraCount, { color: calendarTheme.muted }]}>+{hiddenCount}</Text>
+                  ) : null}
+                  </View>
                   {visibleBalance ? (
-                    <View style={[styles.balanceRow, isLowRiskDay && [styles.safetyBalance, { backgroundColor: calendarColors.risk.bg }]]}>
-                      {isLowRiskDay ? <Feather name="shield-off" size={8} color={calendarColors.risk.color} accessible={false} accessibilityElementsHidden importantForAccessibility="no" /> : null}
+                    <View style={[styles.balanceRow, isLowRiskDay && [styles.safetyBalance, { backgroundColor: calendarColors.risk.bg }], fit && styles.fitBalance]}>
+                      {!fit && isLowRiskDay ? <Feather name="shield-off" size={8} color={calendarColors.risk.color} accessible={false} accessibilityElementsHidden importantForAccessibility="no" /> : null}
                       <CalendarAmountLabel
                         label={formatCalendarBalance(visibleBalance.balance)}
                         style={styles.balanceAmount}
+                        singleRow={!!fit}
                         textStyle={[
                           styles.balanceText,
+                          fit && { lineHeight: 13 },
                           isDesktop && styles.desktopBalanceText,
                           { color: isLowRiskDay ? calendarColors.risk.text : calendarTheme.green },
                         ]}
@@ -279,16 +310,18 @@ export function CalendarView({
                   ) : null}
                 </View>
 
-                <View style={styles.eventStack}>
+                <View style={[styles.eventStack, fit && styles.fitStack]}>
                   {visibleChips.map((chip, index) => {
                     const palette = calendarColors[calendarCategory(chip.kind)];
+                    // Use the actual name. The day sheet keeps every name and amount.
+                    const title = chip.label.replace(/ [+-]\$[\d,]+$/, "");
                     return (
-                      <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[styles.eventChip, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-                        <CalendarEventLabel label={chip.label} category={calendarCategory(chip.kind)} color={palette.text} />
+                      <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[styles.eventChip, fit && styles.fitChip, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+                        <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.eventName, { color: palette.text }]}>{title}</Text>
                       </View>
                     );
                   })}
-                  {hiddenCount > 0 ? <Text style={[styles.moreText, { color: calendarTheme.faded }]}>+{hiddenCount} more</Text> : null}
+                  {!fit && hiddenCount > 0 ? <Text style={[styles.moreText, { color: calendarTheme.faded }]}>+{hiddenCount} more</Text> : null}
                 </View>
               </View>
               {isActive ? <View pointerEvents="none" style={[StyleSheet.absoluteFillObject, styles.activeOutline, { borderColor: calendarTheme.selectedBorder }]} /> : null}
@@ -297,14 +330,14 @@ export function CalendarView({
           })}
         </View>
       </>
-      <View accessibilityLabel="Calendar legend" style={styles.legendRow}>
+      <View accessibilityLabel="Calendar legend" style={[styles.legendRow, fit && styles.fitLegend, fit && !fit.withLegend && { paddingTop: 16 }]}>
         {CALENDAR_CATEGORIES.map(({ id, label }) => (
-          <View key={id} accessibilityLabel={`${label} calendar color`} style={styles.legendItem}>
+          <View key={id} accessibilityLabel={`${label} calendar color`} style={[styles.legendItem, fit && styles.fitKey]}>
             <View style={[styles.legendDot, { backgroundColor: calendarColors[id].color }]} />
             <Text style={[styles.legendText, { color: calendarTheme.muted }]}>{label}</Text>
           </View>
         ))}
-        <View style={styles.legendItem}>
+        <View style={[styles.legendItem, fit && styles.fitKey]}>
           <Feather name="shield-off" size={11} color={calendarColors.risk.color} accessible={false} />
           <Text style={[styles.legendText, { color: calendarTheme.muted }]}>Below safety floor</Text>
         </View>
@@ -321,6 +354,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 18,
   },
+  fitContainer: { paddingVertical: 4, paddingHorizontal: 1, marginBottom: 0 },
+  fitWeekdays: { paddingTop: 0, paddingBottom: 3, marginBottom: 2 },
+  fitCell: { paddingBottom: 1, paddingHorizontal: 0 },
+  fitTop: { minHeight: 0, gap: 0 },
+  dateLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 1 },
+  fitNumber: { fontSize: 13, lineHeight: 16 },
+  extraCount: { fontSize: 9, lineHeight: 13, flexShrink: 1, fontFamily: "Inter_700Bold" },
+  fitBalance: { minHeight: 13, paddingVertical: 0, paddingHorizontal: 0 },
+  fitStack: { gap: 1, marginTop: 1, paddingHorizontal: 1 },
+  fitChip: { minHeight: 14, paddingVertical: 0 },
+  eventName: { textAlign: "center", fontSize: 9, lineHeight: 12, fontFamily: "Inter_600SemiBold" },
+  fitLegend: { paddingTop: 6, paddingBottom: 2, rowGap: 2, columnGap: 9, justifyContent: "center" },
+  fitKey: { minHeight: 16, gap: 3 },
   dayNames: {
     flexDirection: "row",
     paddingTop: 5,

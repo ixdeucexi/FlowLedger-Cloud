@@ -28,6 +28,8 @@ export interface AccountForecastPickerProps {
   label?: string;
   /** Keep the label inside the trigger for compact Forecast controls. */
   compact?: boolean;
+  /** Single-line control on shorter mobile calendars. */
+  inline?: boolean;
   nullLabel?: string;
 }
 
@@ -48,6 +50,7 @@ export function AccountForecastPicker({
   disabled = false,
   label = "Account",
   compact = false,
+  inline = false,
   nullLabel,
 }: AccountForecastPickerProps) {
   const c = useColors();
@@ -169,6 +172,7 @@ export function AccountForecastPicker({
         style={[
           styles.trigger,
           compact && styles.compactTrigger,
+          inline && styles.inlineTrigger,
           {
             backgroundColor: c.card,
             borderColor: unavailable ? c.warning : c.border,
@@ -190,9 +194,11 @@ export function AccountForecastPicker({
           color={unavailable ? c.warning : c.primary}
         />
         <View style={styles.triggerCopy}>
-          {compact ? <Text style={[styles.compactLabel, { color: c.mutedForeground }]}>{label}</Text> : null}
+          {compact && !inline ? <Text style={[styles.compactLabel, { color: c.mutedForeground }]}>{label}</Text> : null}
           <Text
             style={[styles.triggerText, { color: c.foreground }]}
+            adjustsFontSizeToFit={inline}
+            minimumFontScale={0.82}
             numberOfLines={1}
           >
             {selectedLabel}
@@ -393,6 +399,7 @@ const styles = StyleSheet.create({
   },
   triggerCopy: { flex: 1, minWidth: 0 },
   compactTrigger: { minHeight: 60 },
+  inlineTrigger: { minHeight: 44, gap: 6, paddingHorizontal: 9, paddingVertical: 7 },
   compactLabel: { fontSize: 10, lineHeight: 14, fontFamily: "Inter_500Medium", marginBottom: 2 },
   triggerText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
   hint: { fontSize: 12, lineHeight: 18, fontFamily: "Inter_400Regular" },

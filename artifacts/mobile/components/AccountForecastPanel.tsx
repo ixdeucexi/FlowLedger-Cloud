@@ -1,6 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
 import React, { useEffect, useMemo, useState } from "react";
-import { Modal, ScrollView, StyleSheet } from "react-native";
+import { Modal, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PrivacyPressable as Pressable,
@@ -20,7 +20,10 @@ import {
 } from "@/components/PlannedTransferManager";
 import { PlannedTransferOccurrenceModal } from "@/components/PlannedTransferOccurrenceModal";
 import type { PlannedAccountTransfer } from "@/lib/plannedAccountTransfers";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
+import { ForecastSizeButton, useForecastFrame } from "@/components/ForecastMonthControls";
 import { CalendarView } from "@/components/CalendarView";
+import { useMoneyPrivacy } from "@/context/MoneyPrivacyContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 import { useColors } from "@/hooks/useColors";
@@ -89,6 +92,12 @@ export function AccountForecastPanel({
 }) {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const isDesktop = useDesktopExperience();
+  const { hidden } = useMoneyPrivacy();
+  const { height } = useWindowDimensions();
+  const compact = !isDesktop && height < 730;
+  const toolbarGap = isDesktop ? 12 : compact ? 4 : 8;
+  const frame = useForecastFrame(toolbarGap);
   const {
     getAccountForecast,
     selectedForecastAccountRef,
@@ -128,6 +137,7 @@ export function AccountForecastPanel({
       )
     : undefined;
   useEffect(() => {
+    frame.scroll.current?.scrollTo({ y: 0, animated: false });
     setSelectedDate(null);
     setManaging(null);
     setRenaming(false);
@@ -173,145 +183,156 @@ export function AccountForecastPanel({
     <>
       <ScrollView
         style={styles.screen}
+        ref={frame.scroll}
+        onLayout={frame.onViewport}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 18, paddingBottom: insets.bottom + 116 },
+          { paddingTop: insets.top + (isDesktop ? 18 : 8), paddingBottom: insets.bottom + 116 },
+          !isDesktop && { gap: toolbarGap, paddingHorizontal: 10 },
         ]}
       >
-        <View style={styles.header}>
-          <View style={styles.headerCopy}>
-            <Text style={[styles.brand, { color: c.primary }]}>
-              FLOWLEDGER ALGO
-            </Text>
-            <Text style={[styles.title, { color: c.foreground }]}>
-              Forecast
-            </Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Today’s account forecast"
-            onPress={onToday}
-            style={[
-              styles.today,
-              {
-                backgroundColor: c.primary + "16",
-                borderColor: c.primary + "40",
-              },
-            ]}
-          >
-            <Feather name="calendar" size={18} color={c.primary} />
-            <Text style={[styles.todayText, { color: c.primary }]}>Today</Text>
-          </Pressable>
-        </View>
-        <AccountForecastPicker
-          label="Forecast account"
-          compact
-          includeHousehold
-          visibleOnly
-          allowUnassigned={false}
-          value={selectedForecastAccountRef}
-          onChange={setSelectedForecastAccountRef}
-        />
-        <View style={styles.monthNavigation}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Previous account forecast month"
-            onPress={onPreviousMonth}
-            style={[styles.monthArrow, { borderColor: c.border }]}
-          >
-            <Feather name="chevron-left" size={24} color={c.mutedForeground} />
-          </Pressable>
-          <Text style={[styles.monthTitle, { color: c.foreground }]}>
-            {MONTHS[month]} {year}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Next account forecast month"
-            onPress={onNextMonth}
-            style={[styles.monthArrow, { borderColor: c.border }]}
-          >
-            <Feather name="chevron-right" size={24} color={c.mutedForeground} />
-          </Pressable>
-        </View>
-
-        <View style={styles.compactSummary}>
-          <View style={styles.balanceCopy}>
-            <Text style={[styles.projectedLabel, { color: c.mutedForeground }]}>
-              Projected month end
-            </Text>
-            <CalendarAmountLabel
-              label={money(canShowProjection ? forecast.endingBalance : null)}
-              accessibilityLabel={`Projected balance on ${monthEnd}: ${money(canShowProjection ? forecast.endingBalance : null)}`}
-              textStyle={[
-                styles.compactAmount,
+        <View onLayout={frame.onToolbar} style={{ gap: toolbarGap }}>
+          <View style={styles.header}>
+            {!compact && <View style={styles.headerCopy}>
+              {isDesktop && <Text style={[styles.brand, { color: c.primary }]}>FLOWLEDGER ALGO</Text>}
+              <Text style={[styles.title, !isDesktop && { fontSize: 24, marginTop: 0 }, { color: c.foreground }]}>
+                Forecast
+              </Text>
+            </View>}
+            {compact && <View style={{ flex: 1 }}><AccountForecastPicker label="Forecast account" compact inline includeHousehold visibleOnly allowUnassigned={false} value={selectedForecastAccountRef} onChange={setSelectedForecastAccountRef} /></View>}
+            {!isDesktop && <ForecastSizeButton expanded={frame.expanded} toggle={frame.toggle} />}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Today’s account forecast"
+              onPress={onToday}
+              style={[
+                styles.today,
                 {
-                  color:
-                    forecast.endingBalance !== null &&
-                    forecast.endingBalance < 0
-                      ? c.destructive
-                      : c.foreground,
+                  backgroundColor: c.primary + "16",
+                  borderColor: c.primary + "40",
                 },
               ]}
-            />
+            >
+              <Feather name="calendar" size={18} color={c.primary} />
+              <Text style={[styles.todayText, { color: c.primary }]}>Today</Text>
+            </Pressable>
           </View>
+          {!compact && <AccountForecastPicker
+            label="Forecast account"
+            compact
+            includeHousehold
+            visibleOnly
+            allowUnassigned={false}
+            value={selectedForecastAccountRef}
+            onChange={setSelectedForecastAccountRef}
+          />}
+          <View style={styles.monthNavigation}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Previous account forecast month"
+              onPress={onPreviousMonth}
+              style={[styles.monthArrow, { borderColor: c.border }]}
+            >
+              <Feather name="chevron-left" size={24} color={c.mutedForeground} />
+            </Pressable>
+            <Text style={[styles.monthTitle, { color: c.foreground }]}>
+              {MONTHS[month]} {year}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Next account forecast month"
+              onPress={onNextMonth}
+              style={[styles.monthArrow, { borderColor: c.border }]}
+            >
+              <Feather name="chevron-right" size={24} color={c.mutedForeground} />
+            </Pressable>
+          </View>
+
+          {!(compact && hidden) && <View style={styles.compactSummary}>
+            <View style={[styles.balanceCopy, compact && { flexDirection: "row", alignItems: "center" }]}>
+              <Text style={[styles.projectedLabel, { color: c.mutedForeground }]}>
+                Projected month end
+              </Text>
+              <CalendarAmountLabel
+                style={compact ? { flex: 1 } : undefined}
+                label={money(canShowProjection ? forecast.endingBalance : null)}
+                accessibilityLabel={`Projected balance on ${monthEnd}: ${money(canShowProjection ? forecast.endingBalance : null)}`}
+                textStyle={[
+                  styles.compactAmount,
+                  compact && { fontSize: 17 },
+                  {
+                    color:
+                      forecast.endingBalance !== null &&
+                      forecast.endingBalance < 0
+                        ? c.destructive
+                        : c.foreground,
+                  },
+                ]}
+              />
+            </View>
+          </View>}
+          {!accountForecastReady || !plannedTransfersReady ? (
+            <Text style={[styles.note, { color: c.mutedForeground }]}>
+              Loading account forecast…
+            </Text>
+          ) : null}
+          {unavailable || plannedTransfersError ? (
+            <View
+              accessibilityRole="alert"
+              style={[
+                styles.compactNotice,
+                {
+                  borderColor: c.warning + "55",
+                  backgroundColor: c.warning + "0d",
+                },
+              ]}
+            >
+              <Feather name="info" size={17} color={c.warning} />
+              <Text style={[styles.noticeText, { color: c.foreground }]}>
+                {unavailable || plannedTransfersError}
+              </Text>
+            </View>
+          ) : null}
+          {forecast.unassigned.length ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${forecast.unassigned.length} plans need an account. Assign accounts`}
+              onPress={() => setManaging("assignments")}
+              style={[
+                styles.compactNotice,
+                {
+                  borderColor: c.warning + "35",
+                  backgroundColor: c.warning + "0d",
+                },
+              ]}
+            >
+              <Feather name="help-circle" size={17} color={c.warning} />
+              <Text style={[styles.noticeText, { color: c.foreground }]}>
+                {forecast.unassigned.length}{" "}
+                {forecast.unassigned.length === 1 ? "plan needs" : "plans need"}{" "}
+                an account
+              </Text>
+              <Text style={[styles.textButtonText, { color: c.primary }]}>
+                Assign
+              </Text>
+              <Feather name="chevron-right" size={16} color={c.primary} />
+            </Pressable>
+          ) : null}
         </View>
-        {!accountForecastReady || !plannedTransfersReady ? (
-          <Text style={[styles.note, { color: c.mutedForeground }]}>
-            Loading account forecast…
-          </Text>
-        ) : null}
-        {unavailable || plannedTransfersError ? (
-          <View
-            accessibilityRole="alert"
-            style={[
-              styles.compactNotice,
-              {
-                borderColor: c.warning + "55",
-                backgroundColor: c.warning + "0d",
-              },
-            ]}
-          >
-            <Feather name="info" size={17} color={c.warning} />
-            <Text style={[styles.noticeText, { color: c.foreground }]}>
-              {unavailable || plannedTransfersError}
-            </Text>
-          </View>
-        ) : null}
-        {forecast.unassigned.length ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${forecast.unassigned.length} plans need an account. Assign accounts`}
-            onPress={() => setManaging("assignments")}
-            style={[
-              styles.compactNotice,
-              {
-                borderColor: c.warning + "35",
-                backgroundColor: c.warning + "0d",
-              },
-            ]}
-          >
-            <Feather name="help-circle" size={17} color={c.warning} />
-            <Text style={[styles.noticeText, { color: c.foreground }]}>
-              {forecast.unassigned.length}{" "}
-              {forecast.unassigned.length === 1 ? "plan needs" : "plans need"}{" "}
-              an account
-            </Text>
-            <Text style={[styles.textButtonText, { color: c.primary }]}>
-              Assign
-            </Text>
-            <Feather name="chevron-right" size={16} color={c.primary} />
-          </Pressable>
-        ) : null}
-        <CalendarView
-          eventsOnly
-          month={month}
-          year={year}
-          transactions={[]}
-          dailyBalances={forecast.days}
-          selectedDate={selectedDate}
-          onDayPress={setSelectedDate}
-          safetyFloor={account?.safetyFloor ?? 0}
-        />
+        <View>
+          <CalendarView
+            eventsOnly
+            availableHeight={frame.height}
+            expanded={frame.expanded}
+            month={month}
+            year={year}
+            transactions={[]}
+            dailyBalances={forecast.days}
+            selectedDate={selectedDate}
+            onDayPress={setSelectedDate}
+            safetyFloor={account?.safetyFloor ?? 0}
+          />
+        </View>
         {transferIssues.length ? (
           <Pressable
             accessibilityRole="button"

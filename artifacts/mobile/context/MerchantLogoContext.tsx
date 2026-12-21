@@ -21,6 +21,7 @@ const empty: MerchantLogo[] = [];
 const LibraryContext = createContext<Library>({ logos: empty, onlineLogos: [], loading: false, error: null, refresh: async () => {} });
 type ApprovedArtwork = { id: string; source: { uri: string }; scale: number };
 const ArtworkContext = createContext<ReadonlyMap<string, ApprovedArtwork>>(new Map());
+const TransactionReferences = createContext<ReadonlyMap<string, string | null>>(new Map());
 const resumeInterval = 60_000;
 
 export function MerchantLogoProvider({ children }: { children: React.ReactNode }) {
@@ -29,8 +30,23 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
   const userId = !loading && !demoMode && !user?.is_anonymous && user?.id !== DEV_DEMO_USER_ID
     ? user?.id : undefined;
   const enabled = !!userId && online === true;
-  const { bills, activeHousehold } = useBudget();
+  const { bills, activeHousehold, startupCoreReady } = useBudget();
   const scope = JSON.stringify([userId, activeHousehold?.householdId, activeHousehold?.budgetId]);
+  // A transaction can inherit a saved choice for an exact bill name in
+  // this household. Never match the private online image collection by name.
+  const transactionRefs = useMemo(() => {
+    const refs = new Map<string, string | null>();
+    if (!userId || !activeHousehold || !startupCoreReady) return refs;
+    for (const bill of bills) {
+      const ref = bill.merchant_logo_ref;
+      if (!ref) continue;
+      const key = merchantLogoKey(bill.name);
+      if (!key) continue;
+      const previous = refs.get(key);
+      refs.set(key, previous === undefined || previous === ref ? ref : null);
+    }
+    return refs;
+  }, [userId, activeHousehold, startupCoreReady, bills]);
   const ids = useMemo(() => [...new Set(bills.flatMap(bill => {
     const ref = bill.merchant_logo_ref;
     return ref && /^online:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref) ? [ref.slice(7)] : [];
@@ -118,7 +134,9 @@ export function MerchantLogoProvider({ children }: { children: React.ReactNode }
 
   return (
     <LibraryContext.Provider value={library}>
-      <ArtworkContext.Provider value={artwork}>{children}</ArtworkContext.Provider>
+      <TransactionReferences.Provider value={transactionRefs}>
+        <ArtworkContext.Provider value={artwork}>{children}</ArtworkContext.Provider>
+      </TransactionReferences.Provider>
     </LibraryContext.Provider>
   );
 }
@@ -127,9 +145,15 @@ export function useMerchantLogos() {
   return useContext(LibraryContext);
 }
 
-export function useApprovedMerchantArtwork(label?: string | null, logoRef?: string | null) {
+export function useTransactionLogoRef(label?: string | null) {
+  const refs = useContext(TransactionReferences);
+  return label && refs.size ? refs.get(merchantLogoKey(label)) : undefined;
+}
+
+export function useApprovedMerchantArtwork(label?: string | null, logoRef?: string | null, original?: string | null) {
   const artwork = useContext(ArtworkContext);
   if (!artwork.size) return undefined;
   const selected = logoRef && (logoRef.startsWith("shared:") || logoRef.startsWith("online:")) ? artwork.get(logoRef) : undefined;
-  return selected ?? (label ? artwork.get(merchantLogoKey(label)) : undefined);
+  return selected ?? (original && original !== label ? artwork.get(merchantLogoKey(original)) : undefined)
+    ?? (label ? artwork.get(merchantLogoKey(label)) : undefined);
 }

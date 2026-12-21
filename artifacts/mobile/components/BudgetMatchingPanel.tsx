@@ -2,10 +2,11 @@ import React from "react";
 import Feather from "@expo/vector-icons/Feather";
 import { StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
+import { MerchantBadge } from "@/components/MerchantBadge";
 import { useColors } from "@/hooks/useColors";
 import type { BudgetMatchingTab } from "@/lib/budgetMatching";
 
-type PendingRow = { id: string; name: string; amount: string; date: string; account: string; status?: string; bucket?: string; unavailable: boolean };
+type PendingRow = { id: string; name: string; category?: string; logoRef?: string | null; amount: string; date: string; account: string; status?: string; bucket?: string; unavailable: boolean };
 type Props = {
   expanded: boolean;
   onToggle: () => void;
@@ -97,6 +98,7 @@ export function BudgetMatchingPanel({
                     onPress={() => onOpenPending(row.id)}
                     style={({ pressed }) => [styles.row, { opacity: pressed ? 0.75 : 1 }]}
                   >
+                    <MerchantBadge transaction name={row.name} category={row.category} logoRef={row.logoRef} size={30} />
                     <View style={styles.rowCopy}>
                       <Text style={[styles.name, { color: c.foreground }]}>{row.name}</Text>
                       <Text style={[styles.copy, { color: c.mutedForeground }]}>{row.date} · {row.account}</Text>

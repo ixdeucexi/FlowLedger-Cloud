@@ -11,6 +11,9 @@ import colors from "@/constants/colors";
 import { ConfirmActionOverlay } from "@/components/ConfirmActionModal";
 import { AccountForecastPicker } from "@/components/AccountForecastPicker";
 import type { ForecastAccountRef } from "@/lib/accountForecasts";
+import { MerchantBadge } from "@/components/MerchantBadge";
+import { buildMerchantSuggestions, canSuggestExpense, cleanMerchantLabel, transactionMerchantName } from "@/lib/transactionMerchant";
+import { confirmedBillMatchId } from "@/lib/billMatching";
 import { DatePickerField } from "@/components/DatePickerField";
 import { FloSafetyStopModal } from "@/components/FloSafetyStopModal";
 import type { Transaction } from "@/context/BudgetContext";
@@ -24,6 +27,10 @@ import { type SafetyStopWarning } from "@/lib/safetyStop";
 import type { ConfirmActionOptions } from "@/lib/confirmAction";
 import { transactionDebtId } from "@/lib/transactionDebt";
 import { bucketAvailability, bucketHolds } from "@/lib/spendingBuckets";
+
+function formatDebtBalance(amount: number) {
+  return "$" + amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 interface Props {
   visible: boolean;
@@ -89,6 +96,30 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
     ? bills.find(bill => bill.id === linkedBillId && bill.is_debt)
     : undefined;
 
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [noteHeight, setNoteHeight] = useState(46);
+  const originalTransaction = editTx ?? initialValues;
+  const originalDescription = originalTransaction?.note ?? "";
+  const unchanged = note === originalDescription;
+  const merchant = originalTransaction ? transactionMerchantName(originalTransaction, note) : note;
+  const merchantName = !isTransfer && merchant ? cleanMerchantLabel(merchant) : "";
+  const showMerchantName = !!merchantName && !!originalDescription && unchanged && merchantName !== note;
+  const matchedBillId = editTx ? confirmedBillMatchId(editTx) : null;
+  const matchedBill = matchedBillId ? bills.find(bill => bill.id === matchedBillId) : undefined;
+  const canSuggest = visible && canEditHousehold && formScopeRef.current === formScopeKey
+    && isExpense && !isTransfer && !linkedBillId && !bucketPurchase && (!editTx || canSuggestExpense(editTx));
+  // Reuse the active household's history as the user types. Only a deliberate
+  // tap on a suggestion can change the category in this draft.
+  const suggest = useMemo(() => canSuggest
+    ? buildMerchantSuggestions(transactions, categories, date, editTx?.id) : null,
+    [canSuggest, transactions, categories, date, editTx?.id, formScopeKey]);
+  const unassigned = !categories.includes(category) || /^(other|uncategorized|unassigned)$/i.test(category);
+  const suggested = unassigned ? suggest?.(merchant) : undefined;
+  const selectedInk = "#ffffff";
+  const selectedFill = c.isDark ? "#713ACE" : "#6634C0";
+  const chipStyle = (selected: boolean) => [styles.chip, {
+    backgroundColor: selected ? selectedFill : c.card, borderColor: selected ? selectedFill : c.border,
+  }];
   const requestClose = () => {
     if (savingRef.current) return;
     if (safetyStop) { setSafetyStop(null); setPendingStandardTx(null); }
@@ -99,6 +130,8 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
   useEffect(() => {
     setSaveError(null);
     setConfirmation(null);
+    setShowOriginal(false);
+    setNoteHeight(46);
     setPendingStandardTx(null);
     setSafetyStop(null);
     if (editTx) {
@@ -252,7 +285,7 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
       onRequestClose={() => confirmation ? setConfirmation(null) : requestClose()}
     >
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.overlay, isDesktop && DESKTOP_MODAL_OVERLAY]}>
-        <Pressable accessibilityLabel="Close transaction editor" onPress={requestClose} disabled={saving} style={StyleSheet.absoluteFillObject} />
+        <Pressable accessible={false} onPress={requestClose} disabled={saving} style={StyleSheet.absoluteFillObject} />
         <View style={[styles.container, { backgroundColor: c.background }, isDesktop && DESKTOP_MODAL_REGULAR]}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: c.foreground }]}>{editTx ? "Edit Transaction" : bucketPurchase ? "Record purchase" : creationContext === "pending_charge" ? "Create Transaction" : "Add Transaction"}</Text>
@@ -269,20 +302,24 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
               </View>
             ) : <View style={[styles.typeToggle, { backgroundColor: c.muted, borderRadius: 10 }]}>
               <Pressable
-                onPress={() => { setIsTransfer(false); setIsExpense(true); }}
+                onPress={() => {
+                  setIsTransfer(false);
+                  setIsExpense(true);
+                  if (category === "Income" || category === "Transfer") setCategory("Other");
+                }}
                 style={[styles.typeBtn, { backgroundColor: !isTransfer && isExpense ? c.destructive : "transparent", borderRadius: 8 }]}
               >
                 <Text style={[styles.typeBtnText, { color: !isTransfer && isExpense ? "#fff" : c.mutedForeground }]}>Expense</Text>
               </Pressable>
               <Pressable
-                onPress={() => { setIsTransfer(false); setIsExpense(false); setLinkedBillId(undefined); setCategory("Income"); }}
+                onPress={() => { setIsTransfer(false); setIsExpense(false); setLinkedBillId(undefined); }}
                 style={[styles.typeBtn, { backgroundColor: !isTransfer && !isExpense ? c.success : "transparent", borderRadius: 8 }]}
               >
                 <Text style={[styles.typeBtnText, { color: !isTransfer && !isExpense ? "#fff" : c.mutedForeground }]}>Income</Text>
               </Pressable>
               {(!editTx || editTx.transfer_group_id) && activeForecastAccounts.length >= 2 && (
                 <Pressable
-                  onPress={() => { setIsTransfer(true); setLinkedBillId(undefined); setCategory("Transfer"); }}
+                  onPress={() => { setIsTransfer(true); setLinkedBillId(undefined); }}
                   style={[styles.typeBtn, { backgroundColor: isTransfer ? c.primary : "transparent", borderRadius: 8 }]}
                 >
                   <Text style={[styles.typeBtnText, { color: isTransfer ? c.primaryForeground : c.mutedForeground }]}>Transfer</Text>
@@ -297,24 +334,65 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
             <DatePickerField label="Date" value={date} onChange={setDate} placeholder="Choose transaction date" />
 
             <Text style={labelStyle}>{!isTransfer && !isExpense ? "Income name" : "Note"}</Text>
-            <TextInput
-              style={inputStyle}
-              value={note}
-              onChangeText={setNote}
-              placeholder={!isTransfer && !isExpense ? "e.g. Bonus, refund, or side job" : "What was it for?"}
-              placeholderTextColor={c.mutedForeground}
-            />
+            <View style={[styles.noteField, { backgroundColor: c.card, borderColor: c.border }]}>
+              <View style={styles.merchant}>
+                {!isTransfer && (
+                  <MerchantBadge transaction name={merchant} category={isExpense ? category : "Income"} size={34}
+                    kind={isExpense ? "expense" : "income"}
+                    logoRef={isExpense ? (selectedDebt?.merchant_logo_ref ?? matchedBill?.merchant_logo_ref) : undefined}
+                    fallbackIcon="shopping-bag" />
+                )}
+                <View style={styles.noteCopy}>
+                  {showMerchantName && <Text style={[styles.merchantName, { color: c.foreground }]}>{merchantName}</Text>}
+                  <TextInput
+                    accessibilityLabel={!isTransfer && !isExpense ? "Income name" : "Note"}
+                    style={[styles.note, { color: showMerchantName ? c.mutedForeground : c.foreground },
+                      Platform.OS === "web" && { height: noteHeight }]}
+                    value={note}
+                    onChangeText={setNote}
+                    multiline
+                    scrollEnabled={false}
+                    onContentSizeChange={Platform.OS === "web" ? e => setNoteHeight(Math.max(46, Math.ceil(e.nativeEvent.contentSize.height))) : undefined}
+                    placeholder={!isTransfer && !isExpense ? "e.g. Bonus, refund, or side job" : "What was it for?"}
+                    placeholderTextColor={c.mutedForeground}
+                  />
+                </View>
+              </View>
+              {sourceAccountLocked && !!originalDescription && !unchanged && <>
+                <Pressable accessibilityRole="button" accessibilityLabel="Original description"
+                  accessibilityState={{ expanded: showOriginal }} aria-expanded={showOriginal}
+                  onPress={() => setShowOriginal(previous => !previous)} style={styles.originalButton}>
+                  <Text style={[styles.originalLabel, { color: c.mutedForeground }]}>Original description</Text>
+                  <Feather name={showOriginal ? "chevron-up" : "chevron-down"} size={16} color={c.mutedForeground} />
+                </Pressable>
+                {showOriginal && <Text style={[styles.description, { color: c.foreground }]}>{originalDescription}</Text>}
+              </>}
+            </View>
 
             {!isTransfer && isExpense && <>
               <Text style={labelStyle}>Category</Text>
-              <View style={styles.categoryGrid}>
+              {!!suggested && <Pressable accessibilityRole="button" accessibilityLabel={`Use suggested category ${suggested}`}
+                onPress={() => setCategory(suggested)}
+                style={[styles.suggestion, { backgroundColor: c.primary + "12", borderColor: c.primary + "55" }]}>
+                <MerchantBadge category={suggested} size={30} fallbackIcon="tag" />
+                <View style={styles.selectedDebtCopy}>
+                  <Text style={[styles.suggestedName, { color: c.foreground }]}>Use {suggested}</Text>
+                  <Text style={[styles.suggestedHelp, { color: c.mutedForeground }]}>Based on past purchases here</Text>
+                </View>
+                <Feather name="arrow-right" size={17} color={c.primary} />
+              </Pressable>}
+              <View accessibilityRole="radiogroup" accessibilityLabel="Category" style={styles.categoryGrid}>
                 {categories.map(cat => (
                   <Pressable
                     key={cat}
+                    accessibilityRole="radio" accessibilityLabel={`Category ${cat}`}
+                    accessibilityState={{ checked: category === cat }} aria-checked={category === cat}
                     onPress={() => setCategory(cat)}
-                    style={[styles.chip, { backgroundColor: category === cat ? c.primary : c.muted, borderRadius: 8 }]}
+                    style={chipStyle(category === cat)}
                   >
-                    <Text style={[styles.chipText, { color: category === cat ? c.primaryForeground : c.mutedForeground }]}>{cat}</Text>
+                    <MerchantBadge category={cat} size={24} fallbackIcon="tag" />
+                    <Text style={[styles.chipText, { color: category === cat ? selectedInk : c.foreground }]}>{cat}</Text>
+                    {category === cat && <Feather name="check" size={15} color={selectedInk} />}
                   </Pressable>
                 ))}
               </View>
@@ -323,17 +401,24 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
             {!bucketPurchase && creationContext !== "pending_charge" && !isTransfer && isExpense && (activeDebts.length > 0 || selectedDebt) && <>
               <Text style={labelStyle}>Apply Toward Debt (Optional)</Text>
               <Text style={[styles.helpText, { color: c.mutedForeground }]}>Reduces the debt on this date.</Text>
-              <View style={styles.categoryGrid}>
-                <Pressable onPress={() => setLinkedBillId(undefined)} style={[styles.chip, { backgroundColor: !linkedBillId ? c.primary : c.muted, borderRadius: 8 }]}>
-                  <Text style={[styles.chipText, { color: !linkedBillId ? c.primaryForeground : c.mutedForeground }]}>No debt</Text>
+              <View accessibilityRole="radiogroup" accessibilityLabel="Apply toward debt" style={styles.categoryGrid}>
+                <Pressable accessibilityRole="radio" accessibilityLabel="No debt"
+                  accessibilityState={{ checked: !linkedBillId }} aria-checked={!linkedBillId}
+                  onPress={() => setLinkedBillId(undefined)} style={chipStyle(!linkedBillId)}>
+                  <Feather name={linkedBillId ? "minus-circle" : "check-circle"} color={!linkedBillId ? selectedInk : c.mutedForeground} size={18} />
+                  <Text style={[styles.chipText, { color: !linkedBillId ? selectedInk : c.foreground }]}>No debt</Text>
                 </Pressable>
                 {activeDebts.map(debt => (
                   <Pressable
                     key={debt.id}
+                    accessibilityRole="radio" accessibilityLabel={`Apply toward ${debt.name}`}
+                    accessibilityState={{ checked: linkedBillId === debt.id }} aria-checked={linkedBillId === debt.id}
                     onPress={() => { setLinkedBillId(debt.id); setCategory("Debt"); if (!note.trim()) setNote(debt.name); }}
-                    style={[styles.chip, { backgroundColor: linkedBillId === debt.id ? c.primary : c.muted, borderRadius: 8 }]}
+                    style={chipStyle(linkedBillId === debt.id)}
                   >
-                    <Text style={[styles.chipText, { color: linkedBillId === debt.id ? c.primaryForeground : c.mutedForeground }]}>{debt.name} · ${debt.balance.toFixed(2)}</Text>
+                    <MerchantBadge name={debt.name} kind="debt" logoRef={debt.merchant_logo_ref} size={26} />
+                    <Text style={[styles.chipText, { color: linkedBillId === debt.id ? selectedInk : c.foreground }]}>{debt.name} · {formatDebtBalance(debt.balance)}</Text>
+                    {linkedBillId === debt.id && <Feather name="check" size={15} color={selectedInk} />}
                   </Pressable>
                 ))}
               </View>
@@ -342,14 +427,12 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
                   accessibilityLabel={`Selected debt ${selectedDebt.name}`}
                   style={[styles.selectedDebt, { backgroundColor: c.primary + "12", borderColor: c.primary + "48" }]}
                 >
-                  <View style={[styles.selectedDebtIcon, { backgroundColor: c.primary + "22" }]}>
-                    <Feather name="check-circle" size={16} color={c.primary} />
-                  </View>
+                  <MerchantBadge name={selectedDebt.name} kind="debt" logoRef={selectedDebt.merchant_logo_ref} size={32} />
                   <View style={styles.selectedDebtCopy}>
                     <Text style={[styles.selectedDebtLabel, { color: c.primary }]}>Selected debt</Text>
-                    <Text style={[styles.selectedDebtName, { color: c.foreground }]} numberOfLines={1}>{selectedDebt.name}</Text>
+                    <Text style={[styles.selectedDebtName, { color: c.foreground }]}>{selectedDebt.name}</Text>
+                    <Text style={[styles.selectedDebtBalance, { color: c.mutedForeground }]}>{formatDebtBalance(selectedDebt.balance)} balance</Text>
                   </View>
-                  <Text style={[styles.selectedDebtBalance, { color: c.mutedForeground }]}>${Number(selectedDebt.balance).toFixed(2)} balance</Text>
                 </View>
               ) : null}
             </>}
@@ -404,11 +487,14 @@ export function AddTransactionModal({ visible, onClose, onSave, onDelete, onDele
   );
 }
 
+// Long household labels and bank descriptors can be a single word.
+const wrapLabel = Platform.OS === "web" ? { overflowWrap: "anywhere" as const } : {};
+
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.6)" },
-  container: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: "90%" },
+  container: { borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 16, paddingVertical: 14, maxHeight: "92%" },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
-  title: { fontSize: 20, fontFamily: "Inter_700Bold" },
+  title: { flexShrink: 1, fontSize: 20, fontFamily: "Inter_700Bold" },
   pendingContext: { minHeight: 58, borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 12, flexDirection: "row", alignItems: "flex-start", gap: 10 },
   pendingContextText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
   typeToggle: { flexDirection: "row", padding: 4, gap: 4, marginBottom: 4 },
@@ -417,17 +503,27 @@ const styles = StyleSheet.create({
   label: { fontSize: 12, fontFamily: "Inter_500Medium", marginBottom: 6, marginTop: 14, textTransform: "uppercase", letterSpacing: 0.5 },
   input: { height: 48, borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, fontSize: 16, fontFamily: "Inter_400Regular" },
   helpText: { fontSize: 11, lineHeight: 16, marginBottom: 5 },
+  noteField: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 12 },
+  merchant: { flexDirection: "row", alignItems: "center", gap: 10 },
+  noteCopy: { flex: 1, minWidth: 0 },
+  merchantName: { ...wrapLabel, minWidth: 0, paddingTop: 10, fontSize: 16, fontFamily: "Inter_700Bold" },
+  note: { minHeight: 46, paddingVertical: 11, fontSize: 16, lineHeight: 22, fontFamily: "Inter_400Regular" },
+  originalButton: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40 },
+  originalLabel: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  description: { ...wrapLabel, minWidth: 0, fontSize: 14, lineHeight: 20, paddingBottom: 10, fontFamily: "Inter_400Regular" },
+  suggestion: { flexDirection: "row", alignItems: "center", gap: 9, padding: 10, borderWidth: 1, borderRadius: 14, marginBottom: 6 },
+  suggestedName: { ...wrapLabel, minWidth: 0, fontSize: 14, fontFamily: "Inter_700Bold" },
+  suggestedHelp: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium" },
   categoryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
-  chip: { maxWidth: "100%", minWidth: 0, paddingHorizontal: 12, paddingVertical: 8 },
-  chipText: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_500Medium" },
+  chip: { maxWidth: "100%", minWidth: 0, minHeight: 44, paddingHorizontal: 9, paddingVertical: 7, borderWidth: 1, borderRadius: 14, flexDirection: "row", alignItems: "center", gap: 6 },
+  chipText: { ...wrapLabel, minWidth: 0, flexShrink: 1, fontSize: 13, fontFamily: "Inter_500Medium" },
   deleteBtn:     { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 48, borderWidth: 1, borderRadius: 12, marginTop: 20 },
   deleteBtnText: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
   saveBtn: { height: 52, alignItems: "center", justifyContent: "center", marginTop: 12, marginBottom: 24 },
   saveBtnText: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   selectedDebt: { minHeight: 58, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginTop: 10, flexDirection: "row", alignItems: "center", gap: 10 },
-  selectedDebtIcon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   selectedDebtCopy: { flex: 1, minWidth: 0 },
   selectedDebtLabel: { fontSize: 10, fontFamily: "Inter_700Bold", textTransform: "uppercase", letterSpacing: 0.45 },
-  selectedDebtName: { fontSize: 14, fontFamily: "Inter_700Bold", marginTop: 2 },
-  selectedDebtBalance: { fontSize: 11, fontFamily: "Inter_600SemiBold", textAlign: "right" },
+  selectedDebtName: { ...wrapLabel, minWidth: 0, fontSize: 14, fontFamily: "Inter_700Bold", marginTop: 2 },
+  selectedDebtBalance: { ...wrapLabel, minWidth: 0, fontSize: 13, fontFamily: "Inter_600SemiBold", marginTop: 4 },
 });

@@ -5,12 +5,13 @@ import React, { useState } from "react";
 import { Platform, ScrollView, StyleSheet, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 
 /** Full calendar text. Large values scroll locally instead of losing digits or shrinking. */
-export function CalendarAmountLabel({ label, accessibilityLabel, textStyle, style, inline = false }: {
+export function CalendarAmountLabel({ label, accessibilityLabel, textStyle, style, inline = false, singleRow = false }: {
   label: string;
   accessibilityLabel?: string;
   textStyle?: StyleProp<TextStyle>;
   style?: StyleProp<ViewStyle>;
   inline?: boolean;
+  singleRow?: boolean;
 }) {
   const c = useColors();
   const { hidden } = useMoneyPrivacy();
@@ -20,7 +21,9 @@ export function CalendarAmountLabel({ label, accessibilityLabel, textStyle, styl
   const overflowing = !hidden && viewportWidth > 0 && contentWidth > viewportWidth + .5;
 
   // RN Web disables touch gestures on a disabled scroller, even when its text fits.
-  return <View accessibilityLabel={accessibilityLabel} style={[styles.container, inline && styles.inline, style]}>
+  return <View
+    onLayout={event => setViewportWidth(event.nativeEvent.layout.width)}
+    accessibilityLabel={accessibilityLabel} style={[styles.container, inline && styles.inline, singleRow && styles.singleRow, style]}>
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
@@ -29,13 +32,12 @@ export function CalendarAmountLabel({ label, accessibilityLabel, textStyle, styl
       focusable={overflowing}
       accessibilityLabel={overflowing ? "Scroll full calendar amount" : "Calendar amount"}
       accessibilityHint={overflowing ? "Swipe horizontally or use the left and right arrow keys to read the full amount." : undefined}
-      onLayout={event => setViewportWidth(event.nativeEvent.layout.width)}
       onContentSizeChange={width => setContentWidth(width)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPointerDown={event => { if (overflowing) event.stopPropagation(); }}
       onTouchStart={event => { if (overflowing) event.stopPropagation(); }}
-      style={[styles.scroll, focused && overflowing && { borderBottomWidth: 1, borderBottomColor: c.primary }]}
+      style={[styles.scroll, singleRow && styles.flex, focused && overflowing && { borderBottomWidth: 1, borderBottomColor: c.primary }]}
       contentContainerStyle={styles.content}
     >
       <Text sensitive style={[styles.text, textStyle, styles.fullText]}>{label}</Text>
@@ -46,6 +48,8 @@ export function CalendarAmountLabel({ label, accessibilityLabel, textStyle, styl
 
 const styles = StyleSheet.create({
   container: { width: "100%", minWidth: 0, maxWidth: "100%", flexShrink: 1 },
+  singleRow: { flexDirection: "row", alignItems: "center" },
+  flex: { width: "100%", flexGrow: 1, flexShrink: 1 },
   inline: { width: "48%", alignSelf: "center" },
   scroll: { flexGrow: 0, minWidth: 0, maxWidth: "100%" },
   content: { minWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center" },
