@@ -101,6 +101,7 @@ function dateOnlyDistanceDays(left: string, right: string) {
 }
 
 type ReviewCenterProps = {
+  desktop?: boolean;
   matchingPeriod?: BudgetMatchingPeriod;
   matchingAccountFilter?: BudgetMatchingAccount;
   viewMode?: "review" | "buckets";
@@ -122,7 +123,7 @@ type BucketClosePrompt = {
   fromReview?: boolean;
 };
 
-export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, viewMode = "review", closeBucketId, closeBucketScope, closeBucketRequest, onCloseBucketRequestHandled, focusTransactionId, initialFilter = "all", onManageBuckets, onBucketOverlayChange, subscriptionBillLinks = EMPTY_SUBSCRIPTION_BILL_LINKS }: ReviewCenterProps = {}) {
+export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountFilter = null, viewMode = "review", closeBucketId, closeBucketScope, closeBucketRequest, onCloseBucketRequestHandled, focusTransactionId, initialFilter = "all", onManageBuckets, onBucketOverlayChange, subscriptionBillLinks = EMPTY_SUBSCRIPTION_BILL_LINKS }: ReviewCenterProps = {}) {
   const { alert: privacyAlert, formError: privacyFormError } = usePrivacyAlerts();
 
   const c = useColors();
@@ -1047,7 +1048,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   const bucketMonthText = String(bucketMonth + 1).padStart(2, "0");
   const bucketMonthLastDay = String(new Date(bucketYear, bucketMonth + 1, 0).getDate()).padStart(2, "0");
 
-  return (
+  const controls = (
     <>
       {!bucketsOnly && !matchingPeriod ? <AccountForecastPicker value={reviewAccountRef} onChange={setReviewAccountRef} includeHousehold label="Review account" /> : null}
       {!bucketsOnly ? <>
@@ -1111,7 +1112,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
           {bucketMessage ? <Text style={[styles.bucketMessage, { color: c.success, backgroundColor: c.success + "12" }]}>{bucketMessage}</Text> : null}
           {bucketManagerExpanded ? <>
           {bucketsOnly && canEditHousehold ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Create spending bucket" disabled={saving} onPress={() => setCreatingBucket(true)} style={[styles.bucketButton, { minHeight: 44, backgroundColor: c.primary + "12", borderColor: c.primary + "55" }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Create spending bucket" disabled={saving} onPress={() => setCreatingBucket(true)} style={[styles.bucketButton, { minHeight: 44, backgroundColor: c.primary + "12", borderColor: c.primary + "55" }, desktop && { alignSelf: "flex-start", paddingHorizontal: 18, marginTop: 12 }]}>
               <Feather name="plus-circle" size={18} color={c.primary} />
               <Text style={[styles.optionTitle, { color: c.primary }]}>Create bucket</Text>
             </Pressable>
@@ -1122,12 +1123,17 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
               <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>{canEditHousehold ? "Create a bucket for a planned purchase, trip, or event." : "A household editor can create a spending bucket."}</Text>
             </View>
           ) : null}
-          {spendingBuckets.map((goal, index) => {
+          {layoutBuckets(desktop && bucketsOnly, spendingBuckets.map((goal, index) => {
             const summary = bucketAvailability(goal, reviewBuckets.allHolds);
             const reserved = summary.held > 0;
             const routed = routedBucketIds.has(goal.id);
             return (
-              <View key={goal.id} style={[styles.bucketRow, index > 0 && { borderTopWidth: 1, borderTopColor: c.border }]}>
+              <View key={goal.id} style={[
+                styles.bucketRow,
+                desktop && bucketsOnly
+                  ? [styles.bucketTile, { borderColor: c.border, backgroundColor: c.primary + "08" }]
+                  : index > 0 && { borderTopWidth: 1, borderTopColor: c.border },
+              ]}>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Open ${goal.name} bucket`} disabled={saving} onPress={() => setSelectedBucketId(goal.id)} style={[styles.optionCopy, { minHeight: 44, justifyContent: "center" }]}>
                   <View style={styles.bucketNameRow}>
                     <BucketThumbnail goalId={goal.id} name={goal.name} size={32} />
@@ -1189,7 +1195,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
                 </View> : null}
               </View>
             );
-          })}
+          }))}
           {archivedBuckets.length ? (
             <View style={[styles.archivedSection, { borderTopColor: c.border }]}>
               <Pressable
@@ -1239,6 +1245,11 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
         </View>
       ) : null}
 
+    </>
+  );
+
+  const reviewPanel = (
+    <>
       {!bucketsOnly ? <>
       {lastCompleted ? (
         <View style={[styles.undoCard, { backgroundColor: c.success + "12", borderColor: c.success + "44" }]}>
@@ -1272,7 +1283,7 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
           <Text style={[styles.emptyText, { color: c.mutedForeground }]}>New posted activity will appear here.</Text>
         </View>
       ) : (
-        <View style={[styles.reviewCard, { backgroundColor: c.card, borderColor: c.border }]}>
+        <View style={[styles.reviewCard, { backgroundColor: c.card, borderColor: c.border }, desktop && { marginTop: 0 }]}>
           <View style={styles.progressRow}>
             <Text style={[styles.progressText, { color: c.primary }]}>{position} of {total}</Text>
             <Text style={[styles.progressText, { color: c.mutedForeground }]}>{queue.length} left{skippedIds.length ? ` · ${skippedIds.length} skipped` : ""}</Text>
@@ -1455,6 +1466,20 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
 
       </> : null}
 
+    </>
+  );
+
+  return (
+    <>
+      {desktop && !bucketsOnly ? (
+        <View style={styles.desktopGrid}>
+          <View style={[styles.desktopControls, { backgroundColor: c.card, borderColor: c.border }]}>
+            {controls}
+          </View>
+          <View style={styles.desktopQueue}>{reviewPanel}</View>
+        </View>
+      ) : <>{controls}{reviewPanel}</>}
+
       <UnplannedChargeModal
         visible={unplannedChargeVisible && !!current}
         transaction={current}
@@ -1626,7 +1651,16 @@ export function ReviewCenter({ matchingPeriod, matchingAccountFilter = null, vie
   );
 }
 
+function layoutBuckets(desktop: boolean, rows: React.ReactNode) {
+  return desktop ? <View style={styles.bucketGrid}>{rows}</View> : rows;
+}
+
 const styles = StyleSheet.create({
+  desktopGrid: { flexDirection: "row", gap: 18, alignItems: "flex-start", flexWrap: "wrap" },
+  desktopControls: { flexGrow: 1, flexBasis: 322, maxWidth: 430, padding: 15, borderWidth: 1, borderRadius: 16 },
+  desktopQueue: { flexGrow: 3, flexBasis: 380, minWidth: 0 },
+  bucketGrid: { flexDirection: "row", flexWrap: "wrap", gap: 14, marginTop: 15 },
+  bucketTile: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, flexBasis: 322, flexGrow: 1, minWidth: 0 },
   heroIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   filterRow: { flexDirection: "row", gap: 8, marginTop: 10 },
   filterButton: { flex: 1, minHeight: 40, borderWidth: 1, borderRadius: 13, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },

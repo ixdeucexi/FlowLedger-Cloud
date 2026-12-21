@@ -65,7 +65,7 @@ export function ZeroBudgetPlan(p: PlanProps) {
   const scroll = useRef<ScrollView>(null);
   const contentY = useRef(0);
   const categoriesY = useRef(0);
-  const [wide, setWide] = useState(desktop && width >= 1120);
+  const [wide, setWide] = useState(desktop);
   const [panel, setPanel] = useState<Panel>(null);
   const [filter, setFilter] = useState<BudgetFilter>("all");
   const [search, setSearch] = useState<string | null>(null);
@@ -130,30 +130,30 @@ export function ZeroBudgetPlan(p: PlanProps) {
           : p.message;
   const leftLabel =
     leftToAssign < 0 ? "Over income by " + money(-leftToAssign) : money(leftToAssign) + " left to budget";
-  const titleSize = width < 365 ? 22 : desktop ? 33 : 27;
-  const padding = width < 370 ? 12 : wide ? 28 : 16;
+  const titleSize = width < 365 ? 22 : 27;
+  const padding = desktop ? 24 : width < 370 ? 12 : wide ? 28 : 16;
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === "ios" ? "padding" : undefined}
-      style={{ flex: 1, backgroundColor: c.background, paddingTop: desktop ? 8 : insets.top }}
+      style={{ flex: 1, backgroundColor: c.background, paddingTop: desktop ? 12 : insets.top }}
     >
       <PremiumBackdrop variant="green" />
       <ScrollView
         ref={scroll}
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
-        onLayout={(e) => setWide(e.nativeEvent.layout.width >= 835)}
+        onLayout={(e) => setWide(desktop || e.nativeEvent.layout.width >= 835)}
         contentContainerStyle={[
           s.page,
           {
-            maxWidth: wide ? 1160 : 680,
+            maxWidth: desktop ? 1800 : wide ? 1160 : 680,
             paddingHorizontal: padding,
             paddingBottom: p.ready && count && !p.viewer ? 20 : bottom + 24,
           },
         ]}
       >
-        <View style={s.header}>
+        <View style={[s.header, desktop && s.toolbar]}>
           {!p.embedded && (
             <Pressable
               accessibilityRole="button"
@@ -172,7 +172,19 @@ export function ZeroBudgetPlan(p: PlanProps) {
                 Zero Budget
               </Text>
             )}
+            {desktop && <Text style={[s.note, { color: c.mutedForeground }]}>Assign your income and track spending by category.</Text>}
           </View>
+          {desktop && !p.viewer && (
+            <Pressable
+              accessibilityRole="button"
+              disabled={!p.canEdit}
+              onPress={() => setPanel("destination")}
+              style={({ pressed }) => [s.guide, s.toolButton, { backgroundColor: c.primary, borderColor: c.primary, opacity: !p.canEdit ? 0.5 : pressed ? 0.7 : 1 }]}
+            >
+              <Feather name="repeat" size={15} color={c.primaryForeground} />
+              <Text style={[s.guideText, { color: c.primaryForeground }]}>Move money</Text>
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="How Zero Budget works"
@@ -181,6 +193,7 @@ export function ZeroBudgetPlan(p: PlanProps) {
             onPress={() => setPanel("guide")}
             style={({ pressed }) => [
               s.guide,
+              desktop && s.toolButton,
               { backgroundColor: c.card, borderColor: c.border, opacity: !p.ready ? 0.45 : pressed ? 0.6 : 1 },
             ]}
           >
@@ -195,6 +208,7 @@ export function ZeroBudgetPlan(p: PlanProps) {
               onPress={() => setPanel("options")}
               style={({ pressed }) => [
                 s.icon,
+                desktop && s.toolButton,
                 {
                   borderWidth: 1,
                   backgroundColor: c.card,
@@ -234,9 +248,9 @@ export function ZeroBudgetPlan(p: PlanProps) {
             onLayout={(e) => {
               contentY.current = e.nativeEvent.layout.y;
             }}
-            style={{ flexDirection: wide ? "row" : "column", alignItems: "flex-start", gap: wide ? 22 : 15 }}
+            style={{ flexDirection: desktop ? "row-reverse" : wide ? "row" : "column", alignItems: "flex-start", gap: desktop ? 18 : wide ? 22 : 15 }}
           >
-            <View style={{ width: wide ? "40%" : "100%", gap: 12 }}>
+            <View style={desktop ? s.summaryRail : { width: wide ? "40%" : "100%", gap: 12 }}>
               <MonthlyOverview
                 summary={p.summary}
                 month={p.month}
@@ -305,6 +319,7 @@ export function ZeroBudgetPlan(p: PlanProps) {
               style={wide ? s.flex : { width: "100%" }}
             >
               <BudgetCategories
+                desktop={desktop}
                 rows={p.rows}
                 amounts={p.amounts}
                 filter={filter}
@@ -467,6 +482,9 @@ export function ZeroBudgetPlan(p: PlanProps) {
 }
 
 const s = StyleSheet.create({
+  toolbar: { marginBottom: 4 },
+  toolButton: { borderRadius: 11, minHeight: 40, height: 40 },
+  summaryRail: { width: "35%", minWidth: 286, maxWidth: 428, gap: 12 },
   page: { width: "100%", alignSelf: "center", paddingTop: 10, gap: 14 },
   header: { flexDirection: "row", alignItems: "center", gap: 8 },
   title: { letterSpacing: -0.8, fontFamily: "Inter_800ExtraBold" },

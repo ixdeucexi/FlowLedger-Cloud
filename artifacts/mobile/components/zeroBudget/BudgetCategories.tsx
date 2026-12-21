@@ -14,6 +14,7 @@ import type { CategoryPlanRow } from "@/lib/categoryPlanning";
 import { type BudgetFilter, money, visibleBudgetRows } from "./presentation";
 
 interface CategoryProps {
+  desktop?: boolean;
   rows: CategoryPlanRow[];
   amounts: Readonly<Record<string, number>>;
   filter: BudgetFilter;
@@ -34,6 +35,7 @@ const filters = [
 ] as const;
 
 export function BudgetCategories({
+  desktop = false,
   rows,
   amounts,
   filter,
@@ -55,24 +57,40 @@ export function BudgetCategories({
       : filter === "watch"
         ? "These categories have used about 85% or more."
         : canEdit
-          ? "Tap a category to set its amount or move money."
+          ? desktop ? "Select a category to edit its budget." : "Tap a category to set its amount or move money."
           : "See how much you’ve spent in each category.";
   return (
-    <View style={[s.panel, { backgroundColor: c.card, borderColor: c.border }]}>
+    <View style={[s.panel, desktop && s.desktopPanel, { backgroundColor: c.card, borderColor: c.border }]}>
       <View style={s.heading}>
         <Text accessibilityRole="header" style={[s.headingText, { color: c.foreground }]}>
           Categories
         </Text>
-        <Pressable
+        {desktop ? (
+          <View style={[s.searchBox, { borderColor: c.border, backgroundColor: c.background }]}>
+            <Feather name="search" size={15} color={c.mutedForeground} />
+            <TextInput
+              accessibilityLabel="Find a category"
+              autoCorrect={false}
+              value={search ?? ""}
+              onChangeText={onSearch}
+              placeholder="Find a category"
+              placeholderTextColor={c.mutedForeground}
+              style={[s.searchField, { color: c.foreground }]}
+            />
+            {!!search && <Pressable accessibilityRole="button" accessibilityLabel="Clear category search" onPress={() => onSearch(null)}>
+              <Feather name="x" size={16} color={c.mutedForeground} />
+            </Pressable>}
+          </View>
+        ) : <Pressable
           accessibilityRole="button"
           accessibilityLabel={search == null ? "Search categories" : "Close category search"}
           style={({ pressed }) => [s.searchButton, { backgroundColor: pressed ? c.muted : "transparent" }]}
           onPress={() => onSearch(search == null ? "" : null)}
         >
           <Feather name={search == null ? "search" : "x"} size={20} color={c.foreground} />
-        </Pressable>
+        </Pressable>}
       </View>
-      {search == null ? (
+      {desktop || search == null ? (
         <Text style={[s.hint, { color: c.mutedForeground }]}>{hint}</Text>
       ) : (
         <TextInput
@@ -86,7 +104,7 @@ export function BudgetCategories({
           style={[s.input, { color: c.foreground, backgroundColor: c.muted, borderColor: c.border }]}
         />
       )}
-      <View style={[s.filters, { backgroundColor: c.muted }]}>
+      <View style={[s.filters, desktop && s.desktopFilters, { backgroundColor: c.muted }]}>
         {filters.map(([id, label]) => (
           <Pressable
             key={id}
@@ -95,6 +113,7 @@ export function BudgetCategories({
             onPress={() => onFilter(id)}
             style={({ pressed }) => [
               s.filter,
+              desktop && s.desktopFilter,
               {
                 backgroundColor: filter === id ? c.primary : "transparent",
                 opacity: pressed ? 0.75 : 1,
@@ -107,6 +126,15 @@ export function BudgetCategories({
           </Pressable>
         ))}
       </View>
+      {desktop && !!visible.length && (
+        <View style={[s.columns, s.columnHead, { borderColor: c.border, backgroundColor: c.background }]}>
+          {["Category", "Budget", "Spent", "Remaining"].map((title, index) => (
+            <Text key={title} style={[s.columnTitle, index === 0 ? s.category : index === 3 ? s.actionColumn : s.amountColumn, { color: c.mutedForeground }]}>
+              {title}
+            </Text>
+          ))}
+        </View>
+      )}
       {visible.length === 0 && (
         <View style={s.empty}>
           <Feather name={search ? "search" : "check-circle"} color={teal} size={26} />
@@ -151,6 +179,41 @@ export function BudgetCategories({
                 : "No budget"
               : money(remaining) + " left";
         const detail = empty ? (changed ? "Draft" : "") : money(spent) + " spent of " + money(budgeted);
+        const usage = (budgeted > 0 || spent > 0) && !hidden && (
+          <View style={[s.track, { backgroundColor: c.border }]}>
+            <View style={[s.fill, { backgroundColor: color, width: `${budgeted ? Math.min(100, (spent / budgeted) * 100) : 100}%` }]} />
+          </View>
+        );
+        if (desktop) {
+          return (
+            <Pressable
+              key={category}
+              disabled={!editable}
+              accessibilityRole={editable ? "button" : undefined}
+              accessibilityLabel={editable ? "Edit budget for " + category : undefined}
+              accessibilityHint={editable ? [amount, detail].filter(Boolean).join(". ") : undefined}
+              onPress={() => onEdit(row)}
+              style={({ pressed }) => [s.columns, { borderTopWidth: index ? 1 : 0, borderColor: c.border, backgroundColor: pressed ? c.muted : "transparent" }]}
+            >
+              <View style={[s.category, s.categoryCell]}>
+                <MerchantBadge category={category} name={category} size={32} fallbackIcon="tag" fallbackBackground="#ede8ff" fallbackColor="#6b50ad" />
+                <View style={s.rowContent}>
+                  <Text style={[s.cellText, { color: c.foreground }]}>{category}</Text>
+                  {historical || changed ? <Text style={[s.tag, { color: historical ? c.mutedForeground : teal }]}>{historical ? "Past category" : "Draft"}</Text> : null}
+                  {usage}
+                </View>
+              </View>
+              <Text style={[s.amountColumn, s.cellText, { color: c.foreground }]}>{empty ? "—" : money(budgeted)}</Text>
+              <Text style={[s.amountColumn, s.cellText, { color: c.mutedForeground }]}>{empty ? "—" : money(spent)}</Text>
+              <View style={[s.actionColumn, s.actionCell]}>
+                <Text style={[s.cellText, { flexShrink: 1, textAlign: "right", color: empty && !editable ? c.mutedForeground : color }]}>
+                  {empty || status === "over" ? amount : money(remaining)}
+                </Text>
+                {editable && <Feather name="chevron-right" size={14} color={c.mutedForeground} />}
+              </View>
+            </Pressable>
+          );
+        }
         return (
           <Pressable
             key={category}
@@ -181,19 +244,7 @@ export function BudgetCategories({
                 <Text style={[s.name, { color: c.foreground }]}>{category}</Text>
                 <Text style={[s.value, { color: empty && !editable ? c.mutedForeground : color }]}>{amount}</Text>
               </View>
-              {(budgeted > 0 || spent > 0) && !hidden && (
-                <View style={[s.track, { backgroundColor: c.border }]}>
-                  <View
-                    style={[
-                      s.fill,
-                      {
-                        backgroundColor: color,
-                        width: `${budgeted ? Math.min(100, (spent / budgeted) * 100) : 100}%`,
-                      },
-                    ]}
-                  />
-                </View>
-              )}
+              {usage}
               {detail || historical ? (
                 <View style={s.line}>
                   {!!detail && <Text style={[s.meta, { color: c.mutedForeground }]}>{detail}</Text>}
@@ -214,6 +265,20 @@ export function BudgetCategories({
 }
 
 const s = StyleSheet.create({
+  desktopPanel: { paddingTop: 15, borderRadius: 16, overflow: "hidden" },
+  searchBox: { width: "45%", maxWidth: 256, marginRight: 10, flexDirection: "row", alignItems: "center", paddingHorizontal: 11, gap: 7, borderWidth: 1, borderRadius: 10 },
+  searchField: { flex: 1, minWidth: 0, minHeight: 36, fontFamily: "Inter_500Medium", fontSize: 13 },
+  desktopFilters: { marginHorizontal: 16, marginBottom: 14, borderRadius: 11, alignSelf: "flex-start" },
+  desktopFilter: { minHeight: 31, borderRadius: 8, paddingHorizontal: 15 },
+  columns: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
+  columnHead: { borderTopWidth: 1, borderBottomWidth: 1, paddingVertical: 10 },
+  columnTitle: { fontFamily: "Inter_600SemiBold", fontSize: 12 },
+  category: { flex: 1.8, minWidth: 0 },
+  categoryCell: { flexDirection: "row", gap: 9, alignItems: "center" },
+  amountColumn: { flex: 1, minWidth: 0, textAlign: "right" },
+  actionColumn: { flex: 1.45, minWidth: 0, textAlign: "right" },
+  actionCell: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 3 },
+  cellText: { fontFamily: "Inter_600SemiBold", fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] },
   panel: { paddingVertical: 7, borderRadius: 22, borderWidth: 1, minWidth: 0 },
   heading: {
     flexDirection: "row",

@@ -19,7 +19,6 @@ import {
   PageHeader,
   PrimaryButton,
   StatusBadge,
-  SummaryMetricCard,
   Toggle,
   desktopPalette as palette,
   desktopTableStyles as table,
@@ -52,9 +51,9 @@ const MONTHS = [
 ];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const CATEGORY_COLORS = [
-  "#6d3bea",
-  "#1570ef",
-  "#039855",
+  "#9e76ef",
+  "#0bb69e",
+  "#538aff",
   "#dc6803",
   "#d92d20",
   "#7f56d9",
@@ -158,7 +157,7 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
       getBillOccurrenceAmount, getPaidAmount, getOverride, now],
   );
   const calendarRows = useMemo(() => {
-    if (billTab !== "Calendar") return [];
+    if (billTab !== "Calendar" && billTab !== "Overview") return [];
     return calendarCursor.month === now.getMonth() && calendarCursor.year === now.getFullYear()
       ? currentRows
       : rowsForMonth(calendarCursor.month, calendarCursor.year);
@@ -177,7 +176,7 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
   );
   const filteredBillRows = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return tableRows.filter((row) =>
+    const filtered = tableRows.filter((row) =>
       (!query ||
         row.bill.name.toLowerCase().includes(query) ||
         row.bill.category.toLowerCase().includes(query)) &&
@@ -185,7 +184,10 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
       (statusFilter === "All Status" || row.status === statusFilter) &&
       (showPaid || !row.isPaid),
     );
-  }, [categoryFilter, search, showPaid, statusFilter, tableRows]);
+    return billTab === "By Category"
+      ? filtered.sort((a, b) => a.bill.category.localeCompare(b.bill.category))
+      : filtered;
+  }, [billTab, categoryFilter, search, showPaid, statusFilter, tableRows]);
 
   const nextCategoryFilter = () => {
     const options = ["All Categories", ...categories];
@@ -227,7 +229,7 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
           <DesktopPage style={styles.pageReset}>
             <PageHeader
               title="Bills"
-              description="Manage your bills and never miss a payment."
+              description={`${MONTHS[now.getMonth()]} ${now.getFullYear()} · Track scheduled bills and upcoming payments.`}
               actions={
                 <>
                   <LogoLibraryButton location="bills" />
@@ -239,7 +241,7 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
               }
             />
             <DataFreshnessLabel compact />
-            <View style={styles.tabs}>
+            <View style={styles.tabs} accessibilityRole="tablist">
               {[
                 "Overview",
                 "All Bills",
@@ -265,42 +267,18 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
                 </Pressable>
               ))}
             </View>
-            <View style={styles.metrics}>
-              <SummaryMetricCard
-                label="Total Monthly Bills"
-                value={money(totalMonthly)}
-                detail={formatCountStatus(new Set(currentRows.map((row) => row.bill.id)).size, "bill")}
-                icon="credit-card"
-              />
-              <SummaryMetricCard
-                label="Due in Next 7 Days"
-                value={money(
-                  dueNextSeven.reduce(
-                    (sum, row) => sum + row.remainingAmount,
-                    0,
-                  ),
-                )}
-                detail={formatCountStatus(dueNextSeven.length, "bill")}
-                icon="calendar"
-                tone="red"
-              />
-              <SummaryMetricCard
-                label="Paid This Month"
-                value={money(paidThisMonth)}
-                detail={formatCountStatus(currentRows.filter((row) => row.isPaid).length, "payment")}
-                icon="check-circle"
-                tone="green"
-              />
-              <SummaryMetricCard
-                label="Remaining This Month"
-                value={money(remainingThisMonth)}
-                detail={formatCountStatus(currentRows.filter((row) => row.remainingAmount > 0).length, "payment")}
-                icon="pie-chart"
-              />
-            </View>
-            <View style={styles.transfersCard}>
-              <TransferPlansShortcut />
-            </View>
+            <DesktopCard style={styles.metrics}>
+              <BillMetric label="Scheduled this month" value={totalMonthly} icon="calendar"
+                detail={formatCountStatus(new Set(currentRows.map((row) => row.bill.id)).size, "bill")} />
+              <BillMetric label="Paid this month" value={paidThisMonth} icon="check-circle" color={palette.green}
+                detail={formatCountStatus(currentRows.filter((row) => row.isPaid).length, "payment")} />
+              <BillMetric label="Remaining this month" value={remainingThisMonth} icon="pie-chart" color={palette.purpleDark}
+                detail={formatCountStatus(currentRows.filter((row) => row.remainingAmount > 0).length, "payment")} />
+              <BillMetric label="Due in next 7 days" icon="clock" color={palette.amber}
+                value={dueNextSeven.reduce((sum, row) => sum + row.remainingAmount, 0)}
+                detail={formatCountStatus(dueNextSeven.length, "payment")} />
+            </DesktopCard>
+            {billTab !== "Overview" ? <TransferPlansShortcut compact /> : null}
             {billTab === "Overview" ||
             billTab === "Upcoming" ||
             billTab === "Calendar" ? (
@@ -320,30 +298,33 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
                     }
                   />
                 ) : null}
-                {billTab === "Calendar" ? (
-                  <BillCalendar
-                    cursor={calendarCursor}
-                    onPrevious={() => setCalendarCursor(
-                      calendarCursor.month === 0
-                        ? { month: 11, year: calendarCursor.year - 1 }
-                        : { month: calendarCursor.month - 1, year: calendarCursor.year },
-                    )}
-                    onNext={() => setCalendarCursor(
-                      calendarCursor.month === 11
-                        ? { month: 0, year: calendarCursor.year + 1 }
-                        : { month: calendarCursor.month + 1, year: calendarCursor.year },
-                    )}
-                    rows={calendarRows}
-                    onOpenDate={(date) =>
-                      router.push({
-                        pathname: "/(tabs)/monthly",
-                        params: {
-                          openDate: date,
-                          openDateAt: String(Date.now()),
-                        },
-                      } as never)
-                    }
-                  />
+                {billTab !== "Upcoming" ? (
+                  <View style={billTab === "Overview" ? styles.calendarSide : styles.calendarFull}>
+                    <BillCalendar
+                      cursor={calendarCursor}
+                      onPrevious={() => setCalendarCursor(
+                        calendarCursor.month === 0
+                          ? { month: 11, year: calendarCursor.year - 1 }
+                          : { month: calendarCursor.month - 1, year: calendarCursor.year },
+                      )}
+                      onNext={() => setCalendarCursor(
+                        calendarCursor.month === 11
+                          ? { month: 0, year: calendarCursor.year + 1 }
+                          : { month: calendarCursor.month + 1, year: calendarCursor.year },
+                      )}
+                      rows={calendarRows}
+                      onOpenDate={(date) =>
+                        router.push({
+                          pathname: "/(tabs)/monthly",
+                          params: {
+                            openDate: date,
+                            openDateAt: String(Date.now()),
+                          },
+                        } as never)
+                      }
+                    />
+                    {billTab === "Overview" ? <TransferPlansShortcut compact /> : null}
+                  </View>
                 ) : null}
               </View>
             ) : null}
@@ -368,6 +349,25 @@ export function DesktopBillsDebtsPage({ isDebt, openBill, overdueAlerts }: {
   );
 }
 
+function BillMetric({ label, detail, value, icon, color = palette.text }: {
+  label: string;
+  detail: string;
+  value: number;
+  icon: React.ComponentProps<typeof Feather>["name"];
+  color?: string;
+}) {
+  return (
+    <View style={styles.metric}>
+      <View style={styles.metricHeader}>
+        <Feather name={icon} size={15} color={color} />
+        <Text style={styles.metricLabel}>{label}</Text>
+      </View>
+      <Text style={[styles.metricValue, { color }]}>{money(value)}</Text>
+      <Text style={styles.rowMuted}>{detail}</Text>
+    </View>
+  );
+}
+
 function UpcomingBills({
   rows,
   onOpen,
@@ -378,7 +378,7 @@ function UpcomingBills({
   onViewAll?: () => void;
 }) {
   return (
-    <DesktopCard style={styles.overviewCard}>
+    <DesktopCard style={styles.upcomingCard}>
       <CardHeader
         title="Upcoming Bills"
         action={
@@ -399,12 +399,13 @@ function UpcomingBills({
           <View style={styles.upcomingTableHeader}>
             <Text style={[styles.upcomingHeaderText, styles.upcomingHeaderBill]}>Bill</Text>
             <Text style={[styles.upcomingHeaderText, styles.upcomingDate]}>Due date</Text>
-            <Text style={[styles.upcomingHeaderText, styles.upcomingAmountColumn]}>Amount</Text>
             <Text style={[styles.upcomingHeaderText, styles.upcomingStatusColumn]}>Status</Text>
+            <Text style={[styles.upcomingHeaderText, styles.upcomingAmountColumn]}>Scheduled</Text>
           </View>
           {rows.map((row) => {
             return (
               <Pressable
+                {...ledgerRowProps}
                 key={`${row.bill.id}-${row.iso}`}
                 onPress={() => onOpen(row.bill)}
                 style={({ pressed }) => [
@@ -424,12 +425,15 @@ function UpcomingBills({
                     {displayDate(row.year, row.month, row.day)}
                   </Text>
                 </View>
-                <Text style={[styles.upcomingAmount, styles.upcomingAmountColumn]}>{money(row.scheduledAmount)}</Text>
                 <View style={styles.upcomingStatusColumn}>
                   <StatusBadge
                     label={row.status}
                     tone={row.isPaid ? "green" : "purple"}
                   />
+                </View>
+                <View style={styles.upcomingAmountColumn}>
+                  <Text style={styles.upcomingAmount}>{money(row.scheduledAmount)}</Text>
+                  {row.isPartial ? <Text style={styles.rowMuted}>{money(row.remainingAmount)} left</Text> : null}
                 </View>
               </Pressable>
             );
@@ -458,6 +462,7 @@ function BillCalendar({
   rows: BillRow[];
   onOpenDate: (date: string) => void;
 }) {
+  const today = useLocalDay();
   const firstDay = new Date(cursor.year, cursor.month, 1).getDay();
   const days = new Date(cursor.year, cursor.month + 1, 0).getDate();
   const entries = useMemo(() => billCalendarEntries(rows), [rows]);
@@ -467,10 +472,10 @@ function BillCalendar({
         title={`${MONTHS[cursor.month]} ${cursor.year}`}
         action={
           <View style={styles.calendarActions}>
-            <Pressable onPress={onPrevious} style={styles.chevron}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous month" onPress={onPrevious} style={styles.chevron}>
               <Feather name="chevron-left" size={16} color={palette.muted} />
             </Pressable>
-            <Pressable onPress={onNext} style={styles.chevron}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Next month" onPress={onNext} style={styles.chevron}>
               <Feather name="chevron-right" size={16} color={palette.muted} />
             </Pressable>
           </View>
@@ -486,16 +491,22 @@ function BillCalendar({
       <View style={styles.calendarGrid}>
         {Array.from({ length: 42 }, (_, index) => {
           const day = index - firstDay + 1;
+          const isToday = isoDate(cursor.year, cursor.month, day) === today;
           const entry = day >= 1 && day <= days ? entries.get(day) : undefined;
           return (
             <Pressable
               key={index}
+              {...ledgerRowProps}
+              accessibilityLabel={day >= 1 && day <= days
+                ? `Open forecast for ${displayDate(cursor.year, cursor.month, day)}${entry ? ", " + money(entry.amount) : ""}`
+                : undefined}
               disabled={day < 1 || day > days}
               onPress={() =>
                 onOpenDate(isoDate(cursor.year, cursor.month, day))
               }
               style={({ pressed }) => [
                 styles.calendarCell,
+                isToday && styles.calendarToday,
                 pressed && styles.pressed,
               ]}
             >
@@ -585,19 +596,20 @@ function BillsTable({
         rows.map((row) => {
           return (
             <Pressable
+              {...ledgerRowProps}
               key={`${row.bill.id}-${row.iso}`}
               onPress={() => onOpen(row.bill)}
-              style={({ pressed }) => [table.row, pressed && styles.pressed]}
+              style={({ pressed }) => [table.row, styles.ledgerRow, pressed && styles.pressed]}
             >
               <View style={[styles.colBill, styles.merchantCell]}>
                 <MerchantBadge logoRef={row.bill.merchant_logo_ref} name={row.bill.name} category={row.bill.category} kind="bill" size={30} />
                 <View style={styles.merchantCopy}>
                   <Text style={table.cellStrong}>{row.bill.name}</Text>
-                  <Text style={styles.rowMuted}>{row.bill.category}</Text>
+                  {row.isPartial ? <Text style={styles.rowMuted}>{money(row.remainingAmount)} left</Text> : null}
                 </View>
               </View>
               <View style={styles.colCategory}>
-                <StatusBadge label={row.bill.category} tone="green" />
+                <StatusBadge label={row.bill.category} tone="gray" truncate />
               </View>
               <Text style={[table.cellText, styles.colDate]}>
                 {displayDate(row.year, row.month, row.day)}
@@ -706,27 +718,21 @@ function DebtsDesktop({
       <View>
         <PageHeader
           title="Debts"
-          description={`${active.length} debt${active.length === 1 ? "" : "s"} · $${total.toLocaleString(undefined, { maximumFractionDigits: 0 })} total`}
+          description="Track balances, required payments and your snowball order."
           actions={<PrimaryButton label="Add Debt" onPress={onAdd} />}
         />
         <DataFreshnessLabel compact />
       </View>
       <View style={styles.debtOverviewRow}>
         <DesktopCard nativeID="guided-tour-bills" style={styles.debtOverviewCard}>
-          <CardHeader
-            title="Debt Payoff Progress"
-            action={
-              <Pressable onPress={onPlan}>
-                <Text style={styles.textLink}>Open Debt Payoff Planner</Text>
-              </Pressable>
-            }
-          />
+          <CardHeader title="Debt Payoff Progress" />
           <View style={styles.progressBody}>
             <View style={styles.progressCopy}>
-              <Text style={styles.progressTitle}>
-                Pay off your smallest debt first.
-              </Text>
-              <Text style={styles.progressPercent}>{progress}% complete</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.progressTitle}>Total outstanding</Text>
+                <Text style={styles.metricValue}>{money(total)}</Text>
+              </View>
+              <StatusBadge label={`${progress}% of debts paid off`} tone="green" />
             </View>
             <View style={styles.progressTrack}>
               <View
@@ -740,10 +746,15 @@ function DebtsDesktop({
               <Text style={styles.rowMuted}>{completedCount} paid off</Text>
               <Text style={styles.rowMuted}>{active.length} remaining</Text>
             </View>
+            <Pressable {...ledgerRowProps} onPress={onPlan} style={styles.plannerLink}>
+              <Feather name="target" size={16} color={palette.purpleDark} />
+              <Text style={[styles.textLink, { flex: 1 }]}>Open Debt Payoff Planner</Text>
+              <Feather name="arrow-right" size={16} color={palette.purpleDark} />
+            </Pressable>
           </View>
         </DesktopCard>
         <DesktopCard style={styles.debtOverviewCard}>
-          <CardHeader title="Debt Breakdown" />
+          <CardHeader title="Balances by category" />
           <View style={styles.breakdownBody}>
             <View style={styles.breakdownBar}>
               {categories.map((item) => (
@@ -756,7 +767,8 @@ function DebtsDesktop({
                 />
               ))}
             </View>
-            {categories.slice(0, 5).map((item) => (
+            {!categories.length ? <Text style={styles.rowMuted}>No outstanding balances</Text> : null}
+            {categories.map((item) => (
               <View key={item.category} style={styles.breakdownRow}>
                 <View
                   style={[styles.legendDot, { backgroundColor: item.color }]}
@@ -780,25 +792,21 @@ function DebtsDesktop({
             onChangeText={onSearch}
             placeholder="Search debts..."
           />
-          <FilterButton
-            label={
-              sort === "snowball"
-                ? "Snowball order"
-                : sort === "balance"
-                  ? "Smallest debt balance"
-                  : "Highest interest"
-            }
-            onPress={() =>
-              onSort(
-                sort === "snowball"
-                  ? "balance"
-                  : sort === "balance"
-                    ? "interest"
-                    : "snowball",
-              )
-            }
-            active={sort !== "snowball"}
-          />
+          <View style={styles.sortBar}>
+            {(["snowball", "balance", "interest"] as const).map((option) => (
+              <Pressable
+                key={option}
+                accessibilityRole="button"
+                accessibilityState={{ selected: sort === option }}
+                onPress={() => onSort(option)}
+                style={[styles.sortOption, sort === option && styles.sortSelected]}
+              >
+                <Text style={[styles.tabText, sort === option && styles.tabTextActive]}>
+                  {option === "snowball" ? "Snowball order" : option === "balance" ? "Smallest debt" : "Highest APR"}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
         <View style={table.header}>
           <Text style={[table.headerText, styles.debtColName]}>Debt</Text>
@@ -807,14 +815,14 @@ function DebtsDesktop({
           </Text>
           <Text style={[table.headerText, styles.debtColBalance]}>Balance</Text>
           <Text style={[table.headerText, styles.debtColApr]}>
-            Interest Rate
+            APR
           </Text>
           <Text style={[table.headerText, styles.debtColMinimum]}>
             {datedPlan ? "Forecast Payment" : "Required Payment"}
           </Text>
           <Text style={[table.headerText, styles.debtColDue]}>Due Date</Text>
           <Text style={[table.headerText, styles.debtColStatus]}>
-            Snowball Status
+            Snowball
           </Text>
         </View>
         {filtered.length ? (
@@ -833,9 +841,10 @@ function DebtsDesktop({
             const forecastExtra = forecastExtraByDebtId.get(bill.id) ?? 0;
             return (
               <Pressable
+                {...ledgerRowProps}
                 key={bill.id}
                 onPress={() => onOpen(bill)}
-                style={({ pressed }) => [table.row, pressed && styles.pressed]}
+                style={({ pressed }) => [table.row, styles.ledgerRow, pressed && styles.pressed]}
               >
                 <View style={[styles.debtColName, styles.merchantCell]}>
                   <MerchantBadge logoRef={bill.merchant_logo_ref} name={bill.name} category={bill.category} kind="debt" size={30} />
@@ -848,21 +857,10 @@ function DebtsDesktop({
                   </View>
                 </View>
                 <View style={styles.debtColCategory}>
-                  <StatusBadge label={bill.category} tone="gray" />
+                  <StatusBadge label={bill.category} tone="gray" truncate />
                 </View>
                 <View style={styles.debtColBalance}>
                   <Text style={table.cellStrong}>{money(bill.balance)}</Text>
-                  <View style={styles.miniTrack}>
-                    <View
-                      style={[
-                        styles.miniFill,
-                        {
-                          width:
-                            `${Math.max(8, 100 - (position ?? active.length) * (70 / Math.max(1, active.length)))}%` as never,
-                        },
-                      ]}
-                    />
-                  </View>
                 </View>
                 <Text style={[table.cellText, styles.debtColApr]}>
                   {bill.interest_rate.toFixed(2)}%
@@ -888,7 +886,7 @@ function DebtsDesktop({
                       position === 1
                         ? "Smallest"
                         : position
-                          ? `${position}${position === 2 ? "nd" : position === 3 ? "rd" : "th"}`
+                          ? `#${position}`
                           : "Excluded"
                     }
                     tone={position === 1 ? "green" : "purple"}
@@ -909,12 +907,17 @@ function DebtsDesktop({
   );
 }
 
+const ledgerRowProps = { accessibilityRole: "button", dataSet: { ledgerRow: "true" } } as const;
+
 const styles = StyleSheet.create({
-  transfersCard: { width: "100%", minWidth: 0, marginBottom: 20 },
+  ledgerRow: { paddingVertical: 10 },
+  sortBar: { flexDirection: "row", alignItems: "center", gap: 4 },
+  sortOption: { borderRadius: 9, paddingVertical: 10, paddingHorizontal: 12 },
+  sortSelected: { backgroundColor: palette.purpleSoft },
   screen: { flex: 1, backgroundColor: palette.canvas },
   scroll: { flex: 1 },
   scrollContent: { minHeight: "100%" },
-  pageReset: { flex: 0 },
+  pageReset: { flex: 0, gap: 16 },
   tabs: {
     minHeight: 42,
     flexDirection: "row",
@@ -922,8 +925,8 @@ const styles = StyleSheet.create({
     gap: 28,
     borderBottomWidth: 1,
     borderBottomColor: palette.border,
-    marginBottom: 14,
-    paddingHorizontal: 8,
+    paddingHorizontal: 2,
+    marginTop: -14,
   },
   tab: {
     height: 42,
@@ -939,22 +942,31 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   tabTextActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
-  metrics: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginBottom: 14 },
-  billOverviewRow: { marginBottom: 14 },
+  metrics: { flexDirection: "row", paddingVertical: 18, overflow: "hidden" },
+  metric: {
+    flex: 1, minWidth: 0, paddingHorizontal: 17,
+    borderRightWidth: 1, borderRightColor: palette.borderSoft,
+  },
+  metricHeader: { flexDirection: "row", alignItems: "center", gap: 7 },
+  metricLabel: { flexShrink: 1, fontSize: 12, color: palette.textSecondary, fontFamily: "Inter_600SemiBold" },
+  metricValue: { color: palette.text, fontSize: 23, fontFamily: "Inter_700Bold", letterSpacing: -0.6, marginTop: 7, fontVariant: ["tabular-nums"] },
+  billOverviewRow: { flexDirection: "row", flexWrap: "wrap", gap: 16 },
+  upcomingCard: { flex: 1.6, minWidth: 568, overflow: "hidden" },
+  calendarSide: { flex: 1, minWidth: 370, gap: 14 },
+  calendarFull: { width: "100%" },
   overviewCard: { width: "100%", minWidth: 0, overflow: "hidden" },
   textLink: {
     color: palette.purpleDark,
     fontSize: 12,
     fontFamily: "Inter_700Bold",
-    textTransform: "capitalize",
   },
   upcomingRow: {
     minHeight: 62,
     paddingVertical: 7,
     flexDirection: "row",
     alignItems: "center",
-    gap: 16,
-    paddingHorizontal: 20,
+    gap: 10,
+    paddingHorizontal: 16,
     borderBottomWidth: 1,
     borderBottomColor: palette.borderSoft,
   },
@@ -962,8 +974,8 @@ const styles = StyleSheet.create({
     minHeight: 36,
     flexDirection: "row",
     alignItems: "center",
-    gap: 16,
-    paddingHorizontal: 20,
+    gap: 10,
+    paddingHorizontal: 16,
     backgroundColor: palette.surfaceMuted,
     borderBottomWidth: 1,
     borderBottomColor: palette.borderSoft,
@@ -985,15 +997,15 @@ const styles = StyleSheet.create({
   },
   merchantCell: { flexDirection: "row", alignItems: "center", gap: 9 },
   merchantCopy: { flex: 1, minWidth: 0 },
-  upcomingDate: { width: 180, minWidth: 0 },
-  upcomingAmountColumn: { width: 130 },
+  upcomingDate: { flex: 0.6, minWidth: 96 },
+  upcomingAmountColumn: { width: 104, textAlign: "right", alignItems: "flex-end" },
   upcomingAmount: {
     color: palette.text,
     fontSize: 13,
     fontFamily: "Inter_700Bold",
   },
-  upcomingStatusColumn: { width: 110, alignItems: "flex-start" },
-  rowStrong: { color: palette.text, fontSize: 12, fontFamily: "Inter_700Bold" },
+  upcomingStatusColumn: { width: 84, alignItems: "flex-start" },
+  rowStrong: { color: palette.text, fontSize: 13, fontFamily: "Inter_700Bold" },
   rowText: {
     color: palette.textSecondary,
     fontSize: 12,
@@ -1029,13 +1041,15 @@ const styles = StyleSheet.create({
   calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
   calendarCell: {
     width: `${100 / 7}%` as never,
-    height: 41,
+    minHeight: 43,
+    alignItems: "center",
     paddingVertical: 5,
     paddingHorizontal: 1,
     borderRightWidth: 1,
     borderBottomWidth: 1,
     borderColor: palette.borderSoft,
   },
+  calendarToday: { backgroundColor: palette.purpleSoft, borderWidth: 1, borderColor: palette.purple },
   calendarDay: {
     color: palette.textSecondary,
     fontSize: 11,
@@ -1061,7 +1075,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
-    padding: 10,
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    padding: 14,
   },
   colBill: { flex: 1.55, minWidth: 100 },
   colCategory: { flex: 1, minWidth: 80 },
@@ -1069,9 +1085,13 @@ const styles = StyleSheet.create({
   colAmount: { flex: 0.8, minWidth: 70 },
   colFrequency: { flex: 0.9, minWidth: 70 },
   colStatus: { flex: 0.8, minWidth: 70 },
-  debtOverviewRow: { flexDirection: "row", gap: 12, marginBottom: 14 },
+  debtOverviewRow: { flexDirection: "row", gap: 16 },
   debtOverviewCard: { flex: 1, minWidth: 0 },
   progressBody: { padding: 16 },
+  plannerLink: {
+    marginTop: 13, paddingHorizontal: 12, backgroundColor: palette.purpleSoft, borderRadius: 9,
+    minHeight: 38, flexDirection: "row", gap: 9, alignItems: "center",
+  },
   progressCopy: {
     flexDirection: "row",
     alignItems: "center",
@@ -1089,7 +1109,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   progressTrack: {
-    height: 13,
+    height: 9,
     borderRadius: 7,
     backgroundColor: palette.borderSoft,
     overflow: "hidden",
@@ -1106,14 +1126,14 @@ const styles = StyleSheet.create({
   },
   breakdownBody: { padding: 15 },
   breakdownBar: {
-    height: 16,
+    height: 9,
     borderRadius: 8,
     overflow: "hidden",
     flexDirection: "row",
     marginBottom: 10,
   },
   breakdownRow: {
-    minHeight: 23,
+    minHeight: 30,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
@@ -1124,22 +1144,13 @@ const styles = StyleSheet.create({
     color: palette.muted,
     fontSize: 11,
   },
-  debtColName: { flex: 1.5, minWidth: 130 },
-  debtColCategory: { flex: 0.85, minWidth: 72 },
-  debtColBalance: { flex: 1.05, minWidth: 90 },
-  debtColApr: { flex: 0.8, minWidth: 66 },
-  debtColMinimum: { flex: 0.95, minWidth: 80 },
+  debtColName: { flex: 1.65, minWidth: 130, paddingRight: 8 },
+  debtColCategory: { flex: 0.92, minWidth: 76, paddingRight: 8 },
+  debtColBalance: { flex: 1, minWidth: 98, paddingRight: 6 },
+  debtColApr: { flex: 0.72, minWidth: 57 },
+  debtColMinimum: { flex: 1.25, minWidth: 114, paddingRight: 8 },
   debtExtraText: { color: palette.green, fontSize: 11, marginTop: 2 },
-  debtColDue: { flex: 0.95, minWidth: 82 },
-  debtColStatus: { flex: 0.9, minWidth: 76 },
-  miniTrack: {
-    width: 76,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: palette.borderSoft,
-    overflow: "hidden",
-    marginTop: 5,
-  },
-  miniFill: { height: "100%", borderRadius: 2, backgroundColor: palette.green },
+  debtColDue: { flex: 1, minWidth: 93, paddingRight: 6 },
+  debtColStatus: { flex: 1.1, minWidth: 88 },
   pressed: { opacity: 0.68 },
 });

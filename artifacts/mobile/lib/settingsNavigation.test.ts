@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { ModuleKind, transpileModule } from "typescript";
-import { createSettingsRestoreGuard, requestedSettingsSection, restoreSavedSettingsSection, settingsSectionOwnsPathname } from "./settingsNavigation";
+import { createSettingsRestoreGuard, desktopSettingsDestination, requestedSettingsSection, restoreSavedSettingsSection, settingsSectionOwnsPathname } from "./settingsNavigation";
 
 type Section = "overview" | "household" | "money";
 
@@ -137,4 +137,15 @@ test("Back inside the logo library or custom color draft keeps Appearance open",
   browser.location.pathname = "/monthly";
   dismiss();
   assert.equal(opened.length, 2, "The old section callback never edits a different route");
+});
+
+
+test("desktop navigation follows the open section when a settings tab is reused", () => {
+  assert.equal(desktopSettingsDestination("/accounts"), "accounts");
+  assert.equal(desktopSettingsDestination("/review"), "review");
+  assert.equal(desktopSettingsDestination("/reports", "goals"), "goals");
+  assert.equal(desktopSettingsDestination("/(tabs)/more", ["reports"]), "reports");
+  assert.equal(desktopSettingsDestination("/accounts", "household"), "more");
+  assert.equal(desktopSettingsDestination("/review", ""), "more");
+  assert.equal(desktopSettingsDestination("/transactions", "goals"), null);
 });

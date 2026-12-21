@@ -5,14 +5,15 @@ import { useCalendarAppearance } from "@/hooks/useCalendarAppearance";
 import type { CalendarAppearance } from "@/lib/calendarAppearance";
 import { calendarAccentVariables, calendarHighlightText } from "@/lib/calendarAppearance";
 import { useColors } from "@/hooks/useColors";
+import { useThemeMode } from "@/context/ThemeContext";
 import Feather from "@expo/vector-icons/Feather";
 import React, { useMemo } from "react";
-import { ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import { Modal, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 
 import {
   DesktopCard,
   DesktopPage,
-  SummaryMetricCard,
+  desktopThemeVariables,
   desktopPalette as palette,
 } from "@/components/desktop/DesktopUI";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
@@ -130,7 +131,8 @@ function IconButton({
 function CalendarHeader({
   month,
   year,
-  compact,
+  headerAccessory,
+  onInspect,
   onToday,
   onPreviousMonth,
   onNextMonth,
@@ -143,6 +145,7 @@ function CalendarHeader({
   DesktopCalendarPageProps,
   | "month"
   | "year"
+  | "headerAccessory"
   | "onToday"
   | "onPreviousMonth"
   | "onNextMonth"
@@ -150,66 +153,100 @@ function CalendarHeader({
   | "onOpenSafetyFloorDays"
   | "simulatorLocked"
   | "onOpenPlanSimulator"
-> & { compact: boolean; onAdd: () => void }) {
+> & { onAdd: () => void; onInspect?: () => void }) {
   const c = useColors();
   const actionText = calendarHighlightText(c.primary);
   return (
-    <View style={[styles.pageHeader, compact && styles.pageHeaderCompact]}>
-      <View style={styles.pageHeaderCopy}>
-        <Text accessibilityRole="header" style={styles.pageTitle}>Forecast</Text>
-        <Text style={styles.pageSubtitle}>
-          View your month at a glance. Click any day to see details.
-        </Text>
-        <DataFreshnessLabel compact />
-      </View>
-      <View style={[styles.monthControls, compact && styles.monthControlsCompact]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Safety floor days for the year" onPress={onOpenSafetyFloorDays} style={styles.secondaryButton}>
-          <Text style={styles.secondaryButtonText}>Safety floor days</Text>
-        </Pressable>
-        <Pressable
-          nativeID="guided-tour-monthly"
-          accessibilityRole="button"
-          accessibilityLabel={`${simulatorLocked ? "Locked Pro " : ""}Plan Simulator`}
-          onPress={onOpenPlanSimulator}
-          style={({ pressed }) => [styles.simulatorButton, pressed && styles.pressed]}
-        >
-          <Feather name={simulatorLocked ? "lock" : "sliders"} size={15} color={palette.purple} />
-          <Text style={styles.simulatorButtonText}>Plan Simulator</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Go to today"
-          onPress={onToday}
-          style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.secondaryButtonText}>Today</Text>
-        </Pressable>
-        <View style={styles.arrowGroup}>
-          <IconButton icon="chevron-left" label="Previous month" onPress={onPreviousMonth} />
-          <IconButton icon="chevron-right" label="Next month" onPress={onNextMonth} />
+    <View style={styles.forecastHeader}>
+      <View style={styles.pageHeader}>
+        <View style={styles.pageHeaderCopy}>
+          <Text accessibilityRole="header" style={styles.pageTitle}>Forecast</Text>
+          <Text style={styles.pageSubtitle}>Select a day to see your balance and scheduled payments.</Text>
+          <DataFreshnessLabel compact />
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Choose month. Current month is ${MONTHS[month]} ${year}`}
-          onPress={onOpenMonthSelector}
-          style={({ pressed }) => [styles.monthSelector, pressed && styles.pressed]}
-        >
-          <Feather name="calendar" size={15} color={palette.textSecondary} />
-          <Text style={styles.monthSelectorText}>{MONTHS[month].toUpperCase()} {year}</Text>
-          <Feather name="chevron-down" size={15} color={palette.muted} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Add transaction"
-          onPress={onAdd}
-          style={({ pressed }) => [styles.addButton, { backgroundColor: c.primary }, pressed && styles.pressed]}
-        >
-          <Feather name="plus" size={16} color={actionText} />
-          <Text style={[styles.addButtonText, { color: actionText }]}>Add</Text>
-          <Feather name="chevron-down" size={14} color={actionText} />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Safety floor days for the year" onPress={onOpenSafetyFloorDays} style={styles.secondaryButton}>
+            <Feather name="shield" size={15} color={palette.textSecondary} />
+            <Text style={styles.secondaryButtonText}>Safety floor days</Text>
+          </Pressable>
+          <Pressable
+            nativeID="guided-tour-monthly"
+            accessibilityRole="button"
+            accessibilityLabel={`${simulatorLocked ? "Locked Pro " : ""}Plan Simulator`}
+            onPress={onOpenPlanSimulator}
+            style={({ pressed }) => [styles.simulatorButton, pressed && styles.pressed]}
+          >
+            <Feather name={simulatorLocked ? "lock" : "sliders"} size={15} color={palette.purple} />
+            <Text style={styles.simulatorButtonText}>Plan Simulator</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add transaction"
+            onPress={onAdd}
+            style={({ pressed }) => [styles.addButton, { backgroundColor: c.primary }, pressed && styles.pressed]}
+          >
+            <Feather name="plus" size={16} color={actionText} />
+            <Text style={[styles.addButtonText, { color: actionText }]}>Add transaction</Text>
+          </Pressable>
+        </View>
+      </View>
+      <View style={styles.calendarToolbar}>
+        <View style={styles.monthControls}>
+          <View style={styles.arrowGroup}>
+            <IconButton icon="chevron-left" label="Previous month" onPress={onPreviousMonth} />
+            <IconButton icon="chevron-right" label="Next month" onPress={onNextMonth} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Choose month. Current month is ${MONTHS[month]} ${year}`}
+            onPress={onOpenMonthSelector}
+            style={({ pressed }) => [styles.monthSelector, pressed && styles.pressed]}
+          >
+            <Text style={styles.monthSelectorText}>{MONTHS[month]} {year}</Text>
+            <Feather name="chevron-down" size={15} color={palette.muted} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Go to today"
+            onPress={onToday}
+            style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.secondaryButtonText}>Today</Text>
+          </Pressable>
+          {onInspect ? (
+            <IconButton icon="sidebar" label="Open selected day details" onPress={onInspect} />
+          ) : null}
+        </View>
+        {headerAccessory ? <View style={styles.accountPicker}>{headerAccessory}</View> : null}
       </View>
     </View>
+  );
+}
+
+function MonthSummary({ summary, safetyFloor }: {
+  summary: ReturnType<typeof summarizeCalendarMonth>;
+  safetyFloor: number;
+}) {
+  const atRisk = summary.lowestBalance < safetyFloor;
+  const metrics = [
+    { label: "Total income", value: money(summary.income), icon: "arrow-down-left", color: palette.green, detail: summary.incomeCount + (summary.incomeCount === 1 ? " income item" : " income items"), emphasize: false },
+    { label: "Total expenses", value: money(summary.expenses), icon: "arrow-up-right", color: palette.amber, detail: summary.expenseCount + (summary.expenseCount === 1 ? " expense" : " expenses"), emphasize: false },
+    { label: "Net flow", value: money(summary.net, true), icon: summary.net >= 0 ? "trending-up" : "trending-down", color: summary.net >= 0 ? palette.green : palette.red, detail: "Income less expenses", emphasize: true },
+    { label: "Month low", value: money(summary.lowestBalance), icon: "shield", color: atRisk ? palette.red : palette.blue, detail: shortDate(summary.lowestBalanceDate), emphasize: atRisk },
+  ] as const;
+  return (
+    <DesktopCard style={styles.metrics}>
+      {metrics.map(({ label, value, icon, color, detail, emphasize }, index) => (
+        <View key={label} style={[styles.metricItem, index > 0 && styles.metricDivider]}>
+          <View style={styles.metricHeading}>
+            <Feather name={icon} size={15} color={color} />
+            <Text style={styles.metricLabel}>{label}</Text>
+          </View>
+          <Text sensitive style={[styles.metricValue, emphasize && { color }]}>{value}</Text>
+          <Text style={styles.metricDetail}>{detail}</Text>
+        </View>
+      ))}
+    </DesktopCard>
   );
 }
 
@@ -236,10 +273,10 @@ function CalendarEventPill({
   return (
     <View
       accessibilityLabel={`${resolveEventLabel(event)}, ${kind}, ${money(event.amount, true)}`}
-      style={[styles.eventPill, { backgroundColor: tone.background, borderLeftColor: tone.dot }]}
+      style={[styles.eventPill, !compact && styles.eventPillWide, { backgroundColor: tone.background, borderLeftColor: tone.dot }]}
     >
-      <Text style={[styles.eventName, compact && styles.eventNameCompact]}>{resolveEventLabel(event)}</Text>
-      <CalendarAmountLabel label={money(event.amount, true)} textStyle={[styles.eventAmount, { color: tone.color }]} />
+      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.eventName, !compact && styles.eventNameWide, { color: tone.color }]}>{resolveEventLabel(event)}</Text>
+      <CalendarAmountLabel inline={!compact} label={money(event.amount, true)} textStyle={[styles.eventAmount, { color: tone.color }]} />
     </View>
   );
 }
@@ -272,7 +309,6 @@ function DesktopMonthGrid({
   safetyFloor,
   lowestBalanceDate,
   lowestBalance,
-  compact,
   onSelectDate,
 }: Pick<
   DesktopCalendarPageProps,
@@ -280,9 +316,14 @@ function DesktopMonthGrid({
 > & {
   lowestBalanceDate: string;
   lowestBalance: number;
-  compact: boolean;
 }) {
+  const { height } = useWindowDimensions();
+  const [gridWidth, setGridWidth] = React.useState(0);
+  const compact = gridWidth < 1022;
+  const narrow = gridWidth < 750;
   const cells = useMemo(() => openCalendarMonthCells(desktopCalendarCells(year, month)), [month, year]);
+  // Let four-, five- and six-week months use the available screen. Busy days can still grow.
+  const rowHeight = Math.max(62, Math.min(136, Math.floor((height - 456) / (cells.length / 7))));
   const c = useColors();
   const balancesByDay = useMemo(
     () => new Map(dailyBalances.map((day) => [day.day, day] as const)),
@@ -294,12 +335,12 @@ function DesktopMonthGrid({
   }, []);
 
   return (
-    <View style={[styles.calendarCard, { backgroundColor: c.background }]}>
-      <View style={[styles.weekdayRow, { borderBottomColor: c.border }]}>
+    <View style={styles.calendarCard} onLayout={event => setGridWidth(event.nativeEvent.layout.width)}>
+      <View style={styles.weekdayRow}>
         {WEEKDAYS.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}
       </View>
       <View style={styles.calendarGrid}>
-        {cells.map((cell) => {
+        {cells.map((cell, index) => {
           const balance = cell.inCurrentMonth ? balancesByDay.get(cell.day) : undefined;
           const visibleBalance = calendarBalanceIsVisible(balance) ? balance : undefined;
           const events = calendarVisibleForecastEvents(balance?.events);
@@ -321,27 +362,30 @@ function DesktopMonthGrid({
               accessibilityState={{ selected }}
               disabled={!cell.inCurrentMonth}
               onPress={() => onSelectDate(cell.date)}
-              style={({ pressed }) => [
+              style={({ pressed, ...state }) => [
                 styles.dayCell,
+                { minHeight: rowHeight },
                 compact && styles.dayCellCompact,
                 !cell.inCurrentMonth && styles.dayCellOutside,
-                { borderBottomColor: c.border },
+                index % 7 !== 6 && styles.dayDivider,
+                cell.inCurrentMonth && "hovered" in state && !!state.hovered && styles.dayCellHovered,
+                active && styles.dayCellSelected,
                 pressed && cell.inCurrentMonth && styles.dayCellPressed,
               ]}
             >
-              <View style={styles.dayTopRow}>
+              <View style={[styles.dayTopRow, narrow && styles.dayTopStack]}>
                 <View style={[styles.dayNumberWrap, (selected || isToday) && styles.dayNumberActive, (selected || isToday) && { backgroundColor: c.primary }]}>
                   <Text style={[styles.dayNumber, !cell.inCurrentMonth && styles.dayNumberMuted, (selected || isToday) && styles.dayNumberActiveText, (selected || isToday) && { color: calendarHighlightText(c.primary) }]}>{cell.day}</Text>
                 </View>
-                {isToday && !selected ? <Text style={styles.todayLabel}>Today</Text> : null}
+                {visibleBalance ? (
+                  <CalendarAmountLabel label={formatCalendarBalance(visibleBalance.balance)} accessibilityLabel={`Balance ${money(visibleBalance.balance)}`} textStyle={[styles.dayBalanceSource, { color: visibleBalance.balance >= safetyFloor ? c.success : visibleBalance.balance < 0 ? c.destructive : c.warning }]} style={!narrow && styles.dayBalanceInline} />
+                ) : null}
               </View>
-              {visibleBalance ? (
-                <CalendarAmountLabel label={formatCalendarBalance(visibleBalance.balance)} accessibilityLabel={`Balance ${money(visibleBalance.balance)}`} textStyle={[styles.dayBalanceSource, { color: visibleBalance.balance >= safetyFloor ? c.success : visibleBalance.balance < 0 ? c.destructive : c.warning }]} style={styles.dayBalanceSpacing} />
-              ) : null}
+              {isToday ? <Text style={styles.todayLabel}>Today</Text> : null}
               {visibleEvents.map((event) => (
                 <CalendarEventPill
                   key={event.id}
-                  compact={compact && !!selectedDate}
+                  compact={gridWidth < 854 || (compact && money(event.amount, true).length > 8)}
                   event={event}
                   resolveEventLabel={resolveEventLabel}
                   transferTransactionIds={transferTransactionIds}
@@ -354,7 +398,7 @@ function DesktopMonthGrid({
               {isLowest ? (
                 <View style={[styles.lowestCellBadge, tightestForecastIsRisk && styles.riskCellBadge]}>
                   <Text style={[styles.lowestCellLabel, tightestForecastIsRisk && styles.riskCellLabel]}>
-                    {tightestForecastIsRisk ? "Build room · Tightest forecast" : "Tightest forecast point"}
+                    {tightestForecastIsRisk ? "Below floor · Low" : "Month low"}
                   </Text>
                   <CalendarAmountLabel label={money(lowestBalance)} accessibilityLabel={`Tightest forecast ${money(lowestBalance)}`} textStyle={[styles.lowestCellValue, tightestForecastIsRisk && styles.riskCellValue]} />
                 </View>
@@ -429,6 +473,7 @@ function SelectedDayPanel({
   onAddTransaction: () => void;
   onOpenEvent: (event: FinancialEvent) => void;
 }) {
+  const { height } = useWindowDimensions();
   const calendarColors = useCalendarAppearance();
   const events = calendarVisibleForecastEvents(selectedDay?.events);
   const c = useColors();
@@ -451,11 +496,19 @@ function SelectedDayPanel({
           <Feather name="x" size={17} color={palette.textSecondary} />
         </Pressable>
       </View>
-      <ScrollView style={styles.detailScroll} contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator>
-        <Text style={styles.sectionTitle}>Daily Summary</Text>
+      <ScrollView style={{ maxHeight: Math.max(210, height - 164) }} contentContainerStyle={styles.detailContent} showsVerticalScrollIndicator>
+        {visibleSelectedDay ? (
+          <View style={[styles.balanceCard, isRiskDay && styles.riskBalanceCard]}>
+            <View style={[styles.balanceIcon, isRiskDay && styles.riskBalanceIcon]}><Feather name="shield" size={18} color={isRiskDay ? palette.red : palette.blue} /></View>
+            <View style={styles.balanceCopy}><Text style={styles.balanceDetail}>Projected close</Text><Text style={[styles.balanceValue, isRiskDay && styles.riskBalanceValue]}>{money(visibleSelectedDay.balance)}</Text>{isRiskDay ? <Text style={styles.balanceDetail}>Below {money(safetyFloor)} safety floor</Text> : null}</View>
+            {trendValues.length ? <BalanceTrend balances={trendValues} label={`Balance trend for ${weekLabel}`} tone={isRiskDay ? "risk" : "plan"} /> : null}
+          </View>
+        ) : null}
+
+        <Text style={styles.sectionTitle}>Daily summary</Text>
         <SummaryRows summary={daySummary} />
 
-        <Text style={styles.sectionTitle}>Scheduled Items ({events.length})</Text>
+        <Text style={styles.sectionTitle}>Scheduled items ({events.length})</Text>
         <View style={styles.scheduledList}>
           {events.length ? events.map((event) => {
             const kind = calendarEventKind(
@@ -508,19 +561,8 @@ function SelectedDayPanel({
         ) : null}
 
         <Pressable accessibilityRole="button" accessibilityLabel={`Add transaction on ${displayDate(selectedDate)}`} onPress={onAddTransaction} style={({ pressed }) => [styles.primaryAction, { backgroundColor: c.primary }, pressed && styles.pressed]}>
-          <Feather name="plus" size={15} color={calendarHighlightText(c.primary)} /><Text style={[styles.primaryActionText, { color: calendarHighlightText(c.primary) }]}>Add Transaction</Text>
+          <Feather name="plus" size={15} color={calendarHighlightText(c.primary)} /><Text style={[styles.primaryActionText, { color: calendarHighlightText(c.primary) }]}>Add transaction</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Add Note, coming soon" disabled style={styles.disabledAction}>
-          <Feather name="file-text" size={15} color={palette.faint} /><Text style={styles.disabledActionText}>Add Note · Coming Soon</Text>
-        </Pressable>
-
-        {visibleSelectedDay ? (
-          <View style={[styles.balanceCard, isRiskDay && styles.riskBalanceCard]}>
-            <View style={[styles.balanceIcon, isRiskDay && styles.riskBalanceIcon]}><Feather name="shield" size={18} color={isRiskDay ? palette.red : palette.blue} /></View>
-            <View style={styles.balanceCopy}><Text style={styles.balanceDetail}>Projected close</Text><Text style={[styles.balanceValue, isRiskDay && styles.riskBalanceValue]}>{money(visibleSelectedDay.balance)}</Text>{isRiskDay ? <Text style={styles.balanceDetail}>Below {money(safetyFloor)} safety floor</Text> : null}</View>
-            {trendValues.length ? <BalanceTrend balances={trendValues} label={`Balance trend for ${weekLabel}`} tone={isRiskDay ? "risk" : "plan"} /> : null}
-          </View>
-        ) : null}
 
         <View style={styles.weekCard}>
           <Text style={styles.sectionTitle}>{weekLabel}</Text>
@@ -533,8 +575,13 @@ function SelectedDayPanel({
 
 export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
   const c = useColors();
-  const { width } = useWindowDimensions();
-  const compact = width < 1220;
+  const { appearance } = useThemeMode();
+  const [rowWidth, setRowWidth] = React.useState(0);
+  const [inspectedDate, setInspectedDate] = React.useState<string | null>(null);
+  const narrowLayout = rowWidth > 0 && rowWidth < 975;
+  React.useEffect(() => {
+    if (!narrowLayout || inspectedDate !== props.selectedDate) setInspectedDate(null);
+  }, [narrowLayout, inspectedDate, props.selectedDate]);
   const summary = useMemo(
     () => summarizeCalendarMonth(props.projectedDailyBalances, props.year, props.month, props.transferTransactionIds),
     [props.month, props.projectedDailyBalances, props.transferTransactionIds, props.year],
@@ -574,6 +621,29 @@ export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
     });
   }, [props.getCalendarDailyBalances, weekDates]);
 
+  // Month navigation selects a default day. Open the narrow drawer only on explicit inspection.
+  const closeInspector = () => {
+    setInspectedDate(null);
+    props.onCloseSelectedDay();
+  };
+  const inspector = props.selectedDate ? (
+    <SelectedDayPanel
+      key={props.selectedDate}
+      selectedDate={props.selectedDate}
+      selectedDay={selectedDay}
+      displayEvents={displayEvents}
+      weekDates={weekDates}
+      weekDays={weekDays}
+      transferTransactionIds={props.transferTransactionIds}
+      overdueBillOccurrenceKeys={props.overdueBillOccurrenceKeys}
+      resolveEventLabel={props.resolveEventLabel}
+      safetyFloor={props.safetyFloor}
+      onClose={closeInspector}
+      onAddTransaction={() => { setInspectedDate(null); props.onAddTransaction(props.selectedDate); }}
+      onOpenEvent={event => { setInspectedDate(null); props.onOpenEvent(event); }}
+    />
+  ) : null;
+
   return (
     <View style={styles.screen}>
       <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageContent} showsVerticalScrollIndicator>
@@ -581,7 +651,8 @@ export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
           <CalendarHeader
             month={props.month}
             year={props.year}
-            compact={compact}
+            headerAccessory={props.headerAccessory}
+            onInspect={narrowLayout && props.selectedDate ? () => setInspectedDate(props.selectedDate) : undefined}
             onToday={props.onToday}
             onPreviousMonth={props.onPreviousMonth}
             onNextMonth={props.onNextMonth}
@@ -591,22 +662,8 @@ export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
             onOpenPlanSimulator={props.onOpenPlanSimulator}
             onAdd={() => props.onAddTransaction(props.selectedDate)}
           />
-          {props.headerAccessory}
-          <View style={[styles.metrics, compact && styles.metricsCompact]}>
-            <View style={[styles.metricItem, compact && styles.metricItemCompact]}>
-              <SummaryMetricCard label="Total Income" value={money(summary.income)} detail={`${summary.incomeCount} income ${summary.incomeCount === 1 ? "item" : "items"}`} icon="arrow-up" tone="green" />
-            </View>
-            <View style={[styles.metricItem, compact && styles.metricItemCompact]}>
-              <SummaryMetricCard label="Total Expenses" value={money(summary.expenses)} detail={`${summary.expenseCount} bills & expenses`} icon="arrow-down" tone="purple" />
-            </View>
-            <View style={[styles.metricItem, compact && styles.metricItemCompact]}>
-              <SummaryMetricCard label="Net Flow" value={money(summary.net, true)} detail="Income - Expenses" icon="trending-up" tone="purple" />
-            </View>
-            <View style={[styles.metricItem, compact && styles.metricItemCompact]}>
-              <SummaryMetricCard label="Tightest Forecast Point" value={money(summary.lowestBalance)} detail={shortDate(summary.lowestBalanceDate)} icon="shield" tone="blue" />
-            </View>
-          </View>
-          <View style={styles.mainRow}>
+          <MonthSummary summary={summary} safetyFloor={props.safetyFloor} />
+          <View style={styles.mainRow} onLayout={event => setRowWidth(event.nativeEvent.layout.width)}>
             <View style={styles.calendarColumn}>
               <DesktopMonthGrid
                 month={props.month}
@@ -619,25 +676,17 @@ export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
                 safetyFloor={props.safetyFloor}
                 lowestBalanceDate={summary.lowestBalanceDate}
                 lowestBalance={summary.lowestBalance}
-                compact={compact}
-                onSelectDate={props.onSelectDate}
+                onSelectDate={date => { setInspectedDate(narrowLayout ? date : null); props.onSelectDate(date); }}
               />
             </View>
-            {props.selectedDate ? (
-              <SelectedDayPanel
-                selectedDate={props.selectedDate}
-                selectedDay={selectedDay}
-                displayEvents={displayEvents}
-                weekDates={weekDates}
-                weekDays={weekDays}
-                transferTransactionIds={props.transferTransactionIds}
-                overdueBillOccurrenceKeys={props.overdueBillOccurrenceKeys}
-                resolveEventLabel={props.resolveEventLabel}
-                safetyFloor={props.safetyFloor}
-                onClose={props.onCloseSelectedDay}
-                onAddTransaction={() => props.onAddTransaction(props.selectedDate)}
-                onOpenEvent={props.onOpenEvent}
-              />
+            {!narrowLayout ? inspector : null}
+            {narrowLayout && inspectedDate && inspectedDate === props.selectedDate ? (
+              <Modal visible transparent animationType="fade" onRequestClose={closeInspector}>
+                <View style={[styles.drawer, desktopThemeVariables(c.isDark, appearance), calendarAccentVariables(c) as never]}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Dismiss day details" onPress={closeInspector} style={StyleSheet.absoluteFillObject} />
+                  {inspector}
+                </View>
+              </Modal>
             ) : null}
           </View>
         </DesktopPage>
@@ -650,70 +699,81 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.canvas },
   pageScroll: { flex: 1 },
   pageContent: { minHeight: "100%" as never },
-  pageReset: { minHeight: "100%" as never },
-  pageHeader: { minHeight: 62, flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 18, marginBottom: 14 },
-  pageHeaderCompact: { flexWrap: "wrap" },
-  pageHeaderCopy: { flex: 1, minWidth: 280 },
+  pageReset: { flexGrow: 1, flexShrink: 0, flexBasis: "auto", minHeight: "100%", gap: 14 },
+  forecastHeader: { gap: 14 },
+  pageHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap" },
+  pageHeaderCopy: { flex: 1, minWidth: 210 },
   pageTitle: { color: palette.text, fontSize: 27, lineHeight: 33, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.7 },
-  pageSubtitle: { color: palette.muted, fontSize: 14, lineHeight: 20, fontFamily: "Inter_400Regular", marginTop: 2 },
-  monthControls: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap", flexShrink: 1, justifyContent: "flex-end" },
-  monthControlsCompact: { flexWrap: "wrap", justifyContent: "flex-end" },
-  secondaryButton: { minHeight: 38, borderRadius: 7, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
+  pageSubtitle: { color: palette.muted, fontSize: 13, lineHeight: 19, fontFamily: "Inter_400Regular", marginTop: 2 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  calendarToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 },
+  monthControls: { flexDirection: "row", alignItems: "center", gap: 8 },
+  // The shared account picker supplies a 14px bottom margin outside this toolbar.
+  accountPicker: { flex: 1, minWidth: 320, maxWidth: 396, marginBottom: -14 },
+  secondaryButton: { minHeight: 38, borderRadius: 10, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, paddingHorizontal: 12, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center" },
   secondaryButtonText: { color: palette.textSecondary, fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  arrowGroup: { flexDirection: "row", gap: 8 },
-  iconButton: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: palette.border, backgroundColor: "transparent", alignItems: "center", justifyContent: "center" },
-  monthSelector: { minHeight: 40, paddingHorizontal: 5, flexDirection: "row", alignItems: "center", gap: 8 },
-  monthSelectorText: { color: palette.text, fontSize: 15, fontFamily: "Inter_800ExtraBold", letterSpacing: .5 },
-  addButton: { minHeight: 38, borderRadius: 7, backgroundColor: palette.purple, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  arrowGroup: { flexDirection: "row", gap: 5 },
+  iconButton: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" },
+  monthSelector: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: 6 },
+  monthSelectorText: { color: palette.text, fontSize: 20, fontFamily: "Inter_700Bold", letterSpacing: -0.5 },
+  addButton: { minHeight: 38, borderRadius: 10, backgroundColor: palette.purple, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   addButtonText: { color: "#ffffff", fontSize: 13, fontFamily: "Inter_700Bold" },
-  simulatorButton: { minHeight: 44, borderRadius: 7, borderWidth: 1, borderColor: palette.purple, backgroundColor: palette.purpleSoft, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
-  simulatorButtonText: { color: palette.purple, fontSize: 12, fontFamily: "Inter_700Bold" },
+  simulatorButton: { minHeight: 38, borderRadius: 10, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.purpleSoft, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  simulatorButtonText: { color: palette.text, fontSize: 13, fontFamily: "Inter_600SemiBold" },
   pressed: { opacity: 0.72 },
-  metrics: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginBottom: 14 },
-  metricsCompact: { flexWrap: "wrap" },
-  metricItem: { flex: 1, minWidth: 210 },
-  metricItemCompact: { flexGrow: 0, flexBasis: "48%" as never },
+  metrics: { flexDirection: "row", paddingVertical: 12 },
+  metricItem: { flex: 1, minWidth: 0, paddingHorizontal: 16, gap: 2 },
+  metricDivider: { borderLeftWidth: 1, borderLeftColor: palette.border },
+  metricHeading: { flexDirection: "row", alignItems: "center", gap: 6 },
+  metricLabel: { color: palette.textSecondary, fontFamily: "Inter_600SemiBold", fontSize: 12, flexShrink: 1 },
+  metricValue: { color: palette.text, fontFamily: "Inter_700Bold", fontSize: 21, letterSpacing: -0.55, fontVariant: ["tabular-nums"] },
+  metricDetail: { color: palette.muted, fontSize: 11 },
+  drawer: { flex: 1, alignItems: "flex-end", padding: 18, backgroundColor: "rgba(2,6,23,0.52)" },
   mainRow: { flexDirection: "row", alignItems: "flex-start", gap: 14 },
   calendarColumn: { flex: 1, minWidth: 0 },
-  calendarCard: { overflow: "hidden" },
-  weekdayRow: { minHeight: 48, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: palette.border },
-  weekday: { width: "14.2857%" as never, textAlign: "center", color: palette.textSecondary, fontSize: 12, fontFamily: "Inter_700Bold" },
+  calendarCard: { overflow: "hidden", backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.border, borderRadius: 16 },
+  weekdayRow: { minHeight: 35, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, borderBottomColor: palette.border, backgroundColor: palette.surfaceMuted },
+  weekday: { width: "14.2857%", textAlign: "center", color: palette.textSecondary, fontSize: 12, fontFamily: "Inter_600SemiBold" },
   calendarGrid: { flexDirection: "row", flexWrap: "wrap" },
-  dayCell: { width: "14.2857%" as never, minHeight: 152, paddingHorizontal: 5, paddingVertical: 10, borderBottomWidth: 1, backgroundColor: "transparent" },
-  dayCellCompact: { minHeight: 136, paddingHorizontal: 3 },
-  dayCellOutside: { opacity: 0.45 },
-  dayCellOutline: { borderWidth: 2, borderRadius: 14 },
+  dayCell: { width: "14.2857%", padding: 7, borderBottomWidth: 1, borderBottomColor: palette.border },
+  dayDivider: { borderRightWidth: 1, borderRightColor: palette.border },
+  dayCellCompact: { padding: 4 },
+  dayCellOutside: { backgroundColor: palette.surfaceMuted },
+  dayCellHovered: { backgroundColor: palette.surfaceMuted },
+  dayCellSelected: { backgroundColor: palette.purpleSoft },
+  dayCellOutline: { borderWidth: 2, borderRadius: 8 },
   dayCellPressed: { opacity: 0.72 },
-  dayTopRow: { minHeight: 42, alignItems: "center", marginBottom: 4 },
-  dayNumberWrap: { minWidth: 28, height: 30, paddingHorizontal: 5, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+  dayTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
+  dayTopStack: { flexDirection: "column", gap: 2 },
+  dayNumberWrap: { minWidth: 25, height: 24, paddingHorizontal: 3, borderRadius: 7, alignItems: "center", justifyContent: "center" },
   dayNumberActive: { backgroundColor: palette.purple },
-  dayNumber: { color: palette.text, fontSize: 16, fontFamily: "Inter_700Bold" },
+  dayNumber: { color: palette.text, fontSize: 13, fontFamily: "Inter_700Bold" },
   dayNumberMuted: { color: palette.faint },
   dayNumberActiveText: { color: "#ffffff" },
-  todayLabel: { color: palette.purple, fontSize: 9, fontFamily: "Inter_700Bold", textTransform: "uppercase", letterSpacing: 0.5 },
-  eventPill: { borderLeftWidth: 2, borderRadius: 6, paddingHorizontal: 2, paddingVertical: 4, marginBottom: 4, gap: 2 },
+  todayLabel: { color: palette.textSecondary, fontSize: 10, fontFamily: "Inter_700Bold", textAlign: "center", marginBottom: 3 },
+  eventPill: { borderLeftWidth: 3, borderRadius: 5, paddingHorizontal: 4, paddingVertical: 3, marginBottom: 3, gap: 2 },
+  eventPillWide: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   eventName: { textAlign: "center", color: palette.text, fontSize: 11, fontFamily: "Inter_600SemiBold" },
-  eventNameCompact: { fontSize: 10 },
+  eventNameWide: { flex: 1, minWidth: 0, textAlign: "left" },
   eventAmount: { fontSize: 11, fontFamily: "Inter_700Bold" },
-  moreText: { color: palette.purple, fontSize: 11, fontFamily: "Inter_700Bold", marginTop: 1 },
-  dayBalanceSource: { fontSize: 13, fontFamily: "Inter_700Bold", textAlign: "center" },
-  dayBalanceSpacing: { marginBottom: 8 },
-  lowestCellBadge: { marginTop: "auto", paddingTop: 5 },
-  lowestCellLabel: { color: palette.blue, fontSize: 11, fontFamily: "Inter_700Bold", textTransform: "uppercase" },
-  lowestCellValue: { color: palette.blue, fontSize: 12, fontFamily: "Inter_800ExtraBold", marginTop: 2 },
-  riskCellBadge: { borderRadius: 6, backgroundColor: palette.redSoft, paddingHorizontal: 5, paddingBottom: 4 },
+  moreText: { color: palette.textSecondary, fontSize: 11, fontFamily: "Inter_600SemiBold", marginTop: 1 },
+  dayBalanceSource: { fontSize: 12, fontFamily: "Inter_700Bold", textAlign: "center" },
+  dayBalanceInline: { width: "65%" },
+  lowestCellBadge: { marginTop: "auto", paddingTop: 3 },
+  lowestCellLabel: { textAlign: "center", color: palette.blue, fontSize: 10, fontFamily: "Inter_700Bold" },
+  lowestCellValue: { color: palette.blue, fontSize: 11, fontFamily: "Inter_700Bold", marginTop: 2 },
+  riskCellBadge: { borderRadius: 6, backgroundColor: palette.redSoft, paddingHorizontal: 3, paddingBottom: 3 },
   riskCellLabel: { color: palette.red },
   riskCellValue: { color: palette.red },
-  legend: { minHeight: 56, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 20, paddingHorizontal: 14, paddingVertical: 12 },
+  legend: { minHeight: 42, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 16, paddingHorizontal: 14, paddingVertical: 10 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { color: palette.muted, fontSize: 12, fontFamily: "Inter_600SemiBold" },
-  detailPanel: { width: "32%" as never, minWidth: 306, maxWidth: 405, overflow: "hidden" },
+  detailPanel: { position: "sticky" as never, top: 12, width: "30%", minWidth: 285, maxWidth: 394, overflow: "hidden" },
   detailHeader: { minHeight: 60, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: 1, borderBottomColor: palette.borderSoft },
   detailTitle: { flex: 1, color: palette.text, fontSize: 14, lineHeight: 19, fontFamily: "Inter_800ExtraBold" },
   closeButton: { minHeight: 34, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 },
   closeText: { color: palette.textSecondary, fontSize: 11, fontFamily: "Inter_600SemiBold" },
-  detailScroll: { maxHeight: 850 },
   detailContent: { padding: 16, gap: 15 },
   sectionTitle: { color: palette.text, fontSize: 14, fontFamily: "Inter_800ExtraBold" },
   summaryRows: { gap: 9 },
@@ -724,25 +784,23 @@ const styles = StyleSheet.create({
   summaryNetLabel: { color: palette.text, fontSize: 12, fontFamily: "Inter_700Bold" },
   summaryNetValue: { fontSize: 14, fontFamily: "Inter_800ExtraBold" },
   scheduledList: { borderTopWidth: 1, borderTopColor: palette.borderSoft },
-  scheduledRow: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: 10, borderBottomWidth: 1, borderBottomColor: palette.borderSoft, paddingVertical: 10 },
+  scheduledRow: { minHeight: 58, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, borderBottomWidth: 1, borderBottomColor: palette.borderSoft, paddingVertical: 10 },
   scheduledIcon: { width: 34, height: 34, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   scheduledDot: { width: 7, height: 7, borderRadius: 4 },
-  scheduledCopy: { flex: 1, minWidth: 0 },
+  scheduledCopy: { flexGrow: 1, flexBasis: 92, minWidth: 0 },
   scheduledName: { color: palette.text, fontSize: 13, fontFamily: "Inter_700Bold" },
   scheduledCategory: { color: palette.muted, fontSize: 11, marginTop: 3 },
-  scheduledAmount: { fontSize: 12, fontFamily: "Inter_700Bold" },
+  scheduledAmount: { maxWidth: "100%", fontSize: 12, fontFamily: "Inter_700Bold" },
   emptyState: { minHeight: 110, alignItems: "center", justifyContent: "center", padding: 12 },
   emptyTitle: { color: palette.text, fontSize: 12, fontFamily: "Inter_700Bold", marginTop: 7 },
   emptyText: { color: palette.muted, fontSize: 11, marginTop: 3, textAlign: "center" },
   primaryAction: { minHeight: 44, borderRadius: 8, backgroundColor: palette.purple, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   primaryActionText: { color: "#ffffff", fontSize: 13, fontFamily: "Inter_700Bold" },
-  disabledAction: { minHeight: 44, borderRadius: 8, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surfaceMuted, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, opacity: 0.72 },
-  disabledActionText: { color: palette.faint, fontSize: 12, fontFamily: "Inter_600SemiBold" },
   balanceCard: { minHeight: 92, borderRadius: 9, backgroundColor: palette.blueSoft, padding: 13, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   riskBalanceCard: { backgroundColor: palette.redSoft },
   balanceIcon: { width: 36, height: 36, borderRadius: 9, backgroundColor: palette.surface, alignItems: "center", justifyContent: "center" },
   riskBalanceIcon: { borderWidth: 1, borderColor: palette.red },
-  balanceCopy: { flex: 1, minWidth: 160, maxWidth: "100%" },
+  balanceCopy: { flex: 1, minWidth: 135, maxWidth: "100%" },
   balanceValue: { color: palette.text, fontSize: 18, fontFamily: "Inter_800ExtraBold", marginTop: 3 },
   riskBalanceValue: { color: palette.red },
   balanceDetail: { color: palette.muted, fontSize: 11, lineHeight: 15, marginTop: 2 },

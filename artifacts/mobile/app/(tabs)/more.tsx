@@ -73,6 +73,7 @@ import {
 } from "@/context/ThemeContext";
 import { useFeedbackBadge } from "@/context/FeedbackBadgeContext";
 import { useColors } from "@/hooks/useColors";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { useSetupReadiness } from "@/hooks/useSetupReadiness";
 import { useLocalDay } from "@/hooks/useLocalDay";
 import { goalFundingCushion, parseGoalContribution, goalContributionSnapshotMatches, goalContributionStepReducer } from "@/lib/goalFundingReview";
@@ -168,6 +169,7 @@ import { buildCategoryPlan } from "@/lib/categoryPlanning";
 import { importedSubscriptionDecisionUpdate, importedSubscriptionMetadata, mergeImportedSubscriptionCandidates, parseImportedSubscriptionCandidates, type ImportedSubscriptionCandidate } from "@/lib/importedSubscriptionCandidates";
 import { PLAID_CONNECTION_RESULT_EVENT } from "@/lib/plaidOAuth";
 
+const DesktopSettingsDirectory = React.lazy(() => import("@/components/desktop/DesktopSettingsDirectory"));
 const ReportsInsightsView = React.lazy(() =>
   import("@/components/ReportsInsightsView").then(module => ({ default: module.ReportsInsightsView })),
 );
@@ -337,8 +339,11 @@ export default function MoreScreen({
   const c = useColors();
   const insets = useSafeAreaInsets();
   const { width: viewportWidth, fontScale } = useWindowDimensions();
+  const desktop = useDesktopExperience();
   // The invite field and button sit inside both the account card and a nested panel.
-  const inviteWidth = (viewportWidth - 2 * (16 + 12 + 2)) / Math.max(1, fontScale);
+  // Allow for the full sidebar, page padding and the gap between desktop panels.
+  const accountPaneWidth = desktop ? (viewportWidth - 232 - 48 - 18) / 2 : viewportWidth;
+  const inviteWidth = (accountPaneWidth - 2 * (16 + 12 + 2)) / Math.max(1, fontScale);
   const stackCompactAccountControls = shouldStackAccountControls(inviteWidth);
   const forecastSafetyLayout = useMemo(
     () => getForecastSafetyLayout(viewportWidth),
@@ -2534,20 +2539,33 @@ export default function MoreScreen({
     (section) => section.id === activeSettingsSection,
   );
   return (
-    <View style={[styles.screen, { backgroundColor: c.background }]}>
-      <PremiumBackdrop variant="blue" />
+    <View style={[styles.screen, !desktop && { backgroundColor: c.background }]}>
+      {!desktop && <PremiumBackdrop variant="blue" />}
       <ScrollView
         ref={settingsScrollRef}
         style={styles.scroller}
         contentContainerStyle={[
           styles.content,
-          {
+          desktop ? styles.desktopContent : {
             paddingTop: insets.top + 12 + webTopPad,
             paddingBottom: insets.bottom + 100,
           },
         ]}
       >
-        {activeSettingsSection === "overview" ? (
+        {desktop ? (
+          <React.Suspense fallback={null}>
+            <DesktopSettingsDirectory
+              active={activeSettingsSection}
+              householdName={householdDisplayName(activeHousehold)}
+              householdRole={householdRole ? `${householdRoleLabel(householdRole)} access` : "Private plan"}
+              identity={isStoreCaptureMode() ? "Fictional reviewer" : user?.email ?? "Signed in"}
+              membershipLabel={membershipStatusLabel}
+              statuses={hubStatuses}
+              isAdmin={feedbackAdmin}
+              onOpenSection={openSettingsSection}
+            />
+          </React.Suspense>
+        ) : activeSettingsSection === "overview" ? (
           <MoreHub
             householdName={householdDisplayName(activeHousehold)}
             householdRole={
@@ -2841,7 +2859,8 @@ export default function MoreScreen({
         )}
 
         {activeSettingsSection === "plaid" && (
-          <>
+          <SettingsColumns desktop={desktop}>
+            <>
             <PlaidConnectionRecovery />
             <ConnectedBalanceList
               accounts={connectedBankAccounts}
@@ -2851,6 +2870,7 @@ export default function MoreScreen({
               presentation="connections"
             />
             <BankConnectionManager ready={startupCoreReady && !budgetLoading && !budgetLoadError} />
+            </>
             <View
               style={[
                 styles.card,
@@ -2890,7 +2910,7 @@ export default function MoreScreen({
               </Pressable>
               <StatementImportPanel key={statementImportScopeKey} open={statementImportOpen} accounts={accounts} canEdit={canEditHousehold} busy={statementImportBusy} feedback={statementImportFeedback} onSelect={accountId => void importStatementFor(accountId)} onCancel={cancelStatementImport} />
             </View>
-          </>
+          </SettingsColumns>
         )}
 
         {activeSettingsSection === "notifications" && (
@@ -2901,9 +2921,12 @@ export default function MoreScreen({
         )}
 
         {activeSettingsSection === "appearance" && (
-          <>
-            <LogoLibraryButton location="appearance" onOpenChange={onLogoLibraryChange} />
-            <FloLauncherSetting />
+          <SettingsColumns desktop={desktop} reverse compactAside>
+            <>
+              <LogoLibraryButton location="appearance" onOpenChange={onLogoLibraryChange} />
+              <FloLauncherSetting />
+            </>
+            <>
             <AppearanceSettings onCustomColorOverlayChange={onCustomColorOverlayChange} />
             <SLabel c={c} text="Touch feedback" />
             <PlanningToolToggle
@@ -2915,12 +2938,14 @@ export default function MoreScreen({
               disabled={!hapticsReady}
               onPress={() => void setHapticsEnabled(!hapticsEnabled)}
             />
-          </>
+            </>
+          </SettingsColumns>
         )}
 
         {activeSettingsSection === "accounts" && (
-          <>
-            <SLabel c={c} text="Household" />
+          <SettingsColumns desktop={desktop} reverse>
+            <>
+            {!desktop && <SLabel c={c} text="Household" />}
             <View
               style={[
                 styles.card,
@@ -3546,6 +3571,8 @@ export default function MoreScreen({
               )}
             </View>
 
+            </>
+            <>
             <AccountForecastSettings
               onEditManualAccount={account => openAccount("edit", account)}
               onReconcileManualAccount={account => openAccount("reconcile", account)}
@@ -3560,12 +3587,13 @@ export default function MoreScreen({
               <Feather name="plus" size={16} color={c.primary} />
               <Text style={[styles.addBtnText, { color: c.primary }]}>Add manual account</Text>
             </Pressable>
-            {/* ── Income Sources ── */}
-          </>
+            </>
+          </SettingsColumns>
         )}
 
         {activeSettingsSection === "money" && (
-          <>
+          <SettingsColumns desktop={desktop}>
+            <>
             <SLabel c={c} text="Planning Tools" />
             <View
               style={[
@@ -3787,6 +3815,8 @@ export default function MoreScreen({
               </Pressable>
             </View>
 
+            </>
+            <>
             {/* ── Categories ── */}
             <SLabel
               c={c}
@@ -4130,14 +4160,15 @@ export default function MoreScreen({
               </View>
             </View>
 
-            {/* ── Data ── */}
-          </>
+            </>
+          </SettingsColumns>
         )}
 
         {activeSettingsSection === "buckets" && (
           <ReviewCenter
             key={`${user?.id ?? "demo"}:${activeHousehold?.householdId ?? "personal"}:${activeHousehold?.budgetId ?? "personal"}:buckets`}
             viewMode="buckets"
+            desktop={desktop}
             onBucketOverlayChange={onBucketOverlayChange}
             onCloseBucketRequestHandled={consumeBucketCloseRequest}
             closeBucketId={Array.isArray(routeParams.closeBucketId) ? routeParams.closeBucketId[0] : routeParams.closeBucketId}
@@ -4149,7 +4180,7 @@ export default function MoreScreen({
 
         {activeSettingsSection === "review" && (
           <>
-            <SLabel c={c} text="Transaction Reconciliation" />
+            {!desktop && <SLabel c={c} text="Transaction Reconciliation" />}
             <PlanFeatureGate feature="transaction_matching" compact>
               <ReviewCenter
                 key={`${activeHousehold?.householdId ?? activeHousehold?.budgetId ?? "personal"}:${requestedReviewFilter}:${requestedReviewTransactionId ?? "queue"}`}
@@ -4158,6 +4189,7 @@ export default function MoreScreen({
                 closeBucketScope={Array.isArray(routeParams.closeBucketScope) ? routeParams.closeBucketScope[0] : routeParams.closeBucketScope}
                 closeBucketRequest={Array.isArray(routeParams.closeBucketAt) ? routeParams.closeBucketAt[0] : routeParams.closeBucketAt}
                 onBucketOverlayChange={onBucketOverlayChange}
+                desktop={desktop}
                 focusTransactionId={requestedReviewTransactionId}
                 initialFilter={requestedReviewFilter}
                 onManageBuckets={scrollToBucketManager}
@@ -4474,6 +4506,7 @@ export default function MoreScreen({
             }
           >
             <ReportsInsightsView
+              desktop={desktop}
               monthLabel={new Date(
                 `${currentMonthPrefix}-01T12:00:00`,
               ).toLocaleDateString(undefined, {
@@ -4495,15 +4528,21 @@ export default function MoreScreen({
 
         {activeSettingsSection === "goals" && (
           <>
-            <View style={[styles.card, { backgroundColor: c.card, borderRadius: colors.radius, gap: 12 }]}>
-              <Text style={[styles.dataLabel, { color: c.foreground }]}>Protect bills first. Build savings next.</Text>
+            <SettingsColumns desktop={desktop} reverse compactAside>
+            <View style={[styles.card, { backgroundColor: c.card, borderRadius: colors.radius, gap: 12 }, desktop && { borderColor: c.primary + "44" }]}>
+              <Text style={[styles.dataLabel, { color: c.foreground }, desktop && styles.desktopGoalTitle]}>Protect bills first. Build savings next.</Text>
               <Text style={[styles.dataDesc, { color: c.mutedForeground }]}>
                 {sharedGoalCushion === null
                   ? "Review your account balances, income and bills before estimating room for new savings."
                   : `One shared estimated cushion: $${sharedGoalCushion.toFixed(2)}, from ${todayIso} through ${goalCushionReview?.endDate}. Based on the recorded Forecast after planned bills, debt payments and your safety floor—not an amount available for each goal or a monthly promise.`}
               </Text>
               <Pressable accessibilityRole="button" onPress={() => router.push("/(tabs)/monthly")}><Text style={{ color: c.primary, paddingVertical: 12 }}>Review Forecast</Text></Pressable>
-              {canEditHousehold && <Pressable accessibilityRole="button" onPress={() => setGoalEditor("new")}><Text style={{ color: c.primary, paddingVertical: 12 }}>Add savings goal</Text></Pressable>}
+              {canEditHousehold && (
+                <Pressable accessibilityRole="button" onPress={() => setGoalEditor("new")} style={desktop && [styles.desktopGoalButton, { backgroundColor: c.primary }]}>
+                  {desktop && <Feather name="plus" size={16} color={c.primaryForeground} />}
+                  <Text style={{ color: desktop ? c.primaryForeground : c.primary, paddingVertical: 12 }}>Add savings goal</Text>
+                </Pressable>
+              )}
             </View>
             <View
               style={[
@@ -4544,11 +4583,11 @@ export default function MoreScreen({
                       />
                     </View>
                     <View style={styles.dataBody}>
-                      <Text style={[styles.dataLabel, { color: c.foreground }]}>
+                      <Text style={[styles.dataLabel, { color: c.foreground }, desktop && styles.desktopGoalTitle]}>
                         {goal?.name ?? "Goal"}
                       </Text>
                       <Text
-                        style={[styles.dataDesc, { color: c.mutedForeground }]}
+                        style={[styles.dataDesc, { color: c.mutedForeground }, desktop && styles.desktopGoalDescription]}
                       >
                         {plan.message}
                       </Text>
@@ -4556,6 +4595,7 @@ export default function MoreScreen({
                         style={[
                           styles.growthTinyText,
                           { color: c.mutedForeground },
+                          desktop && [styles.desktopGoalRecorded, { color: c.foreground }],
                         ]}
                       >
                         Recorded ${goal?.current_amount.toFixed(2)} of ${goal?.target_amount.toFixed(2)}
@@ -4614,6 +4654,7 @@ export default function MoreScreen({
                 </Text>
               )}
             </View>
+            </SettingsColumns>
             {contributionGoalId && <Modal visible transparent animationType="fade" onRequestClose={() => { if (!goalContributionBusy) setContributionGoalId(null); }}>
               <View style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.65)" }}>
               <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: "90%", width: "100%", maxWidth: 520, alignSelf: "center", borderRadius: colors.radius, backgroundColor: c.card }} contentContainerStyle={{ padding: 20, gap: 12 }}>
@@ -5897,6 +5938,23 @@ export default function MoreScreen({
   );
 }
 
+/** Retain the original phone order and show related controls alongside each other on the web. */
+function SettingsColumns({ desktop, children, reverse, compactAside }: {
+  desktop: boolean;
+  children: [React.ReactNode, React.ReactNode];
+  reverse?: boolean;
+  compactAside?: boolean;
+}) {
+  if (!desktop) return <>{children}</>;
+  const [first, second] = children;
+  return (
+    <View style={styles.desktopColumns}>
+      <View style={styles.desktopColumn}>{reverse ? second : first}</View>
+      <View style={[styles.desktopColumn, compactAside && styles.desktopAside]}>{reverse ? first : second}</View>
+    </View>
+  );
+}
+
 function SLabel({ c, text }: { c: any; text: string }) {
   return (
     <Text
@@ -5997,6 +6055,14 @@ function PlanningToolToggle({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   scroller: { flex: 1 },
+  desktopContent: { maxWidth: 1800, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 44 },
+  desktopColumns: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 18 },
+  desktopColumn: { flexGrow: 1, flexBasis: 348, minWidth: 0 },
+  desktopAside: { flexBasis: 300, maxWidth: 390 },
+  desktopGoalTitle: { fontSize: 17, fontFamily: "Inter_700Bold", lineHeight: 23 },
+  desktopGoalDescription: { fontSize: 13, lineHeight: 20, marginTop: 6 },
+  desktopGoalRecorded: { fontSize: 14, lineHeight: 19, marginTop: 12, fontFamily: "Inter_600SemiBold" },
+  desktopGoalButton: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderRadius: 10 },
   content: {
     width: "100%",
     maxWidth: 760,

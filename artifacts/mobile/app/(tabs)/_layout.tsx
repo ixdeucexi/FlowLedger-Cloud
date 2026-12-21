@@ -20,6 +20,7 @@ import { OverdueDebtCountContext } from "@/components/MobileBrandHeader";
 import { PlanPreviewBanner } from "@/components/PlanPreviewBanner";
 import { useColors } from "@/hooks/useColors";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
+import { desktopAddDestination } from "@/lib/desktopActions";
 import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { useEffectiveThemeMode } from "@/hooks/useEffectiveThemeMode";
 import {
@@ -996,13 +997,16 @@ function ResponsiveDesktopChrome({
   enabled: boolean;
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   if (!enabled) return <>{children}</>;
 
   return (
     <React.Suspense
       fallback={<AppLoadingIntro phase="workspace" accessibilityLabel="FlowLedger is opening your workspace" />}
     >
-      <DesktopChrome>{children}</DesktopChrome>
+      <DesktopChrome onAdd={action => router.push(desktopAddDestination(action))}>
+        {children}
+      </DesktopChrome>
     </React.Suspense>
   );
 }

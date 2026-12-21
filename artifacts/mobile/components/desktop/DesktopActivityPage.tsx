@@ -125,6 +125,9 @@ export function DesktopActivityPage({
   search: controlledSearch,
   onSearchChange,
   accountFilterSlot,
+  transferActions,
+  attentionActions,
+  includesPlan,
   categoryFilter,
   onCategoryPress,
   typeFilter,
@@ -146,6 +149,9 @@ export function DesktopActivityPage({
   search: string;
   onSearchChange: (value: string) => void;
   accountFilterSlot?: React.ReactNode;
+  transferActions?: React.ReactNode;
+  attentionActions?: React.ReactNode;
+  includesPlan: boolean;
   categoryFilter: string;
   onCategoryPress: () => void;
   typeFilter: string;
@@ -158,8 +164,8 @@ export function DesktopActivityPage({
   onLoadMore: () => void;
 }) {
   const { width } = useWindowDimensions();
-  const stackInsights = width < 1320;
-  const stackHero = width < 1100;
+  const stackInsights = width < 1340;
+  const stackHero = width < 1110;
   const [tab, setTab] = useState<ActivityTab>("All Activity");
   const [account, setAccount] = useState("All Accounts");
   const [sortBy, setSortBy] = useState<
@@ -275,12 +281,12 @@ export function DesktopActivityPage({
         amount,
         percent: grandTotal ? Math.round((amount / grandTotal) * 100) : 0,
         color: [
-          "#6d3bea",
-          "#1570ef",
-          "#039855",
-          "#dc6803",
-          "#d92d20",
-          "#0e9384",
+          "#0bb69e",
+          "#538aff",
+          "#9e76ef",
+          "#e99835",
+          "#ea7289",
+          "#43a6c8",
         ][index % 6],
       }))
       .sort((a, b) => b.amount - a.amount)
@@ -306,12 +312,12 @@ export function DesktopActivityPage({
       >
         <PageHeader
           title="Activity"
-          description="Track every dollar in and out, then review what needs attention."
+          description="Review transactions, match payments and track cash flow."
           actions={
             <>
               <SecondaryButton
-                label="Export"
-                icon="upload"
+                label="Export CSV"
+                icon="download"
                 onPress={() => exportRows(filtered)}
               />
               <PrimaryButton label="Add Transaction" onPress={onAdd} />
@@ -320,20 +326,6 @@ export function DesktopActivityPage({
         />
         <DataFreshnessLabel compact />
         <DesktopCard style={styles.flowHero}>
-          <View style={styles.flowHeroHeader}>
-            <View style={styles.flowHeroHeading}>
-              <Text style={styles.flowEyebrow}>
-                {visibleSummaryIsPartial ? "LOADED TOTALS" : "CASH FLOW"}
-              </Text>
-              <Text style={styles.flowTitle}>{visibleSummary.title}</Text>
-            </View>
-            <StatusBadge
-              label={
-                visibleSummary.net >= 0 ? "Positive flow" : "Outflows higher"
-              }
-              tone={visibleSummary.net >= 0 ? "green" : "red"}
-            />
-          </View>
           <View
             style={StyleSheet.flatten([
               styles.flowHeroBody,
@@ -346,7 +338,9 @@ export function DesktopActivityPage({
                 stackHero ? styles.netFlowBlockStack : styles.netFlowBlock,
               ])}
             >
-              <Text style={styles.netFlowLabel}>NET MOVEMENT</Text>
+              <Text style={styles.netFlowLabel}>
+                {visibleSummaryIsPartial ? "LOADED TOTALS" : "NET MOVEMENT"} · {visibleSummary.title}
+              </Text>
               <Text
                 style={[
                   styles.netFlowValue,
@@ -355,14 +349,13 @@ export function DesktopActivityPage({
                       visibleSummary.net >= 0 ? palette.green : palette.red,
                   },
                 ]}
-
-
-
               >
                 {money(visibleSummary.net, true)}
               </Text>
               <Text style={styles.netFlowDetail}>
-                Income after bills and spending
+                {includesPlan && !hasLocalDisplayFilters
+                  ? "Includes planned payments"
+                  : "Cash flow for visible activity"}
               </Text>
             </View>
             <View
@@ -390,9 +383,6 @@ export function DesktopActivityPage({
                   <Text style={styles.flowSupportLabel}>INFLOWS</Text>
                   <Text
                     style={[styles.flowSupportValue, { color: palette.green }]}
-
-
-
                   >
                     {money(visibleSummary.income)}
                   </Text>
@@ -415,9 +405,6 @@ export function DesktopActivityPage({
                   <Text style={styles.flowSupportLabel}>OUTFLOWS</Text>
                   <Text
                     style={[styles.flowSupportValue, { color: palette.red }]}
-
-
-
                   >
                     {money(visibleSummary.out)}
                   </Text>
@@ -453,30 +440,33 @@ export function DesktopActivityPage({
             </View>
           ) : null}
         </DesktopCard>
-        <View style={styles.tabs} accessibilityRole="tablist">
-          {(
-            [
-              "All Activity",
-              "Transactions",
-              "Transfers",
-              "Adjustments",
-            ] as ActivityTab[]
-          ).map((item) => (
-            <Pressable
-              key={item}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: tab === item }}
-              aria-selected={tab === item}
-              onPress={() => setTab(item)}
-              style={[styles.tab, tab === item && styles.tabActive]}
-            >
-              <Text
-                style={[styles.tabText, tab === item && styles.tabTextActive]}
+        <View style={styles.actionBar}>
+          <View style={styles.tabs} accessibilityRole="tablist">
+            {(
+              [
+                "All Activity",
+                "Transactions",
+                "Transfers",
+                "Adjustments",
+              ] as ActivityTab[]
+            ).map((item) => (
+              <Pressable
+                key={item}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === item }}
+                aria-selected={tab === item}
+                onPress={() => setTab(item)}
+                style={[styles.tab, tab === item && styles.tabActive]}
               >
-                {item}
-              </Text>
-            </Pressable>
-          ))}
+                <Text
+                  style={[styles.tabText, tab === item && styles.tabTextActive]}
+                >
+                  {item}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={styles.attentionActions}>{attentionActions}</View>
         </View>
         <View
           style={StyleSheet.flatten([
@@ -490,18 +480,19 @@ export function DesktopActivityPage({
               stackInsights ? styles.activityCardStack : styles.activityCard,
             ])}
           >
-            <CardHeader
-              title="Recent Activity"
-              action={
+            <View style={styles.ledgerHead}>
+              <View style={styles.ledgerTitle}>
+                <Text style={styles.ledgerTitleText}>Recent Activity</Text>
                 <StatusBadge label={`${filtered.length} shown`} tone="gray" />
-              }
-            />
+              </View>
+              {transferActions}
+            </View>
             <View nativeID="guided-tour-transactions" style={styles.filters}>
               <View style={styles.activitySearch}>
                 <DesktopSearch
                   value={controlledSearch}
                   onChangeText={onSearchChange}
-                  placeholder="Search merchant or description..."
+                  placeholder="Search activity…"
                 />
               </View>
               <FilterButton
@@ -509,13 +500,13 @@ export function DesktopActivityPage({
                 onPress={onDateRangePress}
                 active={dateRangeLabel !== "This Month"}
               />
-              {accountFilterSlot !== undefined ? accountFilterSlot : <FilterButton
+              {accountFilterSlot === undefined ? <FilterButton
                 label={account}
                 onPress={() =>
                   cycle(account, ["All Accounts", ...accounts], setAccount)
                 }
                 active={account !== "All Accounts"}
-              />}
+              /> : null}
               <FilterButton
                 label={
                   categoryFilter === "all" ? "All Categories" : categoryFilter
@@ -542,6 +533,7 @@ export function DesktopActivityPage({
                 />
               ) : null}
             </View>
+            {accountFilterSlot ? <View style={styles.accountRow}>{accountFilterSlot}</View> : null}
             {hasMore ? (
               <View style={styles.loadedScopeNotice}>
                 <Feather name="info" size={13} color={palette.blue} />
@@ -621,7 +613,7 @@ export function DesktopActivityPage({
                   {group.rows.map((row) => (
                     <Pressable
                       key={row.id}
-                      accessibilityRole="button"
+                      {...ledgerRowProps}
                       accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
@@ -642,7 +634,7 @@ export function DesktopActivityPage({
                           category={row.category}
                           logoRef={row.logoRef}
                           kind={row.badgeKind}
-                          size={28}
+                          size={32}
                         />
                         <View style={styles.descriptionCopy}>
                           <Text style={table.cellStrong}>
@@ -663,7 +655,7 @@ export function DesktopActivityPage({
                         </View>
                       </View>
                       <View style={styles.colCategory}>
-                        <StatusBadge label={row.category} tone="gray" />
+                        <StatusBadge label={row.category} tone="gray" truncate />
                       </View>
                       <Text style={[table.cellText, styles.colAccount]}>
                         {row.accountName ?? "—"}
@@ -778,7 +770,7 @@ export function DesktopActivityPage({
                             {
                               backgroundColor: item.color,
                               width:
-                                `${Math.max(3, item.percent)}%` as `${number}%`,
+                                `${item.percent}%` as `${number}%`,
                             },
                           ]}
                         />
@@ -825,7 +817,7 @@ function SortHeader({
           : `Sort by ${label}`
       }
       onPress={() => onPress(column)}
-      style={[style, styles.sortHeader]}
+      style={[style, styles.sortHeader, column === "amount" && styles.amountHeader]}
     >
       <Text style={table.headerText}>{label}</Text>
       {active ? (
@@ -839,123 +831,81 @@ function SortHeader({
   );
 }
 
+const ledgerRowProps = { accessibilityRole: "button", dataSet: { ledgerRow: "true" } } as const;
+
 const styles = StyleSheet.create({
   pageScroll: { flex: 1, margin: -22 },
-  pageContent: { padding: 22 },
-  flowHero: { padding: 20, marginBottom: 14, borderRadius: 16 },
-  flowHeroHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 14,
-    marginBottom: 18,
-  },
-  flowHeroHeading: { flex: 1, minWidth: 0 },
-  flowEyebrow: {
-    color: palette.purple,
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 1,
-  },
-  flowTitle: {
-    color: palette.text,
-    fontSize: 20,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 4,
-  },
-  flowHeroBody: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "stretch",
-    gap: 18,
-  },
-  flowHeroBodyStack: { flexDirection: "column" },
+  pageContent: { padding: 22, gap: 16 },
+  flowHero: { paddingVertical: 18, paddingHorizontal: 22, marginTop: -12 },
+  flowHeroBody: { flexDirection: "row", alignItems: "stretch", gap: 20 },
+  flowHeroBodyStack: { flexDirection: "column", gap: 14 },
   netFlowBlockBase: {
-    minWidth: 360,
+    minWidth: 0,
     justifyContent: "center",
     paddingRight: 18,
     borderRightWidth: 1,
     borderRightColor: palette.borderSoft,
   },
-  netFlowBlock: { flex: 1.05 },
+  netFlowBlock: { flex: 1.1 },
   netFlowBlockStack: {
-    flexGrow: 0,
-    flexShrink: 0,
     flexBasis: "auto",
-    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: 10,
     paddingRight: 0,
-    paddingBottom: 16,
+    paddingBottom: 12,
     borderRightWidth: 0,
     borderBottomWidth: 1,
     borderBottomColor: palette.borderSoft,
-    minHeight: 96,
   },
   netFlowLabel: {
-    color: palette.muted,
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 0.8,
+    color: palette.textSecondary,
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.7,
+    textTransform: "uppercase",
   },
   netFlowValue: {
-    fontSize: 38,
-    lineHeight: 46,
+    fontSize: 28,
+    lineHeight: 36,
     fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -1.1,
-    marginTop: 3,
+    letterSpacing: -0.65,
+    marginVertical: 2,
+    fontVariant: ["tabular-nums"],
   },
-  netFlowDetail: {
-    color: palette.textSecondary,
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-  },
-  flowSupportGridBase: {
-    minWidth: 0,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "stretch",
-    gap: 10,
-  },
-  flowSupportGrid: { flex: 2 },
-  flowSupportGridStack: {
-    flexGrow: 0,
-    flexShrink: 0,
-    flexBasis: "auto",
-    width: "100%",
-  },
+  netFlowDetail: { color: palette.muted, fontSize: 12, fontFamily: "Inter_500Medium" },
+  flowSupportGridBase: { minWidth: 0, flexDirection: "row", gap: 12 },
+  flowSupportGrid: { flex: 3.1 },
+  flowSupportGridStack: { flexBasis: "auto", width: "100%" },
   flowSupportCard: {
     flex: 1,
-    minWidth: 185,
-    minHeight: 96,
+    minWidth: 0,
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     gap: 10,
-    padding: 13,
-    borderWidth: 1,
-    borderColor: palette.borderSoft,
-    borderRadius: 13,
-    backgroundColor: palette.surfaceMuted,
   },
   flowSupportIcon: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
-  flowSupportCopy: { flex: 1, minWidth: 145 },
+  flowSupportCopy: { flex: 1, minWidth: 0 },
   flowSupportLabel: {
     color: palette.muted,
-    fontSize: 9,
-    fontFamily: "Inter_800ExtraBold",
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
     letterSpacing: 0.7,
   },
   flowSupportValue: {
     color: palette.text,
-    fontSize: 17,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 3,
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    fontVariant: ["tabular-nums"],
+    marginTop: 5,
   },
   partialSummaryNotice: {
     minHeight: 42,
@@ -973,33 +923,26 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Inter_600SemiBold",
   },
-  tabs: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 4,
-    borderWidth: 1,
-    borderColor: palette.border,
-    borderRadius: 14,
-    marginBottom: 12,
-    padding: 4,
-    backgroundColor: palette.surfaceMuted,
+  actionBar: {
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center",
+    justifyContent: "space-between", gap: 12,
   },
+  attentionActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  tabs: { flexDirection: "row", alignItems: "center", gap: 22 },
   tab: {
-    minHeight: 44,
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    borderRadius: 10,
+    minHeight: 40, justifyContent: "center",
+    borderBottomWidth: 2, borderBottomColor: "transparent",
   },
-  tabActive: { backgroundColor: palette.purple },
-  tabText: {
-    color: palette.muted,
-    fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+  tabActive: { borderBottomColor: palette.purple },
+  tabText: { color: palette.muted, fontSize: 13, fontFamily: "Inter_600SemiBold" },
+  tabTextActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
+  ledgerHead: {
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center",
+    justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 12, gap: 10,
   },
-  tabTextActive: { color: "#ffffff", fontFamily: "Inter_700Bold" },
-  mainRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  ledgerTitle: { flexDirection: "row", alignItems: "center", gap: 10 },
+  ledgerTitleText: { color: palette.text, fontSize: 17, fontFamily: "Inter_700Bold" },
+  mainRow: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
   mainRowStack: { flexDirection: "column" },
   activityCardBase: {
     minWidth: 0,
@@ -1013,7 +956,7 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   insightsColumnBase: { minWidth: 240, gap: 12 },
-  insightsColumn: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
+  insightsColumn: { width: "24%", minWidth: 262, maxWidth: 360 },
   insightsColumnStack: {
     flexGrow: 0,
     flexShrink: 0,
@@ -1026,10 +969,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
-    padding: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     flexWrap: "wrap",
   },
-  activitySearch: { flexDirection: "row", flexGrow: 1, flexBasis: 280, maxWidth: 330 },
+  activitySearch: { flexDirection: "row", flexGrow: 1, flexBasis: 200, maxWidth: 330 },
+  accountRow: { width: "100%", maxWidth: 490 },
   loadedScopeNotice: {
     minHeight: 36,
     flexDirection: "row",
@@ -1048,13 +993,14 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   activityRow: { paddingVertical: 8 },
-  colDate: { flex: 0.82, minWidth: 84, paddingRight: 6 },
-  colDescription: { flex: 1.7, minWidth: 136, paddingRight: 6 },
-  colCategory: { flex: 1.05, minWidth: 100, paddingRight: 6 },
-  colAccount: { flex: 1, minWidth: 88, paddingRight: 6 },
-  colAmount: { flex: 0.92, minWidth: 160 },
-  colType: { flex: 0.88, minWidth: 81 },
-  colAction: { width: 24, alignItems: "flex-end" },
+  colDate: { flex: 0.84, minWidth: 99, paddingRight: 6 },
+  colDescription: { flex: 1.8, minWidth: 130, paddingRight: 8 },
+  colCategory: { flex: 1, minWidth: 86, paddingRight: 6 },
+  colAccount: { flex: 1, minWidth: 78, paddingRight: 6 },
+  colAmount: { flex: 1.1, minWidth: 132, alignItems: "flex-end", paddingRight: 18 },
+  amountHeader: { justifyContent: "flex-end" },
+  colType: { flex: 0.9, minWidth: 84 },
+  colAction: { width: 20, alignItems: "flex-end" },
   descriptionCell: { flexDirection: "row", alignItems: "center", gap: 7 },
   descriptionCopy: { flex: 1, minWidth: 0 },
   sortHeader: { flexDirection: "row", alignItems: "center", gap: 3 },
@@ -1072,6 +1018,7 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   runningBalance: {
+    textAlign: "right",
     color: palette.muted,
     fontSize: 10,
     fontFamily: "Inter_500Medium",
@@ -1111,8 +1058,8 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Inter_700Bold",
   },
-  spendingBody: { padding: 14 },
-  spendingItem: { marginBottom: 13 },
+  spendingBody: { padding: 16, gap: 16 },
+  spendingItem: { gap: 3 },
   spendingRow: {
     minHeight: 25,
     flexDirection: "row",

@@ -1448,33 +1448,39 @@ export default function FloScreen() {
     return <View style={{ flex: 1, backgroundColor: colors.background }}><View style={[styles.allowanceBar, { backgroundColor: colors.card, borderColor: colors.border }]}><Text style={[styles.allowanceCopy, { flex: 1, color: colors.mutedForeground }]}>{accessError ? "Flo chat access could not be checked. Essentials is available below." : "Checking Flo chat access. Essentials is available below."}</Text><Pressable accessibilityRole="button" accessibilityLabel="Retry Flo access check" onPress={() => void refreshAccess()} style={styles.allowanceButton}><Text style={{ color: colors.primary }}>Retry</Text></Pressable></View><BasicFlo facts={facts} baseline={baseline} /></View>;
   }
 
+  const allowancePanel = !floV4Preview ? <View style={[styles.allowanceBar, isDesktop && styles.allowanceDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={isDesktop ? styles.allowanceCopyDesktop : styles.allowanceInfo}><Text style={[styles.allowanceTitle, isDesktop && styles.railHeading, { color: colors.foreground }]}>{previewTier ? `Admin ${previewTier === "free" ? "Free" : "Pro"} preview` : hasFoundingAccess ? "Your existing Flo access" : actualPlan.tier === "pro" ? "Flo Pro" : "Flo chat preview"}</Text><Text style={[styles.allowanceCopy, isDesktop && styles.railCopy, { color: colors.mutedForeground }]}>{accessError ? "Your allowance could not be checked. Essentials stays available." : floAllowanceLabel(floAllowance)}</Text></View>
+        <View style={styles.allowanceActions}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Flo Essentials" onPress={() => setEssentialsOwner(creationOwnerKey)} style={[styles.allowanceButton, { backgroundColor: colors.primary + "15" }]}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Essentials</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={accessError ? "Retry Flo access check" : "Refresh Flo allowance"} onPress={() => void refreshAccess()} style={styles.allowanceButton}><Feather name="refresh-cw" size={16} color={colors.primary} /></Pressable>
+          {(previewTier ? previewTier !== "pro" : !hasFoundingAccess && actualPlan.tier !== "pro") ? <Pressable accessibilityRole="button" accessibilityLabel="View Flo Pro membership" onPress={() => router.push("/(tabs)/more?section=membership" as never)} style={styles.allowanceButton}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Pro</Text></Pressable> : null}
+        </View>
+      </View> : null;
+  const recentChats = isDesktop && !floV4Preview && preferencesReady && floPreferences.historyEnabled && chatScopeKey === floDataScopeKey
+    ? conversations.slice(0, 5) : [];
+
   return (
     <KeyboardAvoidingView
       style={[styles.screen, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <PremiumBackdrop variant="purple" />
-      <View style={[styles.header, { paddingTop: Platform.OS === "web" ? 12 : insets.top + 10, borderColor: colors.border, backgroundColor: colors.background }]}>
+      <View style={[styles.header, { paddingTop: Platform.OS === "web" ? 12 : insets.top + 10, borderColor: colors.border, backgroundColor: colors.background }, isDesktop && styles.desktopHeader]}>
         <FloLogo size={38} />
         <View style={styles.headerText}>
-          <Text accessibilityRole="header" style={[styles.title, { color: colors.foreground }]}>Flo</Text>
+          <Text accessibilityRole="header" style={[styles.title, isDesktop && styles.desktopTitle, { color: colors.foreground }]}>{isDesktop ? "Ask Flo" : "Flo"}</Text>
           <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>{floV4Preview ? "Chat not saved" : householdDisplayName(activeHousehold)}</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={creationSaving} onPress={() => { startNewConversation(); inputRef.current?.focus(); }} style={[styles.headerButton, { borderColor: colors.border, backgroundColor: colors.card }]}>
-          <Feather name="edit" size={18} color={colors.foreground} />
-          {isDesktop ? <Text style={[styles.headerButtonText, { color: colors.foreground }]}>New chat</Text> : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="New chat" disabled={creationSaving} onPress={() => { startNewConversation(); inputRef.current?.focus(); }} style={[styles.headerButton, { borderColor: colors.border, backgroundColor: isDesktop ? colors.primary : colors.card }]}>
+          <Feather name="edit" size={18} color={isDesktop ? colors.primaryForeground : colors.foreground} />
+          {isDesktop ? <Text style={[styles.headerButtonText, { color: colors.primaryForeground }]}>New chat</Text> : null}
         </Pressable>
         {!floV4Preview ? <FloConversationBar key={floDataScopeKey} compact desktop={isDesktop} conversations={conversations} activeId={activeConversationId} disabled={chat.sending || creationSaving || historyBusy} preferencesDisabled={!preferencesControlsReady} householdName={householdDisplayName(activeHousehold)} preferences={floPreferences} onNew={startNewConversation} onSelect={selectConversation} onRename={renameConversation} onDelete={removeConversation} onDeleteAll={removeAllConversations} onExport={exportConversations} onSearchHistory={searchHistory} onPreferencesChange={updatePreferences} /> : null}
       </View>
 
-      {!floV4Preview ? <View style={[styles.allowanceBar, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <View style={styles.allowanceInfo}><Text style={[styles.allowanceTitle, { color: colors.foreground }]}>{previewTier ? `Admin ${previewTier === "free" ? "Free" : "Pro"} preview` : hasFoundingAccess ? "Your existing Flo access" : actualPlan.tier === "pro" ? "Flo Pro" : "Flo chat preview"}</Text><Text style={[styles.allowanceCopy, { color: colors.mutedForeground }]}>{accessError ? "Your allowance could not be checked. Essentials stays available." : floAllowanceLabel(floAllowance)}</Text></View>
-        <View style={styles.allowanceActions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Open Flo Essentials" onPress={() => setEssentialsOwner(creationOwnerKey)} style={[styles.allowanceButton, { backgroundColor: colors.primary + "15" }]}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Essentials</Text></Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={accessError ? "Retry Flo access check" : "Refresh Flo allowance"} onPress={() => void refreshAccess()} style={styles.allowanceButton}><Feather name="refresh-cw" size={16} color={colors.primary} /></Pressable>
-          {(previewTier ? previewTier !== "pro" : !hasFoundingAccess && actualPlan.tier !== "pro") ? <Pressable accessibilityRole="button" accessibilityLabel="View Flo Pro membership" onPress={() => router.push("/(tabs)/more?section=membership" as never)} style={styles.allowanceButton}><Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold", fontSize: 12 }}>Pro</Text></Pressable> : null}
-        </View>
-      </View> : null}
+      {!isDesktop && allowancePanel}
+      <View style={[styles.screen, isDesktop && styles.workspace]}>
+      <View style={[styles.screen, isDesktop && [styles.chatPanel, { backgroundColor: colors.card, borderColor: colors.border }]]}>
       <ScrollView
         ref={scrollRef}
         style={styles.conversation}
@@ -1488,12 +1494,12 @@ export default function FloScreen() {
           </Pressable>
         ) : null}
         {!chat.messages.length ? (
-          <View style={styles.welcome}>
+          <View style={[styles.welcome, isDesktop && styles.desktopWelcome]}>
             <View style={[styles.welcomeMark, { backgroundColor: colors.primary + "12", borderColor: colors.primary + "25" }]}><FloLogo size={58} /></View>
-            <Text accessibilityRole="header" style={[styles.welcomeTitle, { color: colors.foreground }]}>Let’s make sense of your money.</Text>
+            <Text accessibilityRole="header" style={[styles.welcomeTitle, isDesktop && styles.desktopWelcomeTitle, { color: colors.foreground }]}>Let’s make sense of your money.</Text>
             <Text style={[styles.welcomeSubtitle, { color: colors.mutedForeground }]}>Ask about your bills, balances, or next move.</Text>
             <View style={[styles.questionGrid, isDesktop && styles.questionGridDesktop]}>
-              {quickPrompts.map((prompt, index) => <Pressable key={prompt} accessibilityRole="button" accessibilityLabel={`Ask Flo: ${prompt}`} disabled={historyBusy || !preferencesReady || !canAskNewQuestion} onPress={() => void send(prompt)} style={({ pressed }) => [styles.questionCard, isDesktop && styles.questionCardDesktop, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed || !preferencesReady ? 0.6 : 1 }]}>
+              {quickPrompts.map((prompt, index) => <Pressable key={prompt} accessibilityRole="button" accessibilityLabel={`Ask Flo: ${prompt}`} disabled={historyBusy || !preferencesReady || !canAskNewQuestion} onPress={() => void send(prompt)} style={({ pressed }) => [styles.questionCard, isDesktop && styles.questionCardDesktop, { backgroundColor: isDesktop ? colors.background : colors.card, borderColor: colors.border, opacity: pressed || !preferencesReady ? 0.6 : 1 }]}>
                 <Feather name={(["calendar", "credit-card", "trending-down", "help-circle"] as const)[index]} size={18} color={colors.primary} />
                 <Text style={[styles.questionText, { color: colors.foreground }]}>{prompt}</Text>
                 <Feather name="arrow-up-right" size={15} color={colors.mutedForeground} />
@@ -1631,6 +1637,53 @@ export default function FloScreen() {
         </View>
         <Text style={[styles.composerNote, { color: colors.mutedForeground }]}>{floV4Preview || !floPreferences.historyEnabled ? "This chat is not saved." : "Private to you in this household."} Check important details.</Text>
       </View>
+      </View>
+      {isDesktop && (
+        <ScrollView style={styles.rail} contentContainerStyle={styles.railContent} keyboardShouldPersistTaps="handled">
+          {allowancePanel}
+          <View style={[styles.railSection, { borderColor: colors.border, backgroundColor: colors.card }]}>
+            <View style={styles.railLabel}>
+              <Feather name={floV4Preview ? "lock" : "message-square"} size={17} color={colors.primary} />
+              <Text style={[styles.railHeading, { color: colors.foreground }]}>{floV4Preview ? "Temporary chat" : "Recent chats"}</Text>
+            </View>
+            {recentChats.length ? recentChats.map(conversation => {
+              const selected = activeConversationId === conversation.id;
+              return (
+                <Pressable
+                  key={conversation.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${conversation.title}`}
+                  accessibilityState={{ selected }}
+                  disabled={selected || historyBusy || creationSaving || chat.sending}
+                  onPress={() => selectConversation(conversation.id)}
+                  style={({ pressed }) => [styles.railItem, { backgroundColor: selected ? colors.primary + "18" : pressed ? colors.muted : colors.background }]}
+                >
+                  <Text numberOfLines={2} style={[styles.chatTitle, { color: selected ? colors.primary : colors.foreground }]}>{conversation.title}</Text>
+                  <Feather name="chevron-right" size={14} color={colors.mutedForeground} />
+                </Pressable>
+              );
+            }) : <Text style={[styles.railCopy, { color: colors.mutedForeground }]}>
+              {floV4Preview ? "This chat won’t appear in your history. Start a new chat to clear the conversation."
+                : !preferencesReady ? "Loading your settings…"
+                : floPreferences.historyEnabled ? "Your private conversations for this household will appear here."
+                : "History is off. You can change this in History & options."}
+            </Text>}
+          </View>
+          <View style={[styles.railSection, { borderColor: colors.border, backgroundColor: colors.card }]}>
+            <View style={styles.railLabel}>
+              <Feather name="command" size={17} color={colors.primary} />
+              <Text style={[styles.railHeading, { color: colors.foreground }]}>Keyboard shortcuts</Text>
+            </View>
+            {[["Send", "Enter"], ["New line", "Shift + Enter"]].map(([label, key]) => (
+              <View key={key} style={styles.shortcut}>
+                <Text style={[styles.railCopy, { color: colors.mutedForeground }]}>{label}</Text>
+                <Text style={[styles.key, { color: colors.foreground, backgroundColor: colors.background, borderColor: colors.border }]}>{key}</Text>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      )}
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -1663,6 +1716,24 @@ function decisionStillHasSource(decision: { status: string; scenario: { type?: s
 
 const styles = StyleSheet.create({
   screen: { flex: 1, minHeight: 0 },
+  desktopHeader: { width: "100%", maxWidth: 1800, alignSelf: "center", paddingHorizontal: 24, paddingTop: 22, paddingBottom: 18, borderBottomWidth: 0 },
+  desktopTitle: { fontSize: 27, letterSpacing: -0.8 },
+  workspace: { width: "100%", maxWidth: 1800, alignSelf: "center", flexDirection: "row", paddingHorizontal: 24, paddingBottom: 22, gap: 18 },
+  chatPanel: { minWidth: 0, borderWidth: 1, borderRadius: 18, overflow: "hidden" },
+  desktopWelcome: { maxWidth: 720, paddingVertical: 6 },
+  desktopWelcomeTitle: { fontSize: 28, lineHeight: 36, letterSpacing: -0.85 },
+  rail: { width: "26%", minWidth: 236, maxWidth: 340, flexGrow: 0, flexShrink: 0 },
+  railContent: { gap: 14 },
+  railSection: { padding: 16, gap: 10, borderWidth: 1, borderRadius: 16 },
+  railHeading: { fontSize: 15, lineHeight: 21, letterSpacing: -0.25, fontFamily: "Inter_700Bold" },
+  railCopy: { fontSize: 13, lineHeight: 20, fontFamily: "Inter_400Regular" },
+  railLabel: { flexDirection: "row", alignItems: "center", gap: 9 },
+  railItem: { flexDirection: "row", alignItems: "center", gap: 6, padding: 10, borderRadius: 10 },
+  chatTitle: { flex: 1, fontFamily: "Inter_600SemiBold", fontSize: 13, lineHeight: 18 },
+  shortcut: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 7 },
+  key: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 6, borderWidth: 1, fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  allowanceDesktop: { marginHorizontal: 0, marginTop: 0, flexDirection: "column", alignItems: "stretch", flexWrap: "nowrap", padding: 16, gap: 12 },
+  allowanceCopyDesktop: { gap: 6 },
   header: { minHeight: 74, paddingHorizontal: 16, paddingBottom: 12, flexDirection: "row", alignItems: "center", borderBottomWidth: 1, gap: 10 },
   headerText: { flex: 1, minWidth: 0 },
   title: { fontSize: 23, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.5 },
@@ -1680,7 +1751,7 @@ const styles = StyleSheet.create({
   questionGrid: { gap: 9 },
   questionGridDesktop: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   questionCard: { minHeight: 60, borderRadius: 17, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 13, flexDirection: "row", alignItems: "center", gap: 12 },
-  questionCardDesktop: { width: "48%", flexGrow: 1, minHeight: 88 },
+  questionCardDesktop: { width: "48%", flexGrow: 1, minHeight: 78, paddingHorizontal: 12, gap: 9, borderRadius: 13 },
   questionText: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 19, fontFamily: "Inter_600SemiBold" },
   messageAuthor: { fontSize: 10, fontFamily: "Inter_700Bold", marginBottom: 6 },
   composerNote: { width: "100%", maxWidth: 820, alignSelf: "center", fontSize: 10, lineHeight: 15, fontFamily: "Inter_400Regular", marginTop: 8, textAlign: "center" },

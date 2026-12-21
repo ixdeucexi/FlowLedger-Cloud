@@ -525,7 +525,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
       <PremiumBackdrop variant="green" />
       <ScrollView
         style={styles.pageScroll}
-        contentContainerStyle={[styles.pageContent, { paddingBottom: hasDirtyEdits ? 20 : insets.bottom + 96 }]}
+        contentContainerStyle={[styles.pageContent, isDesktop && styles.desktopPage, { paddingBottom: hasDirtyEdits || isDesktop ? 20 : insets.bottom + 96 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -554,6 +554,8 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         <Pressable accessibilityRole="button" onPress={reloadSavedBudgets} style={styles.inlineButton}><Text style={[styles.actionText, { color: c.primary }]}>Reload saved budgets</Text></Pressable>
       </View> : null}
 
+      <View style={isDesktop && styles.desktopOverview}>
+      <View style={isDesktop && styles.desktopColumn}>
       <View style={[styles.monthCard, { backgroundColor: c.card }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Previous month" disabled={saving || year === 2000 && month === 0} onPress={() => shiftMonth(-1)} style={styles.monthBtn}><Feather name="chevron-left" size={18} color={c.foreground} /></Pressable>
         <Text style={[styles.monthTitle, { color: c.foreground }]}>{MONTH_FULL[month]} {year}</Text>
@@ -571,7 +573,8 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
       </View>
       <Text style={[styles.totalsNote, { color: c.mutedForeground }]}>Totals cover categories with a monthly budget or planned bill amount.</Text>
 
-      <View style={[styles.applyCard, { backgroundColor: c.card, borderColor: c.border }]}>
+      </View>
+      <View style={[styles.applyCard, isDesktop && styles.desktopColumn, { backgroundColor: c.card, borderColor: c.border }]}>
         <Text style={[styles.inputLabel, { color: c.mutedForeground }]}>Apply edited budgets</Text>
         <View style={styles.applyOptions}>
           {[{ repeat: false, label: "This month only" }, { repeat: true, label: "Every month" }].map(option => (
@@ -590,6 +593,7 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         {!canEditHousehold ? <Text style={[styles.rowSub, { color: c.mutedForeground }]}>You have view-only access to this household.</Text> : null}
       </View>
 
+      </View>
       <View style={styles.filterRow}>
         {(["all", "over", "watch", "available"] as Filter[]).map(item => (
           <Pressable key={item} onPress={() => setFilter(item)} style={[styles.filterChip, { backgroundColor: filter === item ? c.primary : c.card }]}>
@@ -598,12 +602,12 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         ))}
       </View>
 
-      <View style={styles.rows}>
+      <View style={[styles.rows, isDesktop && styles.desktopRows]}>
         {visibleRows.map(row => {
           const rowEditable = canEditCategory(row.category);
           const color = !row.hasBudget ? c.mutedForeground : row.status === "over" ? c.destructive : row.status === "watch" ? c.warning : CAT_COLORS[row.category] ?? c.primary;
           return (
-            <View key={`${currentScopeKey}/${row.category}`} testID={`category-budget-${row.category}`} style={[styles.rowCard, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View key={`${currentScopeKey}/${row.category}`} testID={`category-budget-${row.category}`} style={[styles.rowCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.border }]}>
               <View style={styles.rowTop}>
                 <View style={[styles.icon, { backgroundColor: color + "18" }]}>
                   <Feather name={row.status === "over" ? "alert-triangle" : row.status === "watch" ? "eye" : "tag"} size={15} color={color} />
@@ -674,11 +678,11 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
         </Pressable>
       </View> : null}
 
-      <Modal visible={!!moveTarget} transparent animationType="slide" onRequestClose={() => setMoveTarget(null)}>
+      <Modal visible={!!moveTarget} transparent animationType={isDesktop ? "fade" : "slide"} onRequestClose={() => setMoveTarget(null)}>
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-        <Pressable style={styles.overlay} onPress={() => setMoveTarget(null)}>
-          <Pressable style={[styles.sheet, { backgroundColor: c.card }]} onPress={() => {}}>
-            <View style={[styles.handle, { backgroundColor: c.mutedForeground }]} />
+        <Pressable style={[styles.overlay, isDesktop && { justifyContent: "center" }]} onPress={() => setMoveTarget(null)}>
+          <Pressable style={[styles.sheet, isDesktop && { borderRadius: 20 }, { backgroundColor: c.card }]} onPress={() => {}}>
+            {!isDesktop && <View style={[styles.handle, { backgroundColor: c.mutedForeground }]} />}
             <Text style={[styles.sheetTitle, { color: c.foreground }]}>Move money to {moveTarget?.category}</Text>
             <Text style={[styles.noticeText, { color: c.mutedForeground }]}>Choose a source. The adjustment stays in your draft until you Save changes.</Text>
             {sourceOptions.length ? <ScrollView style={styles.sourceList} showsVerticalScrollIndicator contentContainerStyle={styles.sourceScroller} keyboardShouldPersistTaps="handled">
@@ -746,6 +750,11 @@ function statusRank(status: CategoryPlanRow["status"]) {
 }
 
 const styles = StyleSheet.create({
+  desktopPage: { width: "100%", maxWidth: 1800, alignSelf: "center", paddingHorizontal: 8, paddingTop: 12 },
+  desktopOverview: { flexDirection: "row", marginBottom: 8 },
+  desktopColumn: { flex: 1, minWidth: 0 },
+  desktopRows: { flexDirection: "row", flexWrap: "wrap", gap: 14 },
+  desktopCard: { flexBasis: "31%", minWidth: 340, flexGrow: 1, borderRadius: 16, marginBottom: 0, shadowOpacity: 0, elevation: 0 },
   screen: { flex: 1 },
   pageScroll: { flex: 1 },
   pageContent: { flexGrow: 1 },

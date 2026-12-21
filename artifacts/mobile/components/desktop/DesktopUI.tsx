@@ -6,7 +6,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React from "react";
 import { StyleSheet, type ViewStyle } from "react-native";
 
-// The web sidebar and panels share the mobile theme and its semantic colors.
+// Web panels inherit the chosen accent and contrast, with their own canvas and surfaces.
 // Keep the existing CSS variable names for pages that use the desktop palette.
 const desktopLight = {
   "--fl-desktop-canvas": colors.light.background,
@@ -33,20 +33,20 @@ const desktopLight = {
 };
 
 const desktopDark: Record<keyof typeof desktopLight, string> = {
-  "--fl-desktop-canvas": "#03040b",
-  "--fl-desktop-surface": "#0b0e17",
-  "--fl-desktop-surface-muted": "#101522",
-  "--fl-desktop-border": "#252b3a",
-  "--fl-desktop-border-soft": "#1a2030",
+  "--fl-desktop-canvas": "#070d19",
+  "--fl-desktop-surface": "#101928",
+  "--fl-desktop-surface-muted": "#182439",
+  "--fl-desktop-border": "#26354b",
+  "--fl-desktop-border-soft": "#202d41",
   "--fl-desktop-text": "#f8fafc",
   "--fl-desktop-text-secondary": "#d0d5dd",
-  "--fl-desktop-muted": "#98a2b3",
-  "--fl-desktop-faint": "#667085",
-  "--fl-desktop-purple": "#9f5cff",
-  "--fl-desktop-purple-strong": "#c4b5fd",
-  "--fl-desktop-purple-soft": "#211638",
-  "--fl-desktop-green": "#34d399",
-  "--fl-desktop-green-soft": "#0b2c24",
+  "--fl-desktop-muted": "#a5b4c9",
+  "--fl-desktop-faint": "#8b9db7",
+  "--fl-desktop-purple": "#7445d8",
+  "--fl-desktop-purple-strong": "#cdbbff",
+  "--fl-desktop-purple-soft": "#292247",
+  "--fl-desktop-green": "#4cdbb6",
+  "--fl-desktop-green-soft": "#10362f",
   "--fl-desktop-red": "#fb7185",
   "--fl-desktop-red-soft": "#35141c",
   "--fl-desktop-amber": "#fbbf24",
@@ -94,7 +94,7 @@ export function desktopThemeVariables(isDark: boolean, appearance: AppearancePre
     ...(customized ? {
       "--fl-desktop-canvas": c.background,
       "--fl-desktop-primary-foreground": c.primaryForeground,
-      "--fl-desktop-surface": isDark ? appearance.contrast === "high" ? "#080c14" : "#0b0e17" : "#ffffff",
+      "--fl-desktop-surface": isDark ? appearance.contrast === "high" ? "#080c14" : "#101928" : "#ffffff",
       "--fl-desktop-border": appearance.contrast === "high" ? c.border : variables["--fl-desktop-border"],
       "--fl-desktop-border-soft": appearance.contrast === "high" ? c.border : variables["--fl-desktop-border-soft"],
       "--fl-desktop-text": c.foreground,
@@ -481,34 +481,35 @@ export const desktopTableStyles = StyleSheet.create({
 });
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: desktopPalette.canvas, padding: 22 },
+  page: { flex: 1, minWidth: 0, minHeight: 0, width: "100%", maxWidth: 1800, alignSelf: "center", backgroundColor: desktopPalette.canvas, padding: 22, paddingHorizontal: 24 },
   pageHeader: {
-    minHeight: 56,
+    minHeight: 54,
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     gap: 18,
     marginBottom: 14,
   },
-  pageHeaderCopy: { flex: 1 },
+  pageHeaderCopy: { flex: 1, minWidth: 215 },
   pageTitle: {
     color: desktopPalette.text,
-    fontSize: 30,
-    lineHeight: 36,
+    fontSize: 27,
+    lineHeight: 33,
     fontFamily: "Inter_700Bold",
-    letterSpacing: -1.1,
+    letterSpacing: -0.9,
   },
   pageDescription: {
     color: desktopPalette.muted,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
     fontFamily: "Inter_400Regular",
     marginTop: 2,
   },
-  pageActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  pageActions: { maxWidth: "100%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   primaryButton: {
-    minHeight: 42,
-    borderRadius: 12,
+    minHeight: 38,
+    borderRadius: 9,
     backgroundColor: desktopPalette.purple,
     paddingHorizontal: 15,
     flexDirection: "row",
@@ -522,8 +523,8 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
   },
   secondaryButton: {
-    minHeight: 42,
-    borderRadius: 12,
+    minHeight: 38,
+    borderRadius: 9,
     backgroundColor: desktopPalette.surface,
     borderWidth: 1,
     borderColor: desktopPalette.border,
@@ -541,7 +542,7 @@ const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 18,
+    borderRadius: 15,
     backgroundColor: desktopPalette.surface,
   },
   metricCard: {
@@ -550,7 +551,7 @@ const styles = StyleSheet.create({
     minHeight: 106,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 18,
+    borderRadius: 15,
     backgroundColor: desktopPalette.surface,
     padding: 15,
     flexDirection: "row",
@@ -558,7 +559,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  metricCopy: { flex: 1, minWidth: 175 },
+  metricCopy: { flex: 1, minWidth: 122 },
   metricLabel: {
     color: desktopPalette.textSecondary,
     fontSize: 12,
@@ -619,7 +620,7 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 12,
+    borderRadius: 9,
     backgroundColor: desktopPalette.surface,
     paddingHorizontal: 11,
   },
@@ -635,7 +636,7 @@ const styles = StyleSheet.create({
     minWidth: 118,
     borderWidth: 1,
     borderColor: desktopPalette.border,
-    borderRadius: 12,
+    borderRadius: 9,
     backgroundColor: desktopPalette.surface,
     paddingHorizontal: 11,
     flexDirection: "row",

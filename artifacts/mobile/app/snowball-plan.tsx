@@ -93,7 +93,6 @@ function SnowballPlanScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isDesktop = useDesktopExperience();
-  const twoColumn = isDesktop && width >= 1080;
   const params = useLocalSearchParams<{ paymentId?: string; suggested?: string; transactionId?: string }>();
   const {
     activeHousehold,
@@ -360,6 +359,63 @@ function SnowballPlanScreen() {
     });
   };
 
+  // Keep the schedule beside the order when space allows, without displacing an active editor.
+  const schedulePosition = !isDesktop ? "below" : !canManageExtra ? "right" : width >= 1480 ? "middle" : "below";
+  const paymentTimeline = (
+    <View style={[styles.sectionCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.border }]}>
+      <View style={styles.sectionHeader}>
+        <View style={styles.flexOne}>
+          <Text style={[styles.sectionEyebrow, { color: c.primary }]}>FORECAST SCHEDULE</Text>
+          <Text style={[styles.sectionTitle, { color: c.foreground }]}>{monthLabel} payment timeline</Text>
+          <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>Payoffs and rollovers remain on the original payment date.</Text>
+        </View>
+        <Feather name="calendar" size={20} color={c.primary} />
+      </View>
+      {timeline.length ? timeline.map((group, groupIndex) => (
+        <View key={group.date} style={styles.timelineGroup}>
+          <View style={styles.timelineRail}>
+            <View style={[styles.timelineDot, { backgroundColor: c.primary }]} />
+            {groupIndex < timeline.length - 1 ? <View style={[styles.timelineLine, { backgroundColor: c.border }]} /> : null}
+          </View>
+          <View style={styles.timelineBody}>
+            <View style={styles.timelineHeader}>
+              <Text style={[styles.timelineDate, { color: c.foreground }]}>{readableDate(group.date)}</Text>
+              <Text style={[styles.timelineTotal, { color: c.foreground }]}>{money(group.total)} planned</Text>
+            </View>
+            {group.allocations.map(allocation => (
+              <View key={allocation.id} style={[styles.timelineAllocation, { borderTopColor: c.border }]}>
+                <View style={[styles.kindBadge, { backgroundColor: allocation.kind === "rollover" ? c.success + "18" : allocation.kind === "extra" ? c.primary + "18" : c.background }]}>
+                  <Text style={[styles.kindBadgeText, { color: allocation.kind === "rollover" ? c.success : allocation.kind === "extra" ? c.primary : c.mutedForeground }]}>{allocationLabel(allocation.kind, Boolean(allocation.pauseRedirect))}</Text>
+                </View>
+                <View style={styles.allocationCopy}>
+                  <Text style={[styles.allocationName, { color: c.foreground }]}>{allocation.targetBillName}</Text>
+                  <Text style={[styles.allocationDetail, { color: c.mutedForeground }]}>
+                    {allocation.pauseRedirect
+                      ? `Temporary paused payment from ${bills.find(bill => bill.id === allocation.pauseRedirect?.fromBillId)?.name ?? "another debt"}`
+                      : allocation.kind === "rollover"
+                      ? allocation.sourceBillName
+                        ? `Unused payment from ${allocation.sourceBillName}`
+                        : "Planned payoff extra above the lender minimum"
+                      : allocation.kind === "extra"
+                        ? "Separate safe extra payment"
+                        : allocation.paidOff
+                          ? "Scheduled payment closes this balance"
+                          : "Scheduled creditor payment"}
+                  </Text>
+                </View>
+                <Text style={[styles.allocationAmount, { color: allocation.kind === "rollover" ? c.success : c.foreground }]}>{money(allocation.amount)}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )) : (
+        <View style={[styles.timelineEmpty, { backgroundColor: c.background + "88" }]}>
+          <Text style={[styles.smallCopy, { color: c.mutedForeground }]}>No scheduled debt payments are available for this month.</Text>
+        </View>
+      )}
+    </View>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: c.background }]}>
       <PremiumBackdrop variant="purple" />
@@ -384,9 +440,9 @@ function SnowballPlanScreen() {
             <Feather name="chevron-left" size={22} color={c.foreground} />
           </Pressable>
           <View style={styles.headerCopy}>
-            <Text style={[styles.eyebrow, { color: c.primary }]}>DEBT PAYOFF PLAN</Text>
+            {!isDesktop ? <Text style={[styles.eyebrow, { color: c.primary }]}>DEBT PAYOFF PLAN</Text> : null}
             <Text style={[styles.title, isDesktop && styles.desktopTitle, !isDesktop && width < 360 && { fontSize: 24 }, { color: c.foreground }]}>Debt Payoff Planner</Text>
-            {isDesktop ? <Text style={[styles.headerSubtitle, { color: c.mutedForeground }]}>See the full payoff order, preview safe extra money, and follow the exact schedule used by Forecast.</Text> : null}
+            {isDesktop ? <Text style={[styles.headerSubtitle, { color: c.mutedForeground }]}>Review your payoff order and see how each payment affects your plan.</Text> : null}
             <DataFreshnessLabel compact />
           </View>
           {isDesktop ? (
@@ -401,32 +457,32 @@ function SnowballPlanScreen() {
         <PlanFeatureGate feature="debt_payoff" compact>
           <View style={[styles.hero, isDesktop && styles.heroDesktop, { backgroundColor: c.card, borderColor: c.primary + "55" }]}>
             <View pointerEvents="none" style={[styles.heroGlow, { backgroundColor: c.primary + "24" }]} />
-            <View style={styles.heroTop}>
-              <View style={[styles.heroLogo, { backgroundColor: c.primary + "13" }]}>
-                <FloLogo size={isDesktop ? 64 : 52} />
-              </View>
+            <View style={[styles.heroTop, isDesktop && styles.heroTopDesktop]}>
+              {!isDesktop ? <View style={[styles.heroLogo, { backgroundColor: c.primary + "13" }]}>
+                <FloLogo size={52} />
+              </View> : null}
               <View style={[styles.heroCopyWrap, !isDesktop && styles.heroCopyWrapMobile]}>
-                <Text style={[styles.heroLabel, { color: c.primary }]}>CURRENT TARGET</Text>
+                <Text style={[styles.heroLabel, { color: c.primary }]}>CURRENT TARGET{isDesktop ? <Text style={[styles.strategyPillText, { color: c.mutedForeground }]}>  ·  {strategyName}</Text> : null}</Text>
                 <Text style={[styles.heroTitle, isDesktop && styles.heroTitleDesktop, { color: c.foreground }]}>{target?.name ?? "No active target"}</Text>
                 <Text style={[styles.heroCopy, { color: c.mutedForeground }]}>Your required payments stay intact. When one debt closes, unused money moves to the next debt on the same date.</Text>
               </View>
-              <View style={[styles.strategyPill, { backgroundColor: c.primary + "18" }]}>
+              {!isDesktop ? <View style={[styles.strategyPill, { backgroundColor: c.primary + "18" }]}>
                 <Feather name="trending-down" size={14} color={c.primary} />
                 <Text style={[styles.strategyPillText, { color: c.primary }]}>{strategyName}</Text>
-              </View>
+              </View> : null}
             </View>
-            <View style={[styles.metrics, !isDesktop && styles.metricsMobile]}>
-              <View style={[styles.metric, !isDesktop && styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
+            <View style={[styles.metrics, isDesktop ? styles.metricsDesktop : styles.metricsMobile]}>
+              <View style={[styles.metric, isDesktop ? styles.metricDesktop : styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
                 <Text style={[styles.metricLabel, { color: c.mutedForeground }]}>ACTIVE DEBT</Text>
                 <Text style={[styles.metricValue, { color: c.foreground }]}>{money(totalDebt)}</Text>
                 <Text style={[styles.metricDetail, { color: c.mutedForeground }]}>{plannerRows.length} {plannerRows.length === 1 ? "debt" : "debts"} in plan</Text>
               </View>
-              <View style={[styles.metric, !isDesktop && styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
+              <View style={[styles.metric, isDesktop ? styles.metricDesktop : styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
                 <Text style={[styles.metricLabel, { color: c.mutedForeground }]}>MONTH PLAN PREVIEW</Text>
                 <Text style={[styles.metricValue, { color: c.success }]}>{money(totalPlanned)}</Text>
                 <Text style={[styles.metricDetail, { color: c.mutedForeground }]}>{money(scheduledForecast)} scheduled + {money(draftExtra)} extra</Text>
               </View>
-              <View style={[styles.metric, !isDesktop && styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
+              <View style={[styles.metric, isDesktop ? styles.metricDesktop : styles.metricMobile, { backgroundColor: c.background + "99", borderColor: c.border }]}>
                 <Text style={[styles.metricLabel, { color: c.mutedForeground }]}>PROJECTED PAYOFF</Text>
                 <Text style={[styles.metricValue, { color: c.primary }]}>{readableMonth(preview.debtFreeDate)}</Text>
                 <Text style={[styles.metricDetail, { color: c.mutedForeground }]}>{draftExtra > 0 ? `Includes ${money(draftExtra)} extra` : "Current plan"}</Text>
@@ -452,9 +508,9 @@ function SnowballPlanScreen() {
             </View>
           ) : null}
 
-          <View style={[styles.workspace, twoColumn && styles.workspaceDesktop]}>
-            <View style={[styles.primaryColumn, twoColumn && styles.primaryColumnDesktop]}>
-              <View style={[styles.sectionCard, { backgroundColor: c.card, borderColor: c.border }]}>
+          <View style={[styles.workspace, isDesktop && styles.workspaceDesktop]}>
+            <View style={[styles.primaryColumn, isDesktop && styles.primaryColumnDesktop]}>
+              <View style={[styles.sectionCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.border }]}>
                 <View style={styles.sectionHeader}>
                   <View style={styles.flexOne}>
                     <Text style={[styles.sectionEyebrow, { color: c.primary }]}>PAYOFF ORDER</Text>
@@ -561,62 +617,13 @@ function SnowballPlanScreen() {
                 )}
               </View>
 
-              <View style={[styles.sectionCard, { backgroundColor: c.card, borderColor: c.border }]}>
-                <View style={styles.sectionHeader}>
-                  <View style={styles.flexOne}>
-                    <Text style={[styles.sectionEyebrow, { color: c.primary }]}>FORECAST SCHEDULE</Text>
-                    <Text style={[styles.sectionTitle, { color: c.foreground }]}>{monthLabel} payment timeline</Text>
-                    <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>Payoffs and rollovers remain on the original payment date.</Text>
-                  </View>
-                  <Feather name="calendar" size={20} color={c.primary} />
-                </View>
-                {timeline.length ? timeline.map((group, groupIndex) => (
-                  <View key={group.date} style={styles.timelineGroup}>
-                    <View style={styles.timelineRail}>
-                      <View style={[styles.timelineDot, { backgroundColor: c.primary }]} />
-                      {groupIndex < timeline.length - 1 ? <View style={[styles.timelineLine, { backgroundColor: c.border }]} /> : null}
-                    </View>
-                    <View style={styles.timelineBody}>
-                      <View style={styles.timelineHeader}>
-                        <Text style={[styles.timelineDate, { color: c.foreground }]}>{readableDate(group.date)}</Text>
-                        <Text style={[styles.timelineTotal, { color: c.foreground }]}>{money(group.total)} planned</Text>
-                      </View>
-                      {group.allocations.map(allocation => (
-                        <View key={allocation.id} style={[styles.timelineAllocation, { borderTopColor: c.border }]}>
-                          <View style={[styles.kindBadge, { backgroundColor: allocation.kind === "rollover" ? c.success + "18" : allocation.kind === "extra" ? c.primary + "18" : c.background }]}>
-                            <Text style={[styles.kindBadgeText, { color: allocation.kind === "rollover" ? c.success : allocation.kind === "extra" ? c.primary : c.mutedForeground }]}>{allocationLabel(allocation.kind, Boolean(allocation.pauseRedirect))}</Text>
-                          </View>
-                          <View style={styles.allocationCopy}>
-                            <Text style={[styles.allocationName, { color: c.foreground }]}>{allocation.targetBillName}</Text>
-                            <Text style={[styles.allocationDetail, { color: c.mutedForeground }]}>
-                              {allocation.pauseRedirect
-                                ? `Temporary paused payment from ${bills.find(bill => bill.id === allocation.pauseRedirect?.fromBillId)?.name ?? "another debt"}`
-                                : allocation.kind === "rollover"
-                                ? allocation.sourceBillName
-                                  ? `Unused payment from ${allocation.sourceBillName}`
-                                  : "Planned payoff extra above the lender minimum"
-                                : allocation.kind === "extra"
-                                  ? "Separate safe extra payment"
-                                  : allocation.paidOff
-                                    ? "Scheduled payment closes this balance"
-                                    : "Scheduled creditor payment"}
-                            </Text>
-                          </View>
-                          <Text style={[styles.allocationAmount, { color: allocation.kind === "rollover" ? c.success : c.foreground }]}>{money(allocation.amount)}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                )) : (
-                  <View style={[styles.timelineEmpty, { backgroundColor: c.background + "88" }]}>
-                    <Text style={[styles.smallCopy, { color: c.mutedForeground }]}>No scheduled debt payments are available for this month.</Text>
-                  </View>
-                )}
-              </View>
+              {schedulePosition === "below" ? paymentTimeline : null}
             </View>
 
-            <View style={[styles.sideColumn, twoColumn && styles.sideColumnDesktop]}>
-              {strategyTargets ? <View accessibilityLabel="Payoff strategy comparison" style={[styles.sectionCard, { backgroundColor: c.card, borderColor: c.border }]}>
+            {schedulePosition === "middle" ? <View style={styles.timelineColumn}>{paymentTimeline}</View> : null}
+            <View style={[styles.sideColumn, isDesktop && styles.sideColumnDesktop]}>
+              {schedulePosition === "right" ? paymentTimeline : null}
+              {strategyTargets ? <View accessibilityLabel="Payoff strategy comparison" style={[styles.sectionCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.border }]}>
                 <Text style={[styles.sectionEyebrow, { color: c.primary }]}>COMPARE STRATEGIES</Text>
                 <Text style={[styles.sectionTitle, { color: c.foreground }]}>Compare payoff strategies</Text>
                 <Text style={[styles.smallCopy, { color: c.mutedForeground }]}>Compare this month’s opening debt balances: Snowball starts with the smallest balance; Avalanche starts with the highest APR. Your saved Forecast keeps its current Snowball schedule.</Text>
@@ -626,7 +633,7 @@ function SnowballPlanScreen() {
                   {strategyTargets[method] ? <Text style={[styles.smallCopy, { color: c.mutedForeground }]}>{money(strategyTargets[method].balance)} · {strategyTargets[method].apr.toFixed(2)}% APR</Text> : null}
                 </View>)}
               </View> : null}
-              {canManageExtra ? <View style={[styles.plannerCard, { backgroundColor: c.card, borderColor: c.primary + "55" }]}>
+              {canManageExtra ? <View style={[styles.plannerCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.primary + "55" }]}>
                 <View style={styles.sectionHeader}>
                   <View style={styles.flexOne}>
                     <Text style={[styles.sectionEyebrow, { color: c.primary }]}>SAFE EXTRA SIMULATOR</Text>
@@ -740,7 +747,7 @@ function SnowballPlanScreen() {
             </View>
           </View>
           {scheduledPlans.length > 0 ? (
-            <View style={[styles.sectionCard, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View style={[styles.sectionCard, isDesktop && styles.desktopCard, { backgroundColor: c.card, borderColor: c.border }]}>
               <Text style={[styles.sectionEyebrow, { color: c.primary }]}>SAVED PLANS</Text>
               <Text style={[styles.sectionTitle, { color: c.foreground }]}>Extra payment history</Text>
               <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>Open a scheduled plan to review or change it.</Text>
@@ -783,21 +790,22 @@ export default function SnowballPlanRoute() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { width: "100%", paddingHorizontal: 20, gap: 16 },
-  desktopContent: { maxWidth: 1360, alignSelf: "center", paddingHorizontal: 34, gap: 20 },
+  desktopContent: { maxWidth: 1640, alignSelf: "center", paddingHorizontal: 28, gap: 18 },
   flexOne: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
   headerCopy: { flex: 1 },
   back: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   eyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.2 },
   title: { fontSize: 29, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.8 },
-  desktopTitle: { fontSize: 40, letterSpacing: -1.2 },
+  desktopTitle: { fontSize: 28, letterSpacing: -0.8 },
   headerSubtitle: { fontSize: 13, lineHeight: 19, marginTop: 3, maxWidth: 720 },
   forecastBadge: { minHeight: 34, borderRadius: 999, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12 },
   forecastBadgeMobile: { minHeight: 30, paddingHorizontal: 9 },
   liveDot: { width: 7, height: 7, borderRadius: 99 },
   forecastBadgeText: { fontSize: 9, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.8 },
   hero: { borderWidth: 1, borderRadius: 24, padding: 17, overflow: "hidden" },
-  heroDesktop: { padding: 24, borderRadius: 28 },
+  heroDesktop: { padding: 20, borderRadius: 18, flexDirection: "row", alignItems: "center", gap: 24 },
+  heroTopDesktop: { flex: 1, minWidth: 0 },
   heroGlow: { position: "absolute", width: 270, height: 270, borderRadius: 999, top: -150, right: -80 },
   heroTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 },
   heroLogo: { width: 72, height: 72, borderRadius: 22, alignItems: "center", justifyContent: "center" },
@@ -805,12 +813,14 @@ const styles = StyleSheet.create({
   heroCopyWrapMobile: { minWidth: 120 },
   heroLabel: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 1 },
   heroTitle: { fontSize: 24, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.5, marginTop: 2 },
-  heroTitleDesktop: { fontSize: 31 },
+  heroTitleDesktop: { fontSize: 26 },
   heroCopy: { fontSize: 13, lineHeight: 19, marginTop: 5, maxWidth: 760 },
   strategyPill: { minHeight: 36, borderRadius: 999, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 7 },
   strategyPillText: { fontSize: 11, fontFamily: "Inter_800ExtraBold" },
   metrics: { flexDirection: "row", gap: 12, marginTop: 20 },
   metricsMobile: { flexWrap: "wrap" },
+  metricsDesktop: { flex: 1.75, marginTop: 0, alignSelf: "stretch", gap: 10 },
+  metricDesktop: { minWidth: 0, borderRadius: 12, justifyContent: "center", padding: 12 },
   metric: { flex: 1, minWidth: 180, borderWidth: 1, borderRadius: 17, padding: 14 },
   metricMobile: { minWidth: "100%" },
   metricLabel: { fontSize: 9, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.8 },
@@ -824,10 +834,12 @@ const styles = StyleSheet.create({
   workspace: { gap: 16, flexDirection: "column-reverse" },
   workspaceDesktop: { flexDirection: "row", alignItems: "flex-start", gap: 20 },
   primaryColumn: { gap: 16 },
-  primaryColumnDesktop: { flex: 1.14 },
+  primaryColumnDesktop: { flex: 1.14, minWidth: 0 },
+  timelineColumn: { flex: 0.96, minWidth: 0 },
   sideColumn: { gap: 16 },
-  sideColumnDesktop: { flex: 0.86 },
+  sideColumnDesktop: { flex: 0.9, minWidth: 390 },
   sectionCard: { borderWidth: 1, borderRadius: 23, padding: 17 },
+  desktopCard: { borderRadius: 18, padding: 20 },
   sectionHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   sectionEyebrow: { fontSize: 9, fontFamily: "Inter_800ExtraBold", letterSpacing: 1 },
   sectionTitle: { fontSize: 20, fontFamily: "Inter_800ExtraBold", letterSpacing: -0.35, marginTop: 3 },

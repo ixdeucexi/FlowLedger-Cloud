@@ -12,6 +12,7 @@ import { ScrollView, StyleSheet } from "react-native";
 import { FloLogo } from "@/components/FloLogo";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { useMembership } from "@/context/MembershipContext";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { useColors } from "@/hooks/useColors";
 import type { DecisionBaselineDay } from "@/lib/decisions";
 import { humanizeFloText } from "@/lib/floLanguage";
@@ -132,6 +133,7 @@ export function BasicFlo({
   baseline: DecisionBaselineDay[];
 }) {
   const c = useColors();
+  const desktop = useDesktopExperience();
   const router = useRouter();
   const { isAdmin, previewTier, bypassFeature } = useMembership();
   const [amount, setAmount] = useState("");
@@ -188,7 +190,8 @@ export function BasicFlo({
           </Text>
         </View>
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, desktop && styles.desktopContent]}>
+        <View style={desktop ? styles.desktopQuestions : { gap: 14 }}>
         <DataFreshnessLabel compact />
         <View style={styles.grid}>
           {BASIC_PROMPTS.map((prompt) => (
@@ -200,6 +203,7 @@ export function BasicFlo({
               onPress={() => runPrompt(prompt)}
               style={({ pressed }) => [
                 styles.prompt,
+                desktop && styles.desktopPrompt,
                 {
                   backgroundColor: c.card,
                   borderColor: selectedId === prompt.id ? c.primary : c.border,
@@ -215,6 +219,15 @@ export function BasicFlo({
           ))}
         </View>
 
+        </View>
+        <View style={desktop ? styles.desktopAnswers : { gap: 14 }}>
+        {desktop && !answer && (
+          <View style={[styles.answer, { backgroundColor: c.card, borderColor: c.border }]}>
+            <Feather name="message-circle" size={22} color={c.primary} />
+            <Text style={[styles.answerTitle, { color: c.foreground }]}>Choose a question</Text>
+            <Text style={[styles.answerText, { color: c.mutedForeground }]}>Select a topic to see Flo’s answer here.</Text>
+          </View>
+        )}
         {selected?.requiresAmount ? (
           <View
             style={[
@@ -312,12 +325,17 @@ export function BasicFlo({
             </Pressable>
           ) : null}
         </View>
+        </View>
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  desktopContent: { width: "100%", maxWidth: 1800, alignSelf: "center", padding: 24, paddingBottom: 40, gap: 20, flexDirection: "row", alignItems: "flex-start" },
+  desktopQuestions: { flex: 1, minWidth: 0, gap: 14 },
+  desktopAnswers: { width: "38%", minWidth: 295, maxWidth: 530, gap: 14 },
+  desktopPrompt: { flexBasis: "31%", minWidth: 160, flexGrow: 1, gap: 12, padding: 16, borderRadius: 14 },
   screen: { flex: 1 },
   header: {
     flexDirection: "row",

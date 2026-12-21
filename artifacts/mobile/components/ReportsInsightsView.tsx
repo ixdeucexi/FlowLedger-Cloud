@@ -13,6 +13,7 @@ import { shouldExpandReportDetails, shouldStackSettingsMetrics } from "@/lib/set
 import { reportIncomeUsage } from "@/lib/moneyFormInput";
 
 interface ReportsInsightsViewProps {
+  desktop?: boolean;
   monthLabel: string;
   summary: ReportsSummary;
   reminders: ReminderItem[];
@@ -28,6 +29,7 @@ interface ReportsInsightsViewProps {
 const money = (value: number) => `$${Math.abs(value).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 export function ReportsInsightsView({
+  desktop = false,
   monthLabel,
   summary,
   reminders,
@@ -65,8 +67,8 @@ export function ReportsInsightsView({
     return "Your month is on track. Keep following the plan.";
   }, [hasActivity, moneyKept, reminders, summary.debtTotal, summary.topCategory]);
 
-  return (
-    <View style={styles.page}>
+  const overview = (
+    <>
       <View style={[styles.hero, { backgroundColor: c.card, borderColor: c.border }]}>
         <View style={[styles.heroHeading, stackCompactContent && styles.heroHeadingCompact]}>
           <View style={styles.heroCopy}>
@@ -93,8 +95,8 @@ export function ReportsInsightsView({
         </Text>
 
         <View style={[styles.metricRow, stackCompactContent && styles.metricRowCompact]}>
-          <Metric label="Inflows" value={money(summary.income)} color={c.success} background={c.muted} />
-          <Metric label="Outflows" value={money(summary.spending)} color={c.destructive} background={c.muted} />
+          <Metric desktop={desktop} label="Inflows" value={money(summary.income)} color={c.success} background={c.muted} />
+          <Metric desktop={desktop} label="Outflows" value={money(summary.spending)} color={c.destructive} background={c.muted} />
         </View>
 
         <View style={styles.paceRow}>
@@ -162,6 +164,11 @@ export function ReportsInsightsView({
         }) : <EmptyState icon="target" text="Add bills or category plans to see your pace." />}
       </View>
 
+    </>
+  );
+
+  const history = (
+    <>
       <PlanFeatureGate feature="long_term_reports" compact>
       <View style={styles.insightHeading}>
         <SectionTitle label="Money over time" />
@@ -196,9 +203,9 @@ export function ReportsInsightsView({
         <View style={styles.bars}>
           {visibleInsights.map(item => (
             <View key={item.key} style={styles.barColumn}>
-              <View style={styles.barPair}>
-                <View style={[styles.bar, { height: Math.max(3, Math.round((item.income / largestTrendValue) * 62)), backgroundColor: c.success }]} />
-                <View style={[styles.bar, { height: Math.max(3, Math.round((item.spending / largestTrendValue) * 62)), backgroundColor: c.primary }]} />
+              <View style={[styles.barPair, desktop && { height: 116 }]}>
+                <View style={[styles.bar, desktop && { width: 8 }, { height: Math.max(3, Math.round((item.income / largestTrendValue) * (desktop ? 114 : 62))), backgroundColor: c.success }]} />
+                <View style={[styles.bar, desktop && { width: 8 }, { height: Math.max(3, Math.round((item.spending / largestTrendValue) * (desktop ? 114 : 62))), backgroundColor: c.primary }]} />
               </View>
               <Text style={[styles.barLabel, { color: c.mutedForeground }]}>{item.label}</Text>
             </View>
@@ -245,6 +252,11 @@ export function ReportsInsightsView({
         )}
       </View>
 
+    </>
+  );
+
+  const planning = (
+    <>
       <SectionTitle label="Plan at a glance" />
       <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
         <PlanRow icon="calendar" label="Recurring bills" detail="planned each month" value={money(summary.plannedBills)} color={c.warning} compact={expandCompactDetails} />
@@ -333,13 +345,23 @@ export function ReportsInsightsView({
           <Text style={[styles.buttonText, { color: c.foreground }]}>View bills</Text>
         </Pressable>
       </View>
+    </>
+  );
+
+  if (!desktop) return <View style={styles.page}>{overview}{history}{planning}</View>;
+
+  return (
+    <View style={styles.desktopGrid}>
+      <View style={styles.desktopColumn}>{overview}</View>
+      <View style={styles.desktopColumn}>{history}</View>
+      <View style={styles.desktopColumn}>{planning}</View>
     </View>
   );
 }
 
-function Metric({ label, value, color, background }: { label: string; value: string; color: string; background: string }) {
+function Metric({ desktop, label, value, color, background }: { desktop: boolean; label: string; value: string; color: string; background: string }) {
   return (
-    <View style={[styles.metric, { backgroundColor: background }]}>
+    <View style={[styles.metric, desktop && { minWidth: 135 }, { backgroundColor: background }]}>
       <Text style={[styles.metricLabel, { color }]}>{label}</Text>
       <Text style={[styles.metricValue, { color }]}>{value}</Text>
     </View>
@@ -395,6 +417,8 @@ function EmptyState({ icon, text }: { icon: React.ComponentProps<typeof Feather>
 
 const styles = StyleSheet.create({
   page: { gap: 12 },
+  desktopGrid: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 18 },
+  desktopColumn: { flexGrow: 1, flexBasis: 350, minWidth: 0, gap: 12 },
   hero: { borderWidth: 1, borderRadius: colors.radius, padding: 18 },
   heroHeading: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 },
   heroHeadingCompact: { flexDirection: "column" },

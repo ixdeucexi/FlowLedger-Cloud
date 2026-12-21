@@ -531,7 +531,7 @@ function Metric({ label, real, scenario, tone }: { label: string; real: string; 
   );
 }
 
-function ResultsPanel({ baseline, scenario, safetyFloor }: { baseline: PlanSimulationResult; scenario: PlanSimulationResult; safetyFloor: number }) {
+function ResultsPanel({ desktop, baseline, scenario, safetyFloor }: { desktop: boolean; baseline: PlanSimulationResult; scenario: PlanSimulationResult; safetyFloor: number }) {
   const c = useColors();
   const maxFlow = Math.max(1, ...scenario.months.flatMap(month => [month.inflows, month.outflows]));
   const baselineNegativeDay = firstNegativeBalanceDay(baseline.days);
@@ -550,8 +550,19 @@ function ResultsPanel({ baseline, scenario, safetyFloor }: { baseline: PlanSimul
         ? "A reliable real-plan payoff comparison is unavailable. The scenario date uses the current debt details."
         : scenario.payoffImpactMonths > 0 ? `${scenario.payoffImpactMonths} month${scenario.payoffImpactMonths === 1 ? "" : "s"} sooner`
           : scenario.payoffImpactMonths < 0 ? `${Math.abs(scenario.payoffImpactMonths)} month${scenario.payoffImpactMonths === -1 ? "" : "s"} later` : "Same payoff timing";
-  return (
-    <View style={[styles.resultsCard, { backgroundColor: c.card, borderColor: c.border }]}>
+  const timeline = (
+    <View style={desktop ? undefined : styles.monthSection}><AppText tone="title" style={[styles.monthSectionTitle, { color: c.foreground }]}>Scenario timeline</AppText>
+      {scenario.months.map(month => (
+        <View key={month.month} style={[styles.monthRow, { borderColor: c.border }]}>
+          <View style={styles.monthRowTop}><AppText style={[styles.monthName, { color: c.foreground }]}>{monthLabel(month.month)}</AppText><AppText tone="number" style={[styles.monthNet, { color: month.cashRemaining >= 0 ? c.success : c.destructive }]}>{money(month.cashRemaining)}</AppText></View>
+          <View style={styles.barTrack}><View style={[styles.bar, { backgroundColor: c.success, width: `${Math.max(2, month.inflows / maxFlow * 100)}%` }]} /><View style={[styles.bar, { backgroundColor: c.primary, width: `${Math.max(2, month.outflows / maxFlow * 100)}%` }]} /></View>
+          <View style={styles.monthDetails}><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>In {money(month.inflows)}</AppText><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>Out {money(month.outflows)}</AppText><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>Ends {money(month.endingBalance)}</AppText></View>
+        </View>
+      ))}
+    </View>
+  );
+  const comparison = (
+    <View style={[styles.resultsCard, desktop && styles.comparisonDesktop, { backgroundColor: c.card, borderColor: c.border }]}>
       <View style={styles.resultsHeader}>
         <View><AppText tone="label" style={[styles.eyebrow, { color: c.primary }]}>FORECAST COMPARISON</AppText><AppText tone="title" style={[styles.resultsTitle, { color: c.foreground }]}>See the difference</AppText></View>
         <View style={[styles.statusBadge, { backgroundColor: calculationColor + "18" }]}>
@@ -576,7 +587,16 @@ function ResultsPanel({ baseline, scenario, safetyFloor }: { baseline: PlanSimul
       </View>
       <View style={[styles.safetyRow, { borderColor: c.border }]}><View style={styles.safetyItem}><AppText style={[styles.safetyLabel, { color: c.mutedForeground }]}>Current safety floor</AppText><AppText tone="number" style={[styles.safetyValue, { color: c.foreground }]}>{money(safetyFloor)}</AppText></View><View style={styles.safetyItem}><AppText style={[styles.safetyLabel, { color: c.mutedForeground }]}>Hypothetical savings added</AppText><AppText tone="number" style={[styles.safetyValue, { color: c.success }]}>{money(scenario.savingsAdded)}</AppText></View></View>
       <View style={[styles.debtImpact, { backgroundColor: c.background, borderColor: c.border }]}><Feather name="trending-down" size={18} color={c.primary} /><View style={styles.debtImpactCopy}><AppText style={[styles.debtImpactTitle, { color: c.foreground }]}>Potential debt-free date</AppText><AppText style={[styles.debtImpactValue, { color: c.primary }]}>{payoffDate(scenario)}</AppText><AppText style={[styles.debtImpactNote, { color: c.mutedForeground }]}>Real plan: {payoffDate(baseline)}</AppText><AppText style={[styles.debtImpactNote, { color: c.mutedForeground }]}>{payoffNote}</AppText></View></View>
-      <View style={styles.monthSection}><AppText tone="title" style={[styles.monthSectionTitle, { color: c.foreground }]}>Scenario timeline</AppText>{scenario.months.map(month => <View key={month.month} style={[styles.monthRow, { borderColor: c.border }]}><View style={styles.monthRowTop}><AppText style={[styles.monthName, { color: c.foreground }]}>{monthLabel(month.month)}</AppText><AppText tone="number" style={[styles.monthNet, { color: month.cashRemaining >= 0 ? c.success : c.destructive }]}>{money(month.cashRemaining)}</AppText></View><View style={styles.barTrack}><View style={[styles.bar, { backgroundColor: c.success, width: `${Math.max(2, month.inflows / maxFlow * 100)}%` }]} /><View style={[styles.bar, { backgroundColor: c.primary, width: `${Math.max(2, month.outflows / maxFlow * 100)}%` }]} /></View><View style={styles.monthDetails}><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>In {money(month.inflows)}</AppText><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>Out {money(month.outflows)}</AppText><AppText style={[styles.monthDetail, { color: c.mutedForeground }]}>Ends {money(month.endingBalance)}</AppText></View></View>)}</View>
+      {!desktop ? timeline : null}
+    </View>
+  );
+  if (!desktop) return comparison;
+  return (
+    <View style={styles.workspaceDesktop}>
+      {comparison}
+      <View style={[styles.resultsCard, styles.timelineDesktop, { backgroundColor: c.card, borderColor: c.border }]}>
+        {timeline}
+      </View>
     </View>
   );
 }
@@ -1146,17 +1166,35 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     endDate={baseline.endDate} horizon={draft.horizonMonths} onHorizon={updateDraftHorizon}
     saving={saving || Boolean(pendingSwitch)} onCompare={showDraftComparison} />;
 
+  const workspaceTabs = (
+    <View accessibilityRole="tablist" accessibilityLabel="Simulator workspace" style={[styles.workspaceTabs, desktop && styles.workspaceTabsDesktop, { backgroundColor: c.card, borderColor: c.border }]}>
+      {(["build", "compare", "calendar"] as const).map(view => {
+        const label = view === "build" ? "Build" : view === "compare" ? "Compare" : "Calendar";
+        const selected = mobileView === view;
+        return <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} aria-selected={selected}
+          onPress={() => {
+            setMobileView(view);
+            if (desktop) scrollRef.current?.scrollTo({ y: 0, animated: false });
+          }} style={[styles.workspaceTab, desktop && styles.workspaceTabDesktop, { backgroundColor: selected ? c.secondary : "transparent" }]}>
+          {width / fontScale >= 375 ? <Feather name={view === "build" ? "sliders" : view === "compare" ? "bar-chart-2" : "calendar"} size={16} color={selected ? c.secondaryForeground : c.mutedForeground} /> : null}
+          <AppText style={[styles.workspaceTabText, { color: selected ? c.secondaryForeground : c.foreground }]}>{label}</AppText>
+        </Pressable>;
+      })}
+    </View>
+  );
+
   if (loading) return <AppLoadingIntro phase="simulator" accessibilityLabel="FlowLedger is opening Plan Simulator" />;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.background }]} edges={["top", "bottom"]}>
-      <View style={[styles.header, { borderColor: c.border, backgroundColor: c.background }]}>
+      <View style={[styles.header, desktop && styles.headerDesktop, { borderColor: c.border, backgroundColor: c.background }]}>
         <View style={styles.headerCopy}>
           <AppText accessibilityRole="header" tone="title" style={[styles.title, { color: c.foreground, fontSize: width / fontScale < 370 ? 21 : 25 }]}>Plan Simulator</AppText>
           <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>Nothing changes your real plan.</AppText>
           <DataFreshnessLabel compact />
         </View>
-        <View style={styles.headerActions}>
+        {desktop ? workspaceTabs : null}
+        <View style={[styles.headerActions, desktop && styles.headerActionsDesktop]}>
           <FloLauncher desktop={desktop} inline />
           <Pressable accessibilityRole="button" accessibilityLabel="Close Plan Simulator" onPress={() => safeClose(router)} style={({ pressed }) => [styles.closeButton, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.66 : 1 }]}><Feather name="x" size={21} color={c.foreground} /></Pressable>
         </View>
@@ -1167,22 +1205,12 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
         {!canEditHousehold && canPersistScenarios ? <View style={[styles.viewerNote, { backgroundColor: c.warning + "12", borderColor: c.warning + "40" }]}><Feather name="eye" size={16} color={c.warning} /><AppText style={[styles.viewerText, { color: c.foreground }]}>View-only access: saved household scenarios are readable. Your private working draft remains available. Named copies require Pro; household scenarios cannot be updated with view-only access.</AppText></View> : null}
         {message ? <View accessibilityRole="alert" style={[styles.message, { backgroundColor: c.card, borderColor: c.border }]}><AppText style={[styles.messageText, { color: c.foreground }]}>{message}</AppText><Pressable accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={() => setMessage("")} hitSlop={8}><Feather name="x" size={16} color={c.mutedForeground} /></Pressable></View> : null}
         {pendingSwitch ? <View accessibilityRole="alert" style={[styles.card, { backgroundColor: c.background, borderColor: c.warning }]}><AppText accessibilityRole="header" style={[styles.cardTitle, { color: c.foreground }]}>Save your working changes?</AppText><AppText style={[styles.scopeNote, { color: c.mutedForeground }]}>Save before opening another scenario, discard these working changes, or keep editing. Saved options stay unchanged until you update them.</AppText><View style={styles.actionWrap}>{canSaveDevice ? <Button label="Save & switch" primary disabled={saving || (!deviceReady && !householdWriteEligible)} onPress={() => void (async () => { const next = pendingSwitch;if (await saveDraft()) applySelection(next); })()} /> : null}<Button label="Discard & switch" danger disabled={saving} onPress={() => applySelection(pendingSwitch)} /><Button label="Keep editing" disabled={saving} onPress={() => setPendingSwitch(null)} /></View></View> : null}
-        <View accessibilityRole="tablist" accessibilityLabel="Simulator workspace" style={[styles.workspaceTabs, { backgroundColor: c.card, borderColor: c.border }]}>
-          {(["build", "compare", "calendar"] as const).map(view => {
-            const label = view === "build" ? "Build" : view === "compare" ? "Compare" : "Calendar";
-            const selected = mobileView === view;
-            return <Pressable key={view} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }} aria-selected={selected}
-              onPress={() => setMobileView(view)} style={[styles.workspaceTab, { backgroundColor: selected ? c.secondary : "transparent" }]}>
-              {width / fontScale >= 375 ? <Feather name={view === "build" ? "sliders" : view === "compare" ? "bar-chart-2" : "calendar"} size={16} color={selected ? c.secondaryForeground : c.mutedForeground} /> : null}
-              <AppText style={[styles.workspaceTabText, { color: selected ? c.secondaryForeground : c.foreground }]}>{label}</AppText>
-            </Pressable>;
-          })}
-        </View>
+        {!desktop ? workspaceTabs : null}
         <View style={mobileView !== "calendar" ? styles.calendarHidden : undefined} accessibilityElementsHidden={mobileView !== "calendar"} importantForAccessibility={mobileView !== "calendar" ? "no-hide-descendants" : "auto"} aria-hidden={mobileView !== "calendar"}>
           <SimulatorCalendar key={draftLoadScope} baseline={baselineResult} scenario={scenarioResult} startDate={baseline.startDate} endDate={baseline.endDate} scenarioName={draft.name} safetyFloor={settings.safety_floor} resolveEventLabel={resolveCalendarEventLabel} />
         </View>
         {mobileView === "build" ? <View style={[styles.workspace, desktop && styles.workspaceDesktop]}>
-          <View style={[styles.editorColumn, desktop && { flex: 1 }]}>
+          <View style={[styles.editorColumn, desktop && { flex: 1, gap: 16 }]}>
             <View style={[styles.library, { backgroundColor: c.card, borderColor: c.border }]}>
               <Pressable accessibilityRole="button" accessibilityLabel="Save or open scenarios" accessibilityState={{ expanded: libraryOpen }}
                 onPress={() => setLibraryOpen(open => !open)} style={styles.libraryButton}>
@@ -1230,7 +1258,7 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
               requestedDate={pauseDate} setRequestedDate={setPauseDate}
               onPause={pause} onResume={id => { setMessage(""); removeChange(id); }} />
             <ScenarioShortcuts disabled={locked} onChoose={kind => openEditor(null, kind)} />
-            <View><View style={styles.changesToolbar}><View style={styles.sectionHeading}><AppText accessibilityRole="header" tone="title" style={[styles.sectionTitle, { color: c.foreground }]}>Your changes</AppText><View style={[styles.countBadge, { backgroundColor: c.primary + "12" }]}><AppText style={{ color: c.primary, fontFamily: "Inter_700Bold", fontSize: 12 }}>{draft.changes.length}</AppText></View></View><View style={!desktop ? styles.mobileAddChange : undefined}><Button label="Add change" icon="plus" onPress={() => openEditor()} disabled={locked} primary /></View></View><ChangeList changes={draft.changes} references={editorReferences} issues={scenarioResult.issues} disabled={saving} editingId={editingId} onEdit={id => openEditor(id)} onRemove={removeChange} /></View>
+            <View style={desktop && [styles.resultsCard, { backgroundColor: c.card, borderColor: c.border }]}><View style={styles.changesToolbar}><View style={styles.sectionHeading}><AppText accessibilityRole="header" tone="title" style={[styles.sectionTitle, { color: c.foreground }]}>Your changes</AppText><View style={[styles.countBadge, { backgroundColor: c.primary + "12" }]}><AppText style={{ color: c.primary, fontFamily: "Inter_700Bold", fontSize: 12 }}>{draft.changes.length}</AppText></View></View><View style={!desktop ? styles.mobileAddChange : undefined}><Button label="Add change" icon="plus" onPress={() => openEditor()} disabled={locked} primary /></View></View><ChangeList changes={draft.changes} references={editorReferences} issues={scenarioResult.issues} disabled={saving} editingId={editingId} onEdit={id => openEditor(id)} onRemove={removeChange} /></View>
             {draft.invalidDefinition ? <AppText accessibilityRole="alert" style={[styles.editSemantics, { color: c.warning }]}>Reset unsupported changes before adding or editing this scenario.</AppText> : null}
           </View>
           {desktop ? <View style={[styles.resultsColumn, styles.resultsColumnDesktop]}>
@@ -1243,8 +1271,8 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
             <Button label="Current plan vs draft" icon="activity" primary={!comparingSaved} onPress={showDraftComparison} />
             <Button label="Compare saved scenarios" icon="folder" primary={comparingSaved} onPress={() => setComparingSaved(true)} />
           </View> : null}
-          {!canCompareSaved ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} />
-            : !comparingSaved ? <ResultsPanel baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} /> : null}
+          {!canCompareSaved ? <ResultsPanel desktop={desktop} baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} />
+            : !comparingSaved ? <ResultsPanel desktop={desktop} baseline={baselineResult} scenario={scenarioResult} safetyFloor={settings.safety_floor} /> : null}
           {comparingSaved || !canCompareSaved ? <PlanFeatureGate feature="scenario_comparison" compact><SavedScenarioComparison key={draftLoadScope} options={savedOptions} selected={comparisonKeys} onSelect={(index, key) => { if (!canCompareSaved || draftLoadScopeRef.current !== draftLoadScope || scenarioAccessRef.current !== scenarioAccessOwner) return;setComparisonKeys(previous => { const next: [string, string] = [...previous];next[index] = key;return next; });setComparisonHorizon(null); }} horizon={commonHorizon} onHorizon={value => { if (canCompareSaved && draftLoadScopeRef.current === draftLoadScope && scenarioAccessRef.current === scenarioAccessOwner) setComparisonHorizon(value); }} comparison={savedComparison} /></PlanFeatureGate> : null}
         </View> : null}
       </ScrollView>
@@ -1277,7 +1305,13 @@ export default function PlanSimulatorScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 }, scroll: { flex: 1 }, content: { padding: 14, paddingBottom: 40, gap: 10 }, contentDesktop: { width: "100%", maxWidth: 1180, alignSelf: "center", paddingHorizontal: 28, paddingBottom: 64 },
+  headerDesktop: { width: "100%", maxWidth: 1512, alignSelf: "center", paddingHorizontal: 28, minHeight: 84 },
+  headerActionsDesktop: { flex: 1, justifyContent: "flex-end" },
+  workspaceTabsDesktop: { width: 416, borderRadius: 12 },
+  workspaceTabDesktop: { minHeight: 36, borderRadius: 8 },
+  comparisonDesktop: { flex: 1.13, minWidth: 0, padding: 22 },
+  timelineDesktop: { flex: 0.87, minWidth: 0, padding: 22 },
+  screen: { flex: 1 }, scroll: { flex: 1 }, content: { padding: 14, paddingBottom: 40, gap: 10 }, contentDesktop: { width: "100%", maxWidth: 1512, alignSelf: "center", paddingTop: 22, paddingHorizontal: 28, paddingBottom: 64, gap: 16 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   header: { minHeight: 76, borderBottomWidth: 1, paddingHorizontal: 16, paddingVertical: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }, headerCopy: { flex: 1, maxWidth: 820 }, eyebrow: { fontSize: 10, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.9 }, title: { fontSize: 25, fontFamily: "Inter_700Bold", letterSpacing: -0.8 }, subtitle: { fontSize: 12, marginTop: 3, lineHeight: 16 }, closeButton: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" }, lockedHeader: { height: 60, alignItems: "flex-end", justifyContent: "center", paddingHorizontal: 16 },
   readOnlyBanner: { borderWidth: 1, borderRadius: 18, padding: 14, flexDirection: "row", gap: 12, alignItems: "center" }, readOnlyCopy: { flex: 1 }, readOnlyTitle: { fontSize: 14, fontFamily: "Inter_800ExtraBold" }, readOnlyText: { fontSize: 12, marginTop: 2, lineHeight: 17 },
@@ -1288,7 +1322,7 @@ const styles = StyleSheet.create({
   libraryBody: { paddingHorizontal: 14, paddingBottom: 14 },
   compareModes: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   libraryPicker: { marginTop: 14 }, scenarioBar: { marginTop: 14, flexWrap: "wrap", flexDirection: "row", alignItems: "flex-end", gap: 10 }, scenarioSelect: { flex: 1, minWidth: 0 }, viewerNote: { borderWidth: 1, borderRadius: 16, padding: 12, flexDirection: "row", gap: 10, alignItems: "center" }, viewerText: { flex: 1, fontSize: 12, lineHeight: 17 }, message: { borderWidth: 1, borderRadius: 14, padding: 12, flexDirection: "row", alignItems: "center", gap: 10 }, messageText: { flex: 1, fontSize: 12 },
-  workspace: { gap: 16 }, workspaceDesktop: { flexDirection: "row", alignItems: "flex-start", gap: 20 }, editorColumn: { flexGrow: 1, flexBasis: "auto", minWidth: 0, gap: 10 }, resultsColumn: { minWidth: 0, gap: 16 }, resultsColumnDesktop: { width: "42%", maxWidth: 600, position: Platform.OS === "web" ? "sticky" as any : "relative", top: 16 },
+  workspace: { gap: 16 }, workspaceDesktop: { flexDirection: "row", alignItems: "flex-start", gap: 20 }, editorColumn: { flexGrow: 1, flexBasis: "auto", minWidth: 0, gap: 10 }, resultsColumn: { minWidth: 0, gap: 16 }, resultsColumnDesktop: { width: "43%", maxWidth: 640, position: Platform.OS === "web" ? "sticky" as any : "relative", top: 16 },
   card: { borderWidth: 1, borderRadius: 19, padding: 16 }, cardTitle: { fontSize: 18, fontFamily: "Inter_700Bold" }, cardDescription: { fontSize: 12, marginTop: 4, lineHeight: 18 }, field: { marginTop: 13 }, fieldLabel: { fontSize: 12, fontFamily: "Inter_800ExtraBold", marginBottom: 6 }, input: { width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, fontFamily: "Inter_500Medium" }, scopeNote: { fontSize: 12, lineHeight: 16, marginTop: 12 },
   button: { minHeight: 44, maxWidth: "100%", paddingVertical: 9, borderWidth: 1, borderRadius: 12, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }, buttonText: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_800ExtraBold" }, actionWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }, savingRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 }, savingText: { fontSize: 11 },
   workspaceTabs: { flexDirection: "row", borderWidth: 1, borderRadius: 15, padding: 4, gap: 4 }, workspaceTab: { flex: 1, minHeight: 44, borderRadius: 11, flexDirection: "row", gap: 5, alignItems: "center", justifyContent: "center" }, workspaceTabText: { fontSize: 13, flexShrink: 1, fontFamily: "Inter_600SemiBold" }, calendarHidden: { display: "none" },

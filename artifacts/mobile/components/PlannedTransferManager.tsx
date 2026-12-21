@@ -12,6 +12,7 @@ import { PlannedTransferOccurrenceModal } from "@/components/PlannedTransferOccu
 import { useAuth } from "@/context/AuthContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
+import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import { useColors } from "@/hooks/useColors";
 import { safeLocalDateInTimeZone } from "@/lib/financialProjection";
 import {
@@ -46,6 +47,7 @@ export function PlannedTransferManager({
   year?: number;
 }) {
   const c = useColors();
+  const desktop = useDesktopExperience() && presentation === "page";
   const { user } = useAuth();
   const {
     activeHousehold,
@@ -192,7 +194,7 @@ export function PlannedTransferManager({
     <View style={styles.section}>
       <View style={styles.heading}>
         <View style={styles.flex}>
-          <Text accessibilityRole={presentation === "page" ? "header" : undefined} style={[styles.title, presentation === "page" && styles.pageTitle, { color: c.foreground }]}>
+          <Text accessibilityRole={presentation === "page" ? "header" : undefined} style={[styles.title, presentation === "page" && styles.pageTitle, desktop && { fontSize: 27 }, { color: c.foreground }]}>
             {title}
           </Text>
           <Text style={[styles.help, { color: c.mutedForeground }]}>
@@ -210,21 +212,30 @@ export function PlannedTransferManager({
               styles.add,
               {
                 borderColor: c.primary + "55",
-                backgroundColor: c.primary + "12",
+                backgroundColor: desktop ? c.primary : c.primary + "12",
                 opacity: locked ? 0.5 : 1,
               },
             ]}
           >
-            <Feather name="plus" size={18} color={c.primary} />
-            <Text style={[styles.actionText, { color: c.primary }]}>{presentation === "page" ? "Plan transfer" : "Plan"}</Text>
+            <Feather name="plus" size={18} color={desktop ? c.primaryForeground : c.primary} />
+            <Text style={[styles.actionText, { color: desktop ? c.primaryForeground : c.primary }]}>{presentation === "page" ? "Plan transfer" : "Plan"}</Text>
           </Pressable>
         ) : null}
       </View>
-      <Text style={[styles.help, { color: c.mutedForeground }]}>
-        {presentation === "page"
-          ? "Plans only. Move the money in your bank app."
-          : "Planned only. FlowLedger does not move money. Open a date to skip it or mark a side already included in its account balance."}
-      </Text>
+      {desktop ? (
+        <View style={[styles.desktopNotice, { backgroundColor: c.primary + "0c", borderColor: c.primary + "32" }]}>
+          <Feather name="info" size={17} color={c.primary} />
+          <Text style={[styles.help, { color: c.foreground, flex: 1 }]}>
+            Plans only. Move the money in your bank app. Open a date here to skip it or mark a side as included in its account balance.
+          </Text>
+        </View>
+      ) : (
+        <Text style={[styles.help, { color: c.mutedForeground }]}>
+          {presentation === "page"
+            ? "Plans only. Move the money in your bank app."
+            : "Planned only. FlowLedger does not move money. Open a date to skip it or mark a side already included in its account balance."}
+        </Text>
+      )}
       {!plannedTransfersReady ? (
         <Text style={[styles.help, { color: c.mutedForeground }]}>
           Loading transfer plans…
@@ -271,6 +282,7 @@ export function PlannedTransferManager({
             key={plan.id}
             style={[
               styles.card,
+              desktop && { padding: 20 },
               { borderColor: c.border, backgroundColor: c.card },
             ]}
           >
@@ -507,7 +519,19 @@ export function PlannedTransferManager({
         </Pressable>)}
       </View> : null}
       {plannedTransfersReady && !plannedTransfersError && !plans.length && !retiredBillHistory.length ? (
-        <Text style={[styles.help, { color: c.mutedForeground }]}>
+        desktop ? (
+          <View style={[styles.desktopEmpty, { backgroundColor: c.card, borderColor: c.border }]}>
+            <View style={styles.transferGraphic}>
+              <View style={[styles.accountIcon, { backgroundColor: c.primary + "14" }]}><Feather name="credit-card" size={22} color={c.primary} /></View>
+              <Feather name="arrow-right" size={19} color={c.mutedForeground} />
+              <View style={[styles.accountIcon, { backgroundColor: c.success + "14" }]}><Feather name="target" size={22} color={c.success} /></View>
+            </View>
+            <Text style={[styles.title, { color: c.foreground }]}>No transfer plans yet</Text>
+            <Text style={[styles.help, { maxWidth: 325, textAlign: "center", color: c.mutedForeground }]}>
+              {canEditHousehold ? "Choose two accounts, an amount and a first date to see future transfers on your forecast." : "Transfer plans created by a household editor will appear here."}
+            </Text>
+          </View>
+        ) : <Text style={[styles.help, { color: c.mutedForeground }]}>
           No transfer plans {accountRef ? "for this account" : "yet"}. Choose
           the accounts, amount, and first date to see future transfers on the
           calendar.
@@ -598,6 +622,10 @@ export function PlannedTransferManagerModal({
   );
 }
 const styles = StyleSheet.create({
+  desktopNotice: { flexDirection: "row", alignItems: "center", gap: 12, padding: 15, borderWidth: 1, borderRadius: 14 },
+  desktopEmpty: { minHeight: 250, borderWidth: 1, borderRadius: 16, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
+  transferGraphic: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 },
+  accountIcon: { width: 48, height: 48, borderRadius: 15, alignItems: "center", justifyContent: "center" },
   historySection: { gap: 8 },
   historyRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, borderWidth: 1, borderRadius: 14, padding: 13 },
   section: { gap: 12 },

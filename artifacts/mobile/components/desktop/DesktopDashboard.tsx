@@ -10,7 +10,7 @@ import { SPENDING_BUCKETS_ROUTE } from "@/lib/settingsNavigation";
 import Feather from "@expo/vector-icons/Feather";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, ScrollView, StyleProp, StyleSheet, useWindowDimensions, ViewStyle } from "react-native";
+import { Animated, Easing, ScrollView, StyleProp, StyleSheet, ViewStyle } from "react-native";
 import Svg, {
   Circle,
   Defs,
@@ -25,15 +25,16 @@ import { DashboardSections, DESKTOP_DASHBOARD_WIDGET_IDS } from "@/components/Da
 import { DashboardFavoriteActions } from "@/components/DashboardFavoriteActions";
 import { DashboardLayoutStatus } from "@/components/DashboardLayoutStatus";
 import { DashboardCustomizer } from "@/components/DashboardCustomizer";
-import { BalanceForecast, LakeBalanceCard } from "@/components/LakeDashboard";
+import { BalanceForecast } from "@/components/LakeDashboard";
+import { FlowBackdrop } from "@/components/FlowBackdrop";
+import { useThemeMode } from "@/context/ThemeContext";
+import { useMoneyPrivacy } from "@/context/MoneyPrivacyContext";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { desktopPalette as palette } from "@/components/desktop/DesktopUI";
-import { useAppDiscovery } from "@/context/AppDiscoveryContext";
 import { compactDateLabel, dateOnlyToLocalDate } from "@/lib/dateLabels";
 import { DashboardSnapshotStage } from "@/components/DashboardSnapshotStage";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { DashboardUtilityWidgets } from "@/components/DashboardUtilityWidgets";
-import { DesktopAddMenu } from "@/components/desktop/DesktopAddMenu";
 import { GoalModal } from "@/components/GoalModal";
 import { IncomeModal } from "@/components/IncomeModal";
 import { MonthlyDebtCheckInModal } from "@/components/MonthlyDebtCheckInModal";
@@ -56,6 +57,7 @@ import { FloPlanReviewOverlay } from "@/components/FloPlanReviewOverlay";
 import type { BillEditableBaseline, BillEditableField } from "@/lib/billEditPersistence";
 
 type FeatherName = React.ComponentProps<typeof Feather>["name"];
+const ledgerRowProps = { accessibilityRole: "button", dataSet: { ledgerRow: "true" } } as const;
 const CATEGORY_COLORS = [
   palette.purple,
   palette.blue,
@@ -369,8 +371,8 @@ function DesktopDashboardContent({
 }) {
   const router = useRouter();
   const routeParams = useLocalSearchParams<{ action?: string }>();
-  const { width } = useWindowDimensions();
-  const { openNotifications, unreadNotificationCount } = useAppDiscovery();
+  const { appearance } = useThemeMode();
+  const { hidden: amountsHidden } = useMoneyPrivacy();
   const bucketPersonalization = useBucketPersonalization();
   const { user } = useAuth();
   const {
@@ -402,7 +404,6 @@ function DesktopDashboardContent({
 
   const [savingsOpen, setSavingsOpen] = useState(false);
   const [upcomingSelection, setUpcomingSelection] = useState<"bills" | "debt" | null>(null);
-  const [pageAddOpen, setPageAddOpen] = useState(false);
   const [billEditor, setBillEditor] = useState<{ bill: Bill | null; debt: boolean } | null>(null);
   const [goalEditor, setGoalEditor] = useState<Goal | null | undefined>(undefined);
   const [incomeEditorOpen, setIncomeEditorOpen] = useState(false);
@@ -412,7 +413,6 @@ function DesktopDashboardContent({
   const { layout: dashboardLayout, updateLayout: updateDashboardLayout, resetLayout: resetDashboardLayout } = dashboardPreferences;
 
   const openAddAction = useCallback((action: DesktopAddAction) => {
-    setPageAddOpen(false);
     if (action === "bill") setBillEditor({ bill: null, debt: false });
     else if (action === "debt") setBillEditor({ bill: null, debt: true });
     else if (action === "goal") setGoalEditor(null);
@@ -455,7 +455,6 @@ function DesktopDashboardContent({
     upcomingDebt,
     recentActivity,
   } = dashboardSnapshot;
-  const compact = width < 1180;
   const date = dateOnlyToLocalDate(dashboardModel.todayIso) ?? now;
   // Keep explicit arrangements independent. Only the default order pairs widgets.
   const standardOrder = dashboardLayout.order
@@ -463,8 +462,8 @@ function DesktopDashboardContent({
     .every((id, index) => DESKTOP_DASHBOARD_WIDGET_IDS[index] === id);
   const groupOverview = standardOrder && !dashboardLayout.hidden.includes("overview");
   const groupUpcoming = groupOverview && !dashboardLayout.hidden.includes("upcoming_payments");
-  const groupDetails = groupOverview && !dashboardLayout.hidden.includes("recent_activity")
-    && !dashboardLayout.hidden.includes("savings_goals");
+  const groupActivity = groupOverview && !dashboardLayout.hidden.includes("recent_activity");
+  const groupGoals = groupOverview && !dashboardLayout.hidden.includes("savings_goals");
   const overviewIndex = dashboardLayout.order.indexOf("overview");
   const groupSnapshot = !dashboardLayout.hidden.includes("overview")
     && !dashboardLayout.hidden.includes("snapshot")
@@ -552,6 +551,114 @@ function DesktopDashboardContent({
   // list so a run of bills never pushes upcoming debt out of view, or vice versa.
   const upcomingType = upcomingSelection ?? (upcoming[0]?.isDebt ? "debt" : "bills");
   const upcomingItems = upcomingType === "debt" ? upcomingDebt : upcomingBills;
+  const openAccounts = () => go("/(tabs)/more", { section: "accounts", mode: "planner" });
+  const balance = savingsOpen ? currency(dashboardModel.savingsAccountBalance, 2) : checkingBalanceLabel;
+  const savings = dashboardModel.savingsAccounts;
+  const pending = pendingCheckingSummary && pendingCheckingSummary.pendingCount > 0 ? pendingCheckingSummary : null;
+  // The bank may already include holds. Show its available amount as supplied.
+  const pendingAmounts = pending ? [
+    pending.pendingOutflow > 0 ? `−${currency(pending.pendingOutflow, 2)}` : "",
+    pending.pendingInflow > 0 ? `+${currency(pending.pendingInflow, 2)}` : "",
+    !pending.pendingOutflow && !pending.pendingInflow ? currency(0, 2) : "",
+  ].filter(Boolean) : [];
+  const checkingDetails = [
+    { icon: "shield", label: "Safe to spend", value: currency(available, 2), open: explainSafeToSpend },
+    { icon: "calendar", label: "Next payday", value: compactDateLabel(progress.nextPaycheckLabel || "Not scheduled"), open: () => setReviewMode("payday") },
+    { icon: "file-text", label: "Bills left this month", value: currency(paymentsDue.bills, 2), open: () => openBills("bills") },
+    { icon: "credit-card", label: "Debt payments left this month", value: currency(paymentsDue.debt, 2), open: () => openBills("debt") },
+  ] as const;
+  const accountOverview = (
+    <View style={[styles.balancePanel, { minHeight: pendingAmounts.length > 1 ? 438 : 413 }]}>
+      <FlowBackdrop highContrast={appearance.contrast === "high"} />
+      <View style={styles.balanceBody}>
+        <View style={styles.balanceSwitch}>
+          {(["Checking", "Savings"] as const).map(label => {
+            const selected = savingsOpen === (label === "Savings");
+            return (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityLabel={`Show ${label.toLowerCase()}`}
+                accessibilityState={{ selected }}
+                onPress={() => setSavingsOpen(label === "Savings")}
+                style={({ pressed }) => [styles.balanceOption, selected && styles.balanceSelected, pressed && styles.pressed]}
+              >
+                <Text style={[styles.balanceOptionText, selected && styles.balanceSelectedText]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={styles.balanceHeading}>
+          <Text style={styles.balanceCaption}>{savingsOpen ? "Savings balance" : "Checking balance"}</Text>
+          <Text
+            sensitive
+            style={[styles.balanceAmount, { fontSize: amountsHidden ? 42 : Math.min(42, Math.floor(420 / balance.length)) }]}
+          >
+            {balance}
+          </Text>
+        </View>
+        {savingsOpen ? (
+          <View style={styles.balanceRows}>
+            <Pressable accessibilityRole="button" onPress={openAccounts} style={styles.balanceLine}>
+              <Feather name="layers" size={16} color="#a7f3da" />
+              <Text style={styles.balanceLabel}>{savings.length} savings {savings.length === 1 ? "account" : "accounts"}</Text>
+              <Text style={styles.balanceLink}>View all</Text>
+              <Feather name="arrow-right" size={15} color="#d8fff6" />
+            </Pressable>
+            {!dashboardLayout.hidden.includes("accounts") && savings.slice(0, 3).map(account => (
+              <Pressable key={account.id} accessibilityRole="button" onPress={openAccounts} style={styles.balanceLine}>
+                <Text style={styles.balanceLabel} numberOfLines={2}>{account.name}</Text>
+                <Text sensitive style={styles.balanceValue}>{currency(account.balance, 2)}</Text>
+                <Feather name="chevron-right" size={14} color="#d8fff6" />
+              </Pressable>
+            ))}
+          </View>
+        ) : groupSnapshot ? (
+          <View style={styles.balanceRows}>
+            {checkingDetails.map(({ icon, label, value, open }) => (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityLabel={`${label}, ${value}`}
+                onPress={open}
+                style={({ pressed }) => [styles.balanceLine, pressed && styles.pressed]}
+              >
+                <Feather name={icon} size={15} color="#a7f3da" />
+                <Text style={styles.balanceLabel}>{label}</Text>
+                <Text style={styles.balanceValue}>{value}</Text>
+                <Feather name="chevron-right" size={14} color="#d8fff6" />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </View>
+      {!savingsOpen && pending ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${pending.pendingCount} pending. ${amountsHidden ? "Amounts hidden" : `${pendingAmounts.join(", ")}. ${currency(pending.availableBalance, 2)} available`}. View activity`}
+          onPress={() => go("/(tabs)/transactions")}
+          style={({ pressed }) => [styles.pendingLine, pressed && styles.pressed]}
+        >
+          <View style={styles.pendingGroup}>
+            <View style={styles.pendingLabel}>
+              <Feather name="clock" size={14} color="#ffdc91" />
+              <Text style={styles.balanceCaption}>Pending ({pending.pendingCount})</Text>
+            </View>
+            {pendingAmounts.map(amount => (
+              <Text key={amount} sensitive style={[styles.balanceValue, amount.startsWith("+") ? styles.incoming : styles.outgoing]}>
+                {amount}
+              </Text>
+            ))}
+          </View>
+          <View style={styles.pendingGroup}>
+            <Text style={styles.balanceCaption}>Available</Text>
+            <Text sensitive style={styles.balanceValue}>{currency(pending.availableBalance, 2)}</Text>
+          </View>
+          <Feather name="arrow-right" size={17} color="#d8fff6" />
+        </Pressable>
+      ) : null}
+    </View>
+  );
   const upcomingCard = (
     <SurfaceCard style={styles.fullHeight} accessibilityLabel="Upcoming bills and debt payments">
       <View style={styles.sectionCardContent}>
@@ -586,7 +693,7 @@ function DesktopDashboardContent({
               return (
                 <Pressable
                   key={bill.key}
-                  accessibilityRole="button"
+                  {...ledgerRowProps}
                   accessibilityLabel={`Edit ${bill.name}`}
                   disabled={!sourceBill}
                   onPress={() => sourceBill && setBillEditor({ bill: sourceBill, debt: sourceBill.is_debt })}
@@ -643,7 +750,7 @@ function DesktopDashboardContent({
               return (
                 <Pressable
                   key={transaction.id}
-                  accessibilityRole="button"
+                  {...ledgerRowProps}
                   accessibilityLabel={`Open ${name}`}
                   onPress={() => router.push(desktopActivityDestination(transaction.id, String(Date.now())) as never)}
                   style={[styles.activityRow, index > 0 && styles.rowDivider]}
@@ -725,7 +832,7 @@ function DesktopDashboardContent({
               return (
                 <Pressable
                   key={goal.id}
-                  accessibilityRole="button"
+                  {...ledgerRowProps}
                   accessibilityLabel={`Edit ${goal.name}`}
                   onPress={() => setGoalEditor(goal)}
                   style={({ pressed }) => [styles.goalRow, index > 0 && styles.rowDivider, { opacity: pressed ? 0.72 : 1 }]}
@@ -770,7 +877,7 @@ function DesktopDashboardContent({
   );
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={[styles.screen, { backgroundImage: "var(--fl-desktop-backdrop, none)" } as never]} contentContainerStyle={styles.content}>
       <MonthlyDebtCheckInModal onReview={() => openBills("debt")} />
       <View style={styles.pageHeader}>
         <View style={styles.headerCopy}>
@@ -784,49 +891,31 @@ function DesktopDashboardContent({
           <DataFreshnessLabel compact />
         </View>
         <View style={styles.pageActions}>
+          {dashboardPreferences.ready && !dashboardLayout.hidden.includes("overview") ? (
+            <Pressable
+              nativeID="guided-tour-index"
+              {...ledgerRowProps}
+              accessibilityLabel={`Flow Score ${algorithmSuite.flowScore.score}. ${algorithmSuite.flowScore.label}.`}
+              onPress={() => openStabilityGuide("flow-score")}
+              style={({ pressed }) => [styles.scoreSummary, pressed && styles.pressed]}
+            >
+              <FlowScoreRing score={algorithmSuite.flowScore.score} />
+              <View>
+                <Text style={styles.scoreLabel}>Flow Score</Text>
+                <Text style={styles.scoreStatus}>{algorithmSuite.flowScore.label}</Text>
+              </View>
+              <Feather name="chevron-right" size={16} color={palette.muted} />
+            </Pressable>
+          ) : null}
           <Pressable
-            accessibilityRole="button"
+            {...ledgerRowProps}
             accessibilityLabel="Customize dashboard"
             onPress={() => setCustomizerOpen(true)}
-            style={({ pressed }) => [
-              styles.pageSettingsButton,
-              !compact && styles.customizeButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Feather name="sliders" size={17} color={palette.purpleDark} />
-            {!compact ? <Text style={styles.pageSettingsText}>Customize</Text> : null}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open settings"
-            onPress={() => go("/(tabs)/more")}
             style={({ pressed }) => [styles.pageSettingsButton, pressed && styles.pressed]}
           >
-            <Feather name="settings" size={18} color={palette.text} />
+            <Feather name="sliders" size={15} color={palette.textSecondary} />
+            <Text style={styles.pageSettingsText}>Customize</Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Open notifications${unreadNotificationCount ? `, ${unreadNotificationCount} unread` : ""}`}
-            onPress={openNotifications}
-            style={({ pressed }) => [styles.pageSettingsButton, pressed && styles.pressed]}
-          >
-            <Feather name="bell" size={19} color={palette.text} />
-            {unreadNotificationCount ? <View style={styles.notificationDot} /> : null}
-          </Pressable>
-          <View style={styles.pageAddAnchor}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Add to your plan"
-              accessibilityState={{ expanded: pageAddOpen }}
-              onPress={() => setPageAddOpen(value => !value)}
-              style={({ pressed }) => [styles.pageAddButton, pressed && styles.pressed]}
-            >
-              <Feather name="plus" size={18} color={palette.primaryForeground} />
-              <Text style={styles.pageAddText}>Add new</Text>
-            </Pressable>
-            {pageAddOpen ? <DesktopAddMenu onSelect={openAddAction} style={styles.pageAddMenu} /> : null}
-          </View>
         </View>
       </View>
 
@@ -879,80 +968,50 @@ function DesktopDashboardContent({
           ) : null,
           overview: (
             <View style={styles.overview}>
-              <LakeBalanceCard
-                checking={checkingBalanceLabel}
-                savings={currency(dashboardModel.savingsAccountBalance, 2)}
-                savingsCount={dashboardModel.savingsAccounts.length}
-                pending={pendingCheckingSummary}
-                onPending={() => go("/(tabs)/transactions")}
-                savingsOpen={savingsOpen}
-                onSwitch={() => setSavingsOpen(open => !open)}
-                safe={groupSnapshot ? currency(available, 2) : null}
-                bills={groupSnapshot ? currency(paymentsDue.bills, 2) : null}
-                debt={groupSnapshot ? currency(paymentsDue.debt, 2) : null}
-                payday={groupSnapshot ? compactDateLabel(progress.nextPaycheckLabel || "Not scheduled") : null}
-                onBills={() => openBills("bills")}
-                onDebt={() => openBills("debt")}
-                onSafe={explainSafeToSpend}
-                onPayday={() => setReviewMode("payday")}
-              />
               <View style={styles.primaryGrid}>
-                <View style={styles.primaryColumn}>
+                <View style={styles.balanceColumn}>
+                  {accountOverview}
+                  <View style={styles.accountPills}>
+                    <Pressable
+                      {...ledgerRowProps}
+                      accessibilityLabel="Open bank connections"
+                      onPress={() => go("/(tabs)/more", { section: "plaid", mode: "planner" })}
+                      style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
+                    >
+                      <Feather name="credit-card" size={14} color={palette.purpleDark} />
+                      <Text style={styles.accountPillText}>Connections</Text>
+                    </Pressable>
+                    <Pressable
+                      {...ledgerRowProps}
+                      onPress={openAccounts}
+                      style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
+                    >
+                      <Feather name="layers" size={14} color={palette.purpleDark} />
+                      <Text style={styles.accountPillText}>
+                        {activeAccountCount} {activeAccountCount === 1 ? "account" : "accounts"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      {...ledgerRowProps}
+                      onPress={() => askFlo("Explain my checking balance and show which records you used.")}
+                      style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
+                    >
+                      <Feather name="message-circle" size={14} color={palette.purpleDark} />
+                      <Text style={styles.accountPillText}>Ask Flo</Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={styles.forecastColumn}>
                   <BalanceForecast savingsOpen={savingsOpen} />
                 </View>
-                {groupUpcoming ? <View style={styles.sideColumn}>{upcomingCard}</View> : null}
               </View>
-              {groupDetails ? (
+              {groupUpcoming || groupActivity || groupGoals ? (
                 <View style={styles.primaryGrid}>
-                  <View style={styles.primaryColumn}>{recentCard}</View>
-                  <View style={styles.sideColumn}>{goalsCard}</View>
+                  {groupUpcoming ? <View style={styles.detailColumn}>{upcomingCard}</View> : null}
+                  {groupActivity ? <View style={styles.detailColumn}>{recentCard}</View> : null}
+                  {groupGoals ? <View style={styles.detailColumn}>{goalsCard}</View> : null}
                 </View>
               ) : null}
-              <View style={styles.accountTools}>
-                <Pressable
-                  nativeID="guided-tour-index"
-                  accessibilityRole="button"
-                  accessibilityLabel={`Flow Score ${algorithmSuite.flowScore.score}. ${algorithmSuite.flowScore.label}.`}
-                  onPress={() => openStabilityGuide("flow-score")}
-                  style={({ pressed }) => [styles.scoreSummary, pressed && styles.pressed]}
-                >
-                  <FlowScoreRing score={algorithmSuite.flowScore.score} />
-                  <View>
-                    <Text style={styles.scoreLabel}>Flow Score</Text>
-                    <Text style={styles.scoreStatus}>{algorithmSuite.flowScore.label}</Text>
-                  </View>
-                  <Feather name="chevron-right" size={16} color={palette.muted} />
-                </Pressable>
-                <View style={styles.accountPills}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open bank connections"
-                    onPress={() => go("/(tabs)/more", { section: "plaid", mode: "planner" })}
-                    style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
-                  >
-                    <Feather name="credit-card" size={16} color={palette.purpleDark} />
-                    <Text style={styles.accountPillText}>Connections</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => go("/(tabs)/more", { section: "accounts", mode: "planner" })}
-                    style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
-                  >
-                    <Feather name="layers" size={16} color={palette.purpleDark} />
-                    <Text style={styles.accountPillText}>
-                      {activeAccountCount} active {activeAccountCount === 1 ? "account" : "accounts"}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => askFlo("Explain my checking balance and show which records you used.")}
-                    style={({ pressed }) => [styles.accountPill, pressed && styles.pressed]}
-                  >
-                    <Feather name="message-circle" size={16} color={palette.purpleDark} />
-                    <Text style={styles.accountPillText}>Ask Flo</Text>
-                  </Pressable>
-                </View>
-              </View>
             </View>
           ),
           accounts: (
@@ -1262,7 +1321,7 @@ function DesktopDashboardContent({
               onNavigate={go}
             />
           ),
-          recent_activity: groupDetails ? null : recentCard,
+          recent_activity: groupActivity ? null : recentCard,
           upcoming_payments: groupUpcoming ? null : upcomingCard,
           category_budget: (
             <SurfaceCard style={{ minWidth: 0 }} accessibilityLabel="Budget categories">
@@ -1289,7 +1348,7 @@ function DesktopDashboardContent({
                       return (
                         <Pressable
                           key={row.category}
-                          accessibilityRole="button"
+                          {...ledgerRowProps}
                           accessibilityLabel={`Open ${row.category} budget`}
                           onPress={() => go("/(tabs)/category-budget")}
                           style={({ pressed }) => [styles.categoryRow, { opacity: pressed ? 0.72 : 1 }]}
@@ -1321,7 +1380,7 @@ function DesktopDashboardContent({
               </View>
             </SurfaceCard>
           ),
-          savings_goals: groupDetails ? null : goalsCard,
+          savings_goals: groupGoals ? null : goalsCard,
         }}
       />
       {customizerOpen ? <DashboardCustomizer
@@ -1380,34 +1439,22 @@ function DesktopDashboardContent({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.canvas },
   content: {
-    width: "100%", maxWidth: 1460, alignSelf: "center",
-    paddingHorizontal: "4%", paddingTop: 32, paddingBottom: 34, gap: 24,
+    width: "100%", maxWidth: 1800, alignSelf: "center",
+    paddingHorizontal: 24, paddingTop: 22, paddingBottom: 34, gap: 18,
   },
   pressed: { opacity: 0.72 },
-  pageHeader: { flexDirection: "row", alignItems: "center", gap: 20, zIndex: 45 },
+  pageHeader: { flexDirection: "row", alignItems: "center", gap: 20 },
   headerCopy: { flex: 1, minWidth: 0 },
-  greeting: { color: palette.text, fontSize: 32, lineHeight: 39, fontFamily: "Inter_700Bold", letterSpacing: -0.9 },
-  greetingSub: { color: palette.muted, fontSize: 15, lineHeight: 22, fontFamily: "Inter_400Regular", marginTop: 5 },
-  pageActions: { flexDirection: "row", alignItems: "center", gap: 12 },
-  pageAddAnchor: { position: "relative" },
-  pageAddMenu: { top: 51, right: 0 },
-  pageAddButton: {
-    minHeight: 44, borderRadius: 13, flexDirection: "row", alignItems: "center",
-    justifyContent: "center", gap: 7, paddingHorizontal: 19, backgroundColor: palette.purple,
-  },
-  pageAddText: { color: palette.primaryForeground, fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  greeting: { color: palette.text, fontSize: 27, lineHeight: 34, fontFamily: "Inter_700Bold", letterSpacing: -0.8 },
+  greetingSub: { color: palette.muted, fontSize: 13, lineHeight: 19, fontFamily: "Inter_400Regular", marginTop: 3 },
+  pageActions: { flexDirection: "row", alignItems: "center", gap: 20 },
   pageSettingsButton: {
-    width: 42, height: 42, borderRadius: 21, flexDirection: "row", alignItems: "center",
-    justifyContent: "center", gap: 7, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface,
+    minHeight: 38, borderRadius: 10, paddingHorizontal: 13, flexDirection: "row", alignItems: "center",
+    justifyContent: "center", gap: 8, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface,
   },
-  customizeButton: { width: "auto", borderWidth: 0, backgroundColor: "transparent", paddingHorizontal: 8 },
-  pageSettingsText: { color: palette.purpleDark, fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  notificationDot: {
-    position: "absolute", top: 5, right: 6, width: 11, height: 11, borderRadius: 6,
-    backgroundColor: "#dc712d", borderWidth: 2, borderColor: palette.surface,
-  },
+  pageSettingsText: { color: palette.textSecondary, fontSize: 13, fontFamily: "Inter_600SemiBold" },
   card: {
-    minWidth: 0, borderRadius: 21, borderWidth: 1, borderColor: palette.border,
+    minWidth: 0, borderRadius: 17, borderWidth: 1, borderColor: palette.border,
     backgroundColor: palette.surface, overflow: "hidden",
     shadowColor: "#142e36", shadowOpacity: 0.035, shadowRadius: 3,
     shadowOffset: { width: 0, height: 2 },
@@ -1415,7 +1462,7 @@ const styles = StyleSheet.create({
   fullHeight: { flexGrow: 1 },
   dashboardMonthlyValueRow: { gap: 5, marginTop: 12 },
   dashboardMonthlyValue: { fontFamily: "Inter_700Bold", fontSize: 32 },
-  dashboardMonthlyBreakdown: { gap: 5, marginTop: 14 },
+  dashboardMonthlyBreakdown: { flexDirection: "row", flexWrap: "wrap", columnGap: 28, rowGap: 5, marginTop: 14 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 16 },
   metricCard: { flexBasis: 240, flexGrow: 1, padding: 20, gap: 8 },
   metricLabel: { color: palette.textSecondary, fontSize: 14, fontFamily: "Inter_600SemiBold" },
@@ -1476,40 +1523,72 @@ const styles = StyleSheet.create({
   progressFill: {
     borderRadius: 999,
   },
-  overview: { gap: 22 },
-  primaryGrid: { flexDirection: "row", alignItems: "stretch", flexWrap: "wrap", gap: 22 },
-  primaryColumn: { flexGrow: 1.65, flexBasis: 0, minWidth: 360 },
-  sideColumn: { flexGrow: 1, flexBasis: 0, minWidth: 300 },
-  accountMeta: { color: palette.muted, fontSize: 14, fontFamily: "Inter_400Regular", marginTop: 4 },
-  accountTools: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
-  accountPills: { marginLeft: "auto", flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  accountPill: {
-    minHeight: 40, borderRadius: 12, borderWidth: 1, borderColor: palette.border, backgroundColor: palette.surface,
-    flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12,
+  overview: { gap: 18 },
+  primaryGrid: { flexDirection: "row", alignItems: "stretch", flexWrap: "wrap", gap: 18 },
+  balanceColumn: { flexGrow: 2, flexBasis: 0, minWidth: 320, gap: 10 },
+  forecastColumn: { flexGrow: 3, flexBasis: 0, minWidth: 360 },
+  detailColumn: { flexGrow: 1, flexBasis: 330, minWidth: 0 },
+  balancePanel: { flexGrow: 1, overflow: "hidden", borderRadius: 18, backgroundColor: "#043d41" },
+  balanceBody: { flexGrow: 1, paddingHorizontal: 21, paddingVertical: 15, gap: 12 },
+  balanceSwitch: {
+    alignSelf: "flex-start", flexDirection: "row", gap: 2, borderRadius: 11,
+    padding: 3, borderWidth: 1, borderColor: "#ffffff29", backgroundColor: "#00242d75",
   },
-  accountPillText: { color: palette.textSecondary, fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  scoreSummary: { flexDirection: "row", gap: 12, alignItems: "center" },
+  balanceOption: { minHeight: 30, minWidth: 89, alignItems: "center", justifyContent: "center", borderRadius: 8, paddingHorizontal: 12 },
+  balanceSelected: { backgroundColor: "#ebfff8" },
+  balanceSelectedText: { color: "#003c3b" },
+  balanceOptionText: { color: "#e9fff9", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  balanceHeading: { gap: 2, paddingVertical: 2 },
+  balanceCaption: { color: "#dcf9f4", fontFamily: "Inter_500Medium", fontSize: 13, lineHeight: 19 },
+  balanceAmount: { color: "#ffffff", fontFamily: "Inter_700Bold", lineHeight: 51, letterSpacing: -1.3, fontVariant: ["tabular-nums"] },
+  balanceRows: { width: "100%", flexGrow: 1, justifyContent: "center" },
+  balanceLine: {
+    flexDirection: "row", alignItems: "center", minHeight: 41, gap: 9, paddingVertical: 5,
+    borderTopColor: "#ffffff26", borderTopWidth: 1,
+  },
+  balanceLabel: { color: "#effffc", fontFamily: "Inter_500Medium", fontSize: 13, lineHeight: 18, flex: 1, minWidth: 0 },
+  balanceValue: { color: "#ffffff", fontFamily: "Inter_700Bold", fontSize: 16, lineHeight: 22, letterSpacing: -0.3, fontVariant: ["tabular-nums"], flexShrink: 1 },
+  balanceLink: { color: "#d8fff6", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  pendingLine: {
+    flexDirection: "row", alignItems: "center", paddingHorizontal: 21, paddingVertical: 14, gap: 10,
+    backgroundColor: "#001c2d4d", borderTopWidth: 1, borderTopColor: "#ffffff33",
+  },
+  pendingGroup: { flex: 1, minWidth: 0, gap: 3 },
+  pendingLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
+  outgoing: { color: "#ffdc91" },
+  incoming: { color: "#9df5d8" },
+  accountMeta: { color: palette.muted, fontSize: 14, fontFamily: "Inter_400Regular", marginTop: 4 },
+  accountPills: {
+    overflow: "hidden", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-evenly",
+    borderWidth: 1, backgroundColor: palette.surface, borderColor: palette.border, borderRadius: 12,
+  },
+  accountPill: {
+    minHeight: 43, flexDirection: "row", flexGrow: 1, alignItems: "center",
+    justifyContent: "center", gap: 6, paddingHorizontal: 6,
+  },
+  accountPillText: { color: palette.textSecondary, fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  scoreSummary: { flexDirection: "row", gap: 10, alignItems: "center", borderRadius: 10, paddingHorizontal: 5, paddingVertical: 3 },
   scoreRingWrap: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
   scoreRingCenter: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   scoreValue: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
   scoreLabel: { color: palette.text, fontSize: 14, fontFamily: "Inter_700Bold" },
   scoreStatus: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
-  sectionCardContent: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 15, paddingBottom: 18 },
+  sectionCardContent: { flexGrow: 1, paddingHorizontal: 17, paddingTop: 13, paddingBottom: 14 },
   sectionHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 10 },
-  sectionTitle: { color: palette.text, fontSize: 19, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
+  sectionTitle: { color: palette.text, fontSize: 17, fontFamily: "Inter_700Bold", letterSpacing: -0.3 },
   sectionSubtitle: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 3 },
   sectionAction: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 35 },
-  sectionActionText: { color: palette.purpleDark, fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  sectionActionText: { color: palette.purpleDark, fontSize: 13, fontFamily: "Inter_600SemiBold" },
   activityList: { flexGrow: 1 },
   activityRow: { minHeight: 65, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 12 },
   rowDivider: { borderTopWidth: 1, borderTopColor: palette.borderSoft },
-  activityName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  activityMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
+  activityName: { color: palette.text, fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  activityMeta: { color: palette.muted, fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
   activityDebtMeta: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 2 },
   activityDebtText: { flexShrink: 1, color: palette.purpleDark, fontSize: 13, fontFamily: "Inter_600SemiBold" },
-  activityAmountWrap: { alignItems: "flex-end" },
-  activityAmount: { fontSize: 15, fontFamily: "Inter_700Bold" },
-  activityDate: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
+  activityAmountWrap: { flexShrink: 1, alignItems: "flex-end" },
+  activityAmount: { fontVariant: ["tabular-nums"], fontSize: 14, fontFamily: "Inter_700Bold" },
+  activityDate: { color: palette.muted, fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
   stabilityWrap: { minHeight: 362 },
   stabilityCard: { flex: 1, padding: 16 },
   stabilityHeader: { flexDirection: "row", alignItems: "center", gap: 11 },
@@ -1607,15 +1686,15 @@ const styles = StyleSheet.create({
   quickBucketsLabel: { flex: 1, color: palette.text, fontSize: 13, fontFamily: "Inter_700Bold" },
   quickBucketsHint: { color: palette.muted, fontSize: 11 },
   timelineSwitch: { flexDirection: "row", gap: 4, borderRadius: 13, padding: 3, backgroundColor: palette.surfaceMuted },
-  timelineTab: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: 11 },
+  timelineTab: { flex: 1, minHeight: 31, alignItems: "center", justifyContent: "center", borderRadius: 11 },
   timelineTabActive: { backgroundColor: palette.purpleSoft },
   timelineLabel: { color: palette.textSecondary, fontSize: 14, fontFamily: "Inter_500Medium" },
   timelineLabelActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
   timelineList: { flexGrow: 1, marginTop: 6 },
-  timelineRow: { minHeight: 53, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 12 },
-  timelineName: { color: palette.text, fontSize: 15, fontFamily: "Inter_600SemiBold" },
-  timelineMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 2 },
-  timelineAmount: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
+  timelineRow: { minHeight: 52, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 12 },
+  timelineName: { color: palette.text, fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  timelineMeta: { color: palette.muted, fontSize: 12, fontFamily: "Inter_400Regular", marginTop: 2 },
+  timelineAmount: { color: palette.text, fontVariant: ["tabular-nums"], flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
   categoryList: { flex: 1, gap: 12 },
   categoryRow: { gap: 6 },
   categoryLabelRow: { flexDirection: "row", alignItems: "center", gap: 7 },
@@ -1631,9 +1710,9 @@ const styles = StyleSheet.create({
   goalTarget: { color: palette.muted, fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 2 },
   goalList: { marginTop: 9 },
   goalRow: { minHeight: 58, paddingVertical: 6, flexDirection: "row", alignItems: "center", gap: 9 },
-  goalName: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
-  goalMeta: { color: palette.muted, fontSize: 13, fontFamily: "Inter_500Medium", marginTop: 2 },
-  goalAmount: { color: palette.text, fontSize: 15, fontFamily: "Inter_700Bold" },
+  goalName: { color: palette.text, fontSize: 14, fontFamily: "Inter_700Bold" },
+  goalMeta: { color: palette.muted, fontSize: 12, fontFamily: "Inter_500Medium", marginTop: 2 },
+  goalAmount: { color: palette.text, fontVariant: ["tabular-nums"], flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
   emptyState: { flex: 1, minHeight: 126, alignItems: "center", justifyContent: "center", padding: 18 },
   emptyIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: palette.borderSoft, marginBottom: 8 },
   emptyText: { maxWidth: 260, color: palette.muted, fontSize: 13, lineHeight: 16, textAlign: "center", fontFamily: "Inter_500Medium" },

@@ -16,6 +16,16 @@ export function requestedSettingsSection(
   return undefined;
 }
 
+// Several desktop links share MoreScreen. Its directory changes the section
+// in place, so the current subsection takes priority over the original tab.
+export function desktopSettingsDestination(pathname: string, routeSection?: string | string[]) {
+  const route = pathname.replace(/^\/(?:\(tabs\)\/)?/, "").replace(/\/$/, "");
+  if (route !== "more" && route !== "reports" && route !== "accounts" && route !== "review") return null;
+  const section = requestedSettingsSection(routeSection, route);
+  if (section === "reports" || section === "accounts" || section === "review" || section === "goals") return section;
+  return "more";
+}
+
 export function createSettingsRestoreGuard() {
   let generation = 0;
   return {

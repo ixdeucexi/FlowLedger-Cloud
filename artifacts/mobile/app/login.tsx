@@ -8,7 +8,7 @@ import {
   Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Circle, Defs, LinearGradient, Path, Stop } from "react-native-svg";
 
 import { FlowWordmark } from "@/components/FlowWordmark";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
@@ -28,6 +28,48 @@ function GoogleMark() {
         <Path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
         <Path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
       </Svg>
+    </View>
+  );
+}
+
+function WebsiteIntro() {
+  const forecast = "M2 61H48Q57 61 62 67L94 106Q100 113 110 113H153Q161 113 167 117L180 125Q186 129 196 129H236Q244 129 248 121L278 28Q281 19 290 19H336Q345 19 352 23L372 36Q379 40 388 40H438";
+  return (
+    <View style={styles.websiteIntro}>
+      <View style={styles.websiteBrand}>
+        <FlowWordmark iconOnly />
+        <Text style={styles.wordmark}>FlowLedger</Text>
+      </View>
+      <View style={styles.introCopy}>
+        <Text accessibilityRole="header" style={styles.desktopTagline}>See your balance{"\n"}before payday.</Text>
+        <Text style={styles.introBody}>Put your bills, paychecks and savings goals on one calendar. See what’s safe to spend today and how a purchase changes the weeks ahead.</Text>
+      </View>
+      <View style={styles.example} accessible accessibilityLabel="Example balance forecast showing a rent payment followed by payday">
+        <View style={styles.chartHeading}>
+          <Text style={styles.chartTitle}>Balance forecast</Text>
+          <Text style={styles.chartCaption}>Example</Text>
+        </View>
+        <View style={styles.chart}>
+          <Svg width="100%" height="100%" viewBox="0 0 440 158" preserveAspectRatio="none" accessible={false}>
+            <Defs>
+              <LinearGradient id="exampleFill" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#57facd" stopOpacity={0.41} />
+                <Stop offset="1" stopColor="#57facd" stopOpacity={0} />
+              </LinearGradient>
+            </Defs>
+            <Path d="M0 29H440M0 79H440M0 129H440" stroke="#d1fff1" strokeOpacity={0.18} strokeDasharray="4 6" />
+            <Path d={forecast + "V158H2Z"} fill="url(#exampleFill)" />
+            <Path d={forecast} stroke="#67f2cf" strokeWidth={3} fill="none" strokeLinecap="round" />
+            <Circle cx={109} cy={113} r={6} fill="#ffdb80" stroke="#083d41" strokeWidth={3} />
+            <Circle cx={292} cy={19} r={6} fill="#88ffe0" stroke="#083d41" strokeWidth={3} />
+          </Svg>
+          <Text style={[styles.chartTag, styles.rent]}>Rent</Text>
+          <Text style={[styles.chartTag, styles.payday]}>Payday</Text>
+        </View>
+        <View style={styles.chartHeading}>
+          {["Today", "In 7 days", "In 14 days"].map(day => <Text key={day} style={styles.chartCaption}>{day}</Text>)}
+        </View>
+      </View>
     </View>
   );
 }
@@ -150,14 +192,20 @@ export default function LoginScreen() {
           ]}>
             <View style={[styles.hero, desktop && styles.desktopHero]}>
               <FlowBackdrop />
-              <Text style={[styles.tagline, desktop && styles.desktopTagline]}>Forecast your balance day&nbsp;by&nbsp;day.</Text>
+              {desktop ? <WebsiteIntro /> : <Text style={styles.tagline}>Forecast your balance day&nbsp;by&nbsp;day.</Text>}
             </View>
 
             <View style={[styles.form, desktop && styles.desktopForm]}>
-              <View style={styles.brand}>
-                <FlowWordmark iconOnly />
-                <Text accessibilityRole="header" style={[styles.appName, { color: colors.foreground }]}>FlowLedger Algo</Text>
-              </View>
+              {desktop ? (
+                <Text accessibilityRole="header" style={[styles.formHeading, { color: colors.foreground }]}>
+                  {mode === "signin" ? "Welcome back" : "Create your account"}
+                </Text>
+              ) : (
+                <View style={styles.brand}>
+                  <FlowWordmark iconOnly />
+                  <Text accessibilityRole="header" style={[styles.appName, { color: colors.foreground }]}>FlowLedger Algo</Text>
+                </View>
+              )}
               {/* Tab switcher */}
               <View style={[styles.tabs, { backgroundColor: colors.background, borderColor: colors.border }]}>
                 {(["signin", "signup"] as const).map(m => (
@@ -330,13 +378,27 @@ const styles = StyleSheet.create({
     width: "100%", maxWidth: 444, borderRadius: 22, overflow: "hidden", borderWidth: 1,
     shadowColor: "#153336", shadowOpacity: 0.06, shadowRadius: 22, shadowOffset: { width: 0, height: 8 },
   },
-  desktopCard: { flexDirection: "row", maxWidth: 960, borderRadius: 26 },
+  desktopCard: { flexDirection: "row", maxWidth: 1216, borderRadius: 24 },
   hero: { minHeight: 138, padding: 20, justifyContent: "flex-end", overflow: "hidden", backgroundColor: "#063a42" },
-  desktopHero: { width: "48%", padding: 34 },
+  desktopHero: { width: "55%", paddingHorizontal: "4.5%", paddingVertical: 40, justifyContent: "center" },
+  websiteIntro: { width: "100%", flexGrow: 1, justifyContent: "space-between", gap: 36 },
+  websiteBrand: { flexDirection: "row", gap: 9, alignItems: "center" },
+  wordmark: { fontSize: 22, fontFamily: "Inter_700Bold", letterSpacing: -0.9, color: "#fff" },
+  introCopy: { gap: 18 },
+  introBody: { maxWidth: 435, fontSize: 17, lineHeight: 26, fontFamily: "Inter_400Regular", color: "#e1fbf4" },
+  example: { padding: 20, backgroundColor: "rgba(4, 34, 45, 0.47)", borderRadius: 17, borderWidth: 1, borderColor: "rgba(197, 255, 240, 0.26)" },
+  chartHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  chartTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold", color: "#fff" },
+  chartCaption: { fontSize: 12, fontFamily: "Inter_500Medium", color: "#b4dcd7" },
+  chart: { height: 143, marginTop: 6 },
+  chartTag: { position: "absolute", fontFamily: "Inter_700Bold", fontSize: 12, lineHeight: 16, paddingVertical: 4, paddingHorizontal: 9, borderRadius: 7 },
+  rent: { left: "24.8%", marginLeft: -22, bottom: 56, backgroundColor: "#ffdf92", color: "#342615" },
+  payday: { left: "66.4%", marginLeft: -30, top: 32, backgroundColor: "#abffe6", color: "#073937" },
+  formHeading: { fontSize: 27, fontFamily: "Inter_700Bold", letterSpacing: -0.9, marginBottom: 24 },
   tagline: { fontSize: 24, lineHeight: 31, letterSpacing: -0.7, fontFamily: "Inter_700Bold", color: "#ffffff" },
-  desktopTagline: { fontSize: 42, lineHeight: 48, letterSpacing: -1.6, maxWidth: 310 },
+  desktopTagline: { fontSize: 49, lineHeight: 55, letterSpacing: -1.9, fontFamily: "Inter_700Bold", color: "#fff" },
   form: { padding: 20, paddingVertical: 24 },
-  desktopForm: { flex: 1, padding: 44, paddingVertical: 48, justifyContent: "center" },
+  desktopForm: { flex: 1, paddingHorizontal: "5%", paddingVertical: 40, justifyContent: "center" },
   brand: { flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", marginBottom: 22 },
   appName: { fontSize: 21, letterSpacing: -0.7, fontFamily: "Inter_700Bold", flexShrink: 1 },
   tabs: { flexDirection: "row", borderRadius: 14, padding: 3, marginBottom: 22, borderWidth: 1 },

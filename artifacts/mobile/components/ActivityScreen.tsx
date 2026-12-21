@@ -3743,7 +3743,40 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             ),
             accountName: activityAccountLabel(item),
           }))}
-          accountFilterSlot={<View style={{ gap: 8, minWidth: 190, maxWidth: 340, flexGrow: 1 }}>{renderAccountFilter()}{renderTransferPlanActions()}</View>}
+          accountFilterSlot={renderAccountFilter(true)}
+          transferActions={renderTransferPlanActions()}
+          includesPlan={usesCompletePlannedSummary}
+          attentionActions={<>
+            {activityReviewCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${reviewAttentionTitle}. ${reviewAttentionBody}`}
+                accessibilityHint="Opens Review Center"
+                onPress={() => router.push({ pathname: "/(tabs)/more", params: { section: "review" } } as any)}
+                style={({ pressed }) => [styles.desktopAttentionAction, { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.75 : 1 }]}
+              >
+                <Feather name="check-square" size={15} color={c.foreground} />
+                <Text style={[styles.desktopAttentionLabel, { color: c.foreground }]}>Review posted ({activityReviewCount})</Text>
+              </Pressable>
+            ) : null}
+            {canEditHousehold && pendingActivityCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Match pending. ${pendingAttentionTitle}. ${pendingAttentionBody} ${PENDING_MATCH_HELP}`}
+                accessibilityHint="Opens pending match options"
+                onPress={openFirstUnmatchedPending}
+                style={({ pressed }) => [styles.desktopAttentionAction, {
+                  backgroundColor: PENDING_YELLOW,
+                  borderColor: c.isDark ? PENDING_YELLOW : "#a17a00",
+                  opacity: pressed ? 0.8 : 1,
+                }]}
+              >
+                <Feather name="clock" size={16} color={calendarHighlightText(PENDING_YELLOW)} />
+                <Text style={[styles.desktopAttentionLabel, { color: calendarHighlightText(PENDING_YELLOW) }]}>Match pending ({pendingActivityCount})</Text>
+                <Feather name="arrow-right" size={15} color={calendarHighlightText(PENDING_YELLOW)} />
+              </Pressable>
+            ) : null}
+          </>}
           summary={activitySummary}
           summaryIsPartial={activitySummaryIsPartial}
           dateRangeLabel={activeDateRange.label}
@@ -5400,6 +5433,11 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     marginTop: 2,
   },
+  desktopAttentionAction: {
+    flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38,
+    paddingHorizontal: 13, borderRadius: 10, borderWidth: 1,
+  },
+  desktopAttentionLabel: { fontSize: 13, fontFamily: "Inter_700Bold" },
   desktopTransferActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   desktopPlanAction: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12 },
   transferActions: {
