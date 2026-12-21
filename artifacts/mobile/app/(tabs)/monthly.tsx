@@ -13,6 +13,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddTransactionModal } from "@/components/AddTransactionModal";
 import { BillSurplusModal } from "@/components/BillSurplusModal";
 import { ForecastMonthBar, ForecastSizeButton, useForecastFrame } from "@/components/ForecastMonthControls";
+import { CalendarBucketMetrics } from "@/components/CalendarBucketMetrics";
+import { calendarBucketAvailability } from "@/lib/calendarBucketAvailability";
 import { CalendarView } from "@/components/CalendarView";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { ConfirmActionOverlay } from "@/components/ConfirmActionModal";
@@ -1013,6 +1015,11 @@ export default function MonthlyScreen() {
         .map(move => [move.bill_id, move] as const),
     );
   }, [billDateMoves, selectedDate]);
+
+  const calendarBuckets = useMemo(
+    () => calendarBucketAvailability(goals, pendingPlanMatches, pendingBankTransactions, transactions),
+    [goals, pendingPlanMatches, pendingBankTransactions, transactions],
+  );
 
   const goalsForSelectedDay = useMemo(() => {
     if (selectedDay === null) return [];
@@ -2023,6 +2030,7 @@ export default function MonthlyScreen() {
         </View>
       ) : isDesktop ? (
         <DesktopCalendarPage
+          calendarBuckets={calendarBuckets}
           headerAccessory={<View style={styles.desktopForecastAccount}><View style={styles.forecastAccount}><AccountForecastPicker label="Forecast account" compact includeHousehold visibleOnly allowUnassigned={false} value={selectedForecastAccountRef} onChange={setSelectedForecastAccountRef} /></View>{settings.zeroBasedBudgetEnabled ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${MONTH_FULL[month]} ${selectedYear} zero-based budget`} onPress={() => router.push({ pathname: "/(tabs)/category-budget", params: { budgetMonth: String(month), budgetYear: String(selectedYear) } } as any)} style={[styles.budgetMonthButton, { borderColor: c.border, backgroundColor: c.card }]}><Feather name="pie-chart" size={16} color={c.primary} /><Text style={[styles.safetyDaysText, { color: c.foreground }]}>Budget</Text></Pressable> : null}</View>}
           month={month}
           year={selectedYear}
@@ -2889,34 +2897,38 @@ export default function MonthlyScreen() {
                     {displayedGoalsForSelectedDay.length > 0 || plansForSelectedDay.length > 0 ? (
                       <View style={[styles.dayOverlaySection, { backgroundColor: c.card, borderColor: c.border }]}>
                         <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Plans & goals</Text>
-                        {displayedGoalsForSelectedDay.map(goal => (
-                          <View key={`overlay-goal-${goal.id}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "66" }]}>
-                            <View style={styles.dayOverlayRow}>
-                              <Text style={[styles.dayOverlayRowName, { color: c.foreground }]}>★ {goal.name}</Text>
-                              <Text style={[styles.dayOverlayAmount, { color: c.primary }]}>-${goal.amount.toFixed(2)}</Text>
+                        {displayedGoalsForSelectedDay.map(goal => {
+                          const bucket = calendarBuckets.get(goal.id);
+                          return (
+                            <View key={`overlay-goal-${goal.id}`} style={[styles.dayBillCard, { backgroundColor: c.muted, borderColor: c.primary + "66" }]}>
+                              <View style={styles.dayOverlayRow}>
+                                <Text style={[styles.dayOverlayRowName, { color: c.foreground }]}>★ {goal.name}</Text>
+                                {!bucket && <Text style={[styles.dayOverlayAmount, { color: c.primary }]}>-${goal.amount.toFixed(2)}</Text>}
+                              </View>
+                              {bucket && <CalendarBucketMetrics summary={bucket} />}
+                              <View style={styles.dayBillActions}>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Edit ${goal.name} bucket`}
+                                  onPress={() => openEditBucket(goal.id)}
+                                  style={({ pressed }) => [styles.dayBillAction, { backgroundColor: c.primary + "16", borderColor: c.primary + "35", opacity: pressed ? 0.74 : 1 }]}
+                                >
+                                  <Feather name="edit-2" size={13} color={c.primary} />
+                                  <Text style={[styles.dayBillActionText, { color: c.primary }]}>Edit</Text>
+                                </Pressable>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Delete ${goal.name} bucket`}
+                                  onPress={() => handleDeleteGoalFromDay(goal.id, goal.name)}
+                                  style={({ pressed }) => [styles.dayBillAction, { backgroundColor: c.destructive + "12", borderColor: c.destructive + "35", opacity: pressed ? 0.74 : 1 }]}
+                                >
+                                  <Feather name="trash-2" size={13} color={c.destructive} />
+                                  <Text style={[styles.dayBillActionText, { color: c.destructive }]}>Delete</Text>
+                                </Pressable>
+                              </View>
                             </View>
-                            <View style={styles.dayBillActions}>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Edit ${goal.name} bucket`}
-                                onPress={() => openEditBucket(goal.id)}
-                                style={({ pressed }) => [styles.dayBillAction, { backgroundColor: c.primary + "16", borderColor: c.primary + "35", opacity: pressed ? 0.74 : 1 }]}
-                              >
-                                <Feather name="edit-2" size={13} color={c.primary} />
-                                <Text style={[styles.dayBillActionText, { color: c.primary }]}>Edit</Text>
-                              </Pressable>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`Delete ${goal.name} bucket`}
-                                onPress={() => handleDeleteGoalFromDay(goal.id, goal.name)}
-                                style={({ pressed }) => [styles.dayBillAction, { backgroundColor: c.destructive + "12", borderColor: c.destructive + "35", opacity: pressed ? 0.74 : 1 }]}
-                              >
-                                <Feather name="trash-2" size={13} color={c.destructive} />
-                                <Text style={[styles.dayBillActionText, { color: c.destructive }]}>Delete</Text>
-                              </Pressable>
-                            </View>
-                          </View>
-                        ))}
+                          );
+                        })}
                         {plansForSelectedDay.map(plan => {
                           const amount = plan.scenario.type === "income_change" ? Math.abs(plan.scenario.amount) : -Math.abs(plan.scenario.amount);
                           return (
@@ -2942,9 +2954,12 @@ export default function MonthlyScreen() {
                       <View style={[styles.dayOverlaySection, { backgroundColor: c.card, borderColor: c.border }]}>
                         <Text style={[styles.dayOverlaySectionTitle, { color: c.foreground }]}>Activity</Text>
                         {plannedExpenseGroupsForSelectedDay.map(group => {
-                          const statusColor = group.closed ? c.success : c.warning;
-                          const finalLabel = group.closed ? "Released" : "Left";
-                          const finalAmount = group.closed ? group.releasedAmount : group.remainingAmount;
+                          const bucket = group.source === "goal" ? calendarBuckets.get(group.targetId) : undefined;
+                          const closed = bucket?.closed ?? group.closed;
+                          const spent = bucket && !closed && bucket.remaining <= 0.005;
+                          const statusColor = closed || spent ? c.success : c.warning;
+                          const finalLabel = closed ? "Released" : "Left";
+                          const finalAmount = closed ? group.releasedAmount : group.remainingAmount;
                           return (
                             <View
                               key={`overlay-bucket-${group.key}`}
@@ -2958,24 +2973,26 @@ export default function MonthlyScreen() {
                                   </Text>
                                 </View>
                                 <View style={[styles.dayTransactionBadge, { backgroundColor: statusColor + "20" }]}>
-                                  <Text style={[styles.dayTransactionBadgeText, { color: statusColor }]}>{group.closed ? "CLOSED" : "PARTIAL"}</Text>
+                                  <Text style={[styles.dayTransactionBadgeText, { color: statusColor }]}>{closed ? "CLOSED" : spent ? "SPENT" : "PARTIAL"}</Text>
                                 </View>
                               </View>
 
-                              <View style={styles.dayBillNumbers}>
-                                <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
-                                  <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>Planned</Text>
-                                  <Text    style={[styles.dayBillNumberValue, { color: c.foreground }]}>${group.plannedAmount.toFixed(2)}</Text>
+                              {bucket ? <CalendarBucketMetrics summary={bucket} /> : (
+                                <View style={styles.dayBillNumbers}>
+                                  <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
+                                    <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>Planned</Text>
+                                    <Text    style={[styles.dayBillNumberValue, { color: c.foreground }]}>${group.plannedAmount.toFixed(2)}</Text>
+                                  </View>
+                                  <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
+                                    <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>Spent</Text>
+                                    <Text    style={[styles.dayBillNumberValue, { color: c.success }]}>${group.spentAmount.toFixed(2)}</Text>
+                                  </View>
+                                  <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
+                                    <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>{finalLabel}</Text>
+                                    <Text    style={[styles.dayBillNumberValue, { color: statusColor }]}>${finalAmount.toFixed(2)}</Text>
+                                  </View>
                                 </View>
-                                <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
-                                  <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>Spent</Text>
-                                  <Text    style={[styles.dayBillNumberValue, { color: c.success }]}>${group.spentAmount.toFixed(2)}</Text>
-                                </View>
-                                <View style={[styles.dayBillNumberTile, { backgroundColor: c.background + "66" }]}>
-                                  <Text style={[styles.dayBillNumberLabel, { color: c.mutedForeground }]}>{finalLabel}</Text>
-                                  <Text    style={[styles.dayBillNumberValue, { color: statusColor }]}>${finalAmount.toFixed(2)}</Text>
-                                </View>
-                              </View>
+                              )}
                               {group.source === "goal" ? (
                                 <View style={styles.dayBillActions}>
                                   <Pressable

@@ -225,6 +225,7 @@
     ,"lib/desktopModal.test.ts"
     ,"lib/desktopCalendar.ts"
     ,"lib/desktopCalendar.test.ts"
+    ,"lib/calendarBucketAvailability.test.ts"
     ,"lib/transactionDebt.ts"
     ,"lib/transactionDebt.test.ts"
     ,"lib/interfacePreferences.ts"

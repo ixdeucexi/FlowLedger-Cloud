@@ -1,4 +1,6 @@
 import { formatCalendarBalance } from "@/lib/forecastDisplay";
+import { CalendarBucketMetrics } from "@/components/CalendarBucketMetrics";
+import type { CalendarBucketAvailability } from "@/lib/calendarBucketAvailability";
 import { CalendarAmountLabel } from "@/components/CalendarAmountLabel";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { useCalendarAppearance } from "@/hooks/useCalendarAppearance";
@@ -49,6 +51,7 @@ const MONTHS = [
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 type DesktopCalendarPageProps = {
+  calendarBuckets: ReadonlyMap<string, CalendarBucketAvailability>;
   headerAccessory?: React.ReactNode;
   month: number;
   year: number;
@@ -447,6 +450,7 @@ function BalanceTrend({
 }
 
 function SelectedDayPanel({
+  calendarBuckets,
   selectedDate,
   selectedDay,
   displayEvents,
@@ -461,6 +465,7 @@ function SelectedDayPanel({
   onOpenEvent,
 }: {
   selectedDate: string;
+  calendarBuckets: DesktopCalendarPageProps["calendarBuckets"];
   selectedDay?: DailyBalance;
   displayEvents: FinancialEvent[];
   weekDates: string[];
@@ -517,20 +522,27 @@ function SelectedDayPanel({
               overdueBillOccurrenceKeys,
             );
             const tone = eventTone(kind, calendarColors);
+            const bucket = event.sourceType === "goal" ? calendarBuckets.get(event.sourceId) : undefined;
             const canOpen = event.sourceType !== "reconciliation" && !isFinalizedDebtPaymentCash(event);
             return (
               <Pressable
                 key={event.id}
                 accessibilityRole={canOpen ? "button" : undefined}
-                accessibilityLabel={`${canOpen ? "Open" : "View"} ${resolveEventLabel(event)}`}
+                accessibilityLabel={bucket ? undefined : `${canOpen ? "Open" : "View"} ${resolveEventLabel(event)}`}
                 disabled={!canOpen}
                 onPress={() => onOpenEvent(event)}
                 style={({ pressed }) => [styles.scheduledRow, pressed && styles.pressed]}
               >
                 <View style={[styles.scheduledIcon, { backgroundColor: tone.background }]}><View style={[styles.scheduledDot, { backgroundColor: tone.dot }]} /></View>
-                <View style={styles.scheduledCopy}><Text style={styles.scheduledName}>{resolveEventLabel(event)}</Text><Text style={styles.scheduledCategory}>{event.status === "pending" ? formatEventStatus(event.status) : kind.charAt(0).toUpperCase() + kind.slice(1)}</Text></View>
-                <Text style={[styles.scheduledAmount, { color: tone.color }]}>{money(event.amount, true)}</Text>
+                <View style={styles.scheduledCopy}>
+                  <Text style={styles.scheduledName}>{resolveEventLabel(event)}</Text>
+                  <Text style={styles.scheduledCategory}>
+                    {bucket ? "Reserved in forecast" : event.status === "pending" ? formatEventStatus(event.status) : kind.charAt(0).toUpperCase() + kind.slice(1)}
+                  </Text>
+                </View>
+                <Text sensitive style={[styles.scheduledAmount, { color: tone.color }]}>{money(event.amount, true)}</Text>
                 {canOpen ? <Feather name="chevron-right" size={16} color={palette.muted} /> : null}
+                {bucket && <CalendarBucketMetrics summary={bucket} />}
               </Pressable>
             );
           }) : (
@@ -631,6 +643,7 @@ export function DesktopCalendarPage(props: DesktopCalendarPageProps) {
       key={props.selectedDate}
       selectedDate={props.selectedDate}
       selectedDay={selectedDay}
+      calendarBuckets={props.calendarBuckets}
       displayEvents={displayEvents}
       weekDates={weekDates}
       weekDays={weekDays}
