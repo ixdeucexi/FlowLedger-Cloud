@@ -816,6 +816,28 @@ export function createFinancialProjection(
     return debtPlanProjectionCache[requestedOffset].result;
   };
 
+  /** Read the first zero closing balance in the saved plan, including already
+   * reviewed and committed cash. A debt's stored boost funds a shared pool,
+   * so it is never evidence that this particular debt receives that extra.
+   * Keep this on-demand list projection bounded, independent of the planner. */
+  const getDebtPayoffMonths = (): ReadonlyMap<string, { month: number; year: number }> => {
+    const payoffs = new Map<string, { month: number; year: number }>();
+    if (!settings.debtPayoffEnabled) return payoffs;
+    const outstanding = new Set(bills.filter(bill => bill.is_debt && bill.balance > 0.009).map(bill => bill.id));
+    const { asOfIndex } = getProjectionClock();
+    for (let offset = 0; offset < 24 && outstanding.size; offset++) {
+      const month = (asOfIndex + offset) % 12;
+      const year = Math.floor((asOfIndex + offset) / 12);
+      if (!getDebtPlanForMonth(month, year)) break;
+      // The original plan can still show the full installment after partial
+      // settlement. Use the same ending principal that opens the next month.
+      for (const [id, balance] of debtPlanProjectionCache[offset].endingBalances) {
+        if (balance <= 0.009 && outstanding.delete(id)) payoffs.set(id, { month, year });
+      }
+    }
+    return payoffs;
+  };
+
   const remainingDebtPlanCache = (() =>
     new Map<string, DatedSnowballMonthPlanResult | null>())();
 
@@ -1896,6 +1918,7 @@ export function createFinancialProjection(
     getDebtSourceCommitment,
     getExtraPayment,
     getDebtPlanForMonth,
+    getDebtPayoffMonths,
     getRemainingDebtPlanForMonth,
     getMonthlyIncome,
     getIncomeOccurrencesInMonth,

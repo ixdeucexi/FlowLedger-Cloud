@@ -44,7 +44,7 @@ function browserHistory() {
 const compiled = new Map<string, string>();
 function harness(component: string, props: Record<string, any> = {}, options: { budget?: Record<string, any>; browser?: ReturnType<typeof browserHistory>; native?: boolean; today?: string; view?: string; desktop?: boolean; params?: Record<string, string | undefined> } = {}) {
   const states: any[] = [], effects: (() => void)[] = [], cleanups = new Map<number, () => void>();
-  const budget: any = { plannedAccountTransfers: [], plannedTransfersReady: true, plannedTransfersError: null, retryBudgetLoad: () => {}, demoMode: false, bills: [{ ...debt }], categories: ["Other", "Debt"], settings: { debtPayoffEnabled: true }, householdTimeZone: "Pacific/Kiritimati", activeHousehold: { householdId: "home", budgetId: "budget", role: "owner" }, canEditHousehold: true, pauseDebtPayments: async () => {}, editDebtPaymentPause: async () => {}, resumeDebtPayments: async () => {}, getDebtMonthSettlements: () => new Map(), pendingPlanMatches: [], pendingBankTransactions: [], getMonthlyBills: () => budget.bills, getBillOccurrencesInMonth: () => [15], getBillMonthlyTotal: (bill: any) => bill.amount, getBillEffectiveMonthlyTotal: (bill: any) => bill.amount, getPaidAmount: () => 0, getExtraPayment: () => undefined, getDebtPlanForMonth: () => null, getRemainingDebtPlanForMonth: () => null, previewDebtSnowball: () => ({ safeMaximum: 0 }), ...options.budget };
+  const budget: any = { plannedAccountTransfers: [], plannedTransfersReady: true, plannedTransfersError: null, retryBudgetLoad: () => {}, demoMode: false, bills: [{ ...debt }], categories: ["Other", "Debt"], settings: { debtPayoffEnabled: true }, householdTimeZone: "Pacific/Kiritimati", activeHousehold: { householdId: "home", budgetId: "budget", role: "owner" }, canEditHousehold: true, pauseDebtPayments: async () => {}, editDebtPaymentPause: async () => {}, resumeDebtPayments: async () => {}, getDebtMonthSettlements: () => new Map(), pendingPlanMatches: [], pendingBankTransactions: [], getMonthlyBills: () => budget.bills, getBillOccurrencesInMonth: () => [15], getBillMonthlyTotal: (bill: any) => bill.amount, getBillEffectiveMonthlyTotal: (bill: any) => bill.amount, getPaidAmount: () => 0, getExtraPayment: () => undefined, getDebtPlanForMonth: () => null, getDebtPayoffMonths: () => new Map(), getRemainingDebtPlanForMonth: () => null, previewDebtSnowball: () => ({ safeMaximum: 0 }), ...options.budget };
   let cursor = 0, dirty = false, lastBack: (() => void) | undefined, lastDepth: boolean | number | undefined;
   const params: Record<string, string | undefined> = options.params ?? { view: options.view ?? "debt" };
   const router = { setParams(next: Record<string, string | undefined>) { Object.assign(params, next); dirty = true; }, push() {} };
@@ -468,6 +468,35 @@ test("generic overdue links open the right view and offer the other overdue grou
   assert.doesNotMatch(copy(page().overdueAlerts), /Electricity/);
 });
 
+test("debt cards share saved payoff months and identify the forecast payment period", () => {
+  const bills = [
+    { ...debt, balance: 140, amount: 30, interest_rate: 0, snowball_minimum_boost: 50 },
+    { ...debt, id: "other", balance: 9000 },
+  ];
+  const plan = { payments: [{ billId: "first", totalPayment: 30.59 }], allocations: [{ kind: "rollover", amount: 0.59, targetBillId: "first" }], plannedPayment: 30.59 };
+  let reads = 0;
+  const budget = { bills, getDebtPlanForMonth: () => plan, getRemainingDebtPlanForMonth: () => plan, getDebtPayoffMonths: () => {
+    reads++;
+    return new Map([["first", { month: 1, year: 2027 }]]);
+  } };
+  const options = { today: "2026-12-20", budget };
+  harness("BillsScreen", {}, { ...options, view: "bills" }).render();
+  harness("BillsScreen", {}, { ...options, desktop: true }).render();
+  assert.equal(reads, 0, "ordinary bills and desktop never run mobile payoff work");
+  const h = harness("BillsScreen", {}, options);
+  const list = h.child("FlatList");
+  const cards = bills.map(item => copy(list.props.renderItem({ item })));
+  assert.match(cards[0], /Est\. payoff Feb 2027/);
+  assert.match(cards[0], /Dec forecast.*\$30\.59/);
+  assert.match(copy(list.props.ListHeaderComponent), /\+\$0\.59\s+Extra planned/);
+  assert.doesNotMatch(cards[1], /Est\. payoff/);
+  assert.doesNotMatch(cards.join(" "), /mo left/);
+  h.render();
+  assert.equal(reads, 1);
+  h.budget.getDebtPayoffMonths = () => new Map([["first", { month: 2, year: 2027 }]]);
+  assert.match(copy(h.child("FlatList").props.renderItem({ item: bills[0] })), /Est\. payoff Mar 2027/);
+});
+
 test("mobile debt hero renders canonical remaining cash for pause-only and no-recipient plans while keeping lender minimums and rank", () => {
   for (const [remaining, extra, enabled] of [[0, 0, false], [0, 0, true], [150, 75, true]] as const) {
     const bills = [{ ...debt, debt_payment_pauses: [savedPause] }, { ...debt, id: "second", name: "Second card", balance: 2400 }];
@@ -478,7 +507,7 @@ test("mobile debt hero renders canonical remaining cash for pause-only and no-re
       const remainingPanel = flatten(header).find(node => node.type === "View" && node.props.children.length === 2 && copy(node.props.children[0]).includes("PAYOFF EXTRA") && copy(node.props.children[1]).includes("REMAINING PLAN"));
       assert.ok(remainingPanel); assert.match(copy(remainingPanel.props.children[0]), new RegExp(`PAYOFF EXTRA.*\\+\\$\\s*${extra}`));
       assert.match(copy(remainingPanel.props.children[1]), new RegExp(`REMAINING PLAN.*\\$\\s*${remaining}`));
-      assert.match(copy(header), /\$\s*200\s+Required \/ month/); assert.match(copy(header), /Current target\s+Second card/);
+      assert.match(copy(header), /\$200\.00\s+Required \/ month/); assert.match(copy(header), /Current target\s+Second card/);
     }
     assert.deepEqual(list.props.data.map((bill: any) => bill.id), ["first", "second"]);
     const pausedCard = copy(list.props.renderItem({ item: bills[0] }));

@@ -74,3 +74,24 @@ export function calendarAppearance(
   }
   return result;
 }
+
+/** Keep the user's chosen color on the leading edge of each mobile label.
+ * Use a softer tint for its text only when that still gives readable contrast. */
+export function calendarLabelTones(
+  colors: CalendarAppearance,
+  mode: "dark" | "light",
+  highContrast: boolean,
+): CalendarAppearance {
+  if (highContrast) return colors;
+  const tones = { ...colors };
+  for (const id of Object.keys(tones) as CalendarCategory[]) {
+    const tone = colors[id];
+    const text = mixColor(tone.color, mode === "dark" ? "#ffffff" : "#020617", 0.28);
+    tones[id] = {
+      ...tone,
+      border: tone.color,
+      text: contrastRatio(text, tone.bg) >= 4.5 ? text : tone.text,
+    };
+  }
+  return tones;
+}

@@ -5,8 +5,9 @@ import Feather from "@expo/vector-icons/Feather";
 
 import type { DailyBalance, DecisionRecord, Goal, GoalExpense, Transaction } from "@/context/BudgetContext";
 import { useColors } from "@/hooks/useColors";
+import { useThemeMode } from "@/context/ThemeContext";
 import { useCalendarAppearance } from "@/hooks/useCalendarAppearance";
-import { calendarCategory, calendarHighlightText } from "@/lib/calendarAppearance";
+import { calendarCategory, calendarHighlightText, calendarLabelTones } from "@/lib/calendarAppearance";
 import { CALENDAR_CATEGORIES } from "@/lib/calendarColors";
 import { calendarBalanceIsVisible } from "@/lib/dailyCheckingClose";
 import { useDesktopExperience } from "@/hooks/useDesktopExperience";
@@ -18,7 +19,7 @@ import { calendarVisibleForecastEvents, formatCalendarBalance } from "@/lib/fore
 import { forecastMonthLayout } from "@/lib/forecastMonthLayout";
 import { CalendarAmountLabel } from "@/components/CalendarAmountLabel";
 
-const DAY_NAMES = ["S", "M", "T", "W", "T", "F", "S"];
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const EMPTY_OVERDUE_BILL_KEYS: ReadonlySet<string> = new Set();
 
 type ChipKind = "income" | "bill" | "debt" | "expense" | "goal" | "plan" | "risk";
@@ -67,11 +68,16 @@ export function CalendarView({
   const c = useColors();
   const calendarColors = useCalendarAppearance();
   const isDesktop = useDesktopExperience();
-  const { height: viewportHeight, fontScale } = useWindowDimensions();
+  const { width, height: viewportHeight, fontScale } = useWindowDimensions();
+  const { appearance } = useThemeMode();
+  const highContrast = appearance.contrast === "high";
+  const mobile = !isDesktop;
+  const textWidth = width / fontScale;
+  const labelTones = mobile ? calendarLabelTones(calendarColors, c.mode, highContrast) : calendarColors;
   const calendarTheme = {
-    surface: c.card, cell: c.background, selectedBorder: c.primary, line: c.border,
+    surface: c.card, cell: mobile ? "transparent" : c.background, selectedBorder: c.primary, line: c.border,
     text: c.foreground, muted: c.mutedForeground, faded: c.mutedForeground,
-    today: c.primary, green: c.success,
+    today: c.primary, balance: mobile && c.isDark && !highContrast ? "#46d7be" : c.success,
   };
   const firstDay = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -128,7 +134,7 @@ export function CalendarView({
   const fit = isDesktop ? null : forecastMonthLayout(availableHeight, calendarRowCount, fontScale);
   const cellSize = fit ? { minHeight: fit.height, padding: 1 } : undefined;
   const cellContent = fit ? { ...styles.fitCell, paddingTop: fit.paddingTop } : undefined;
-  const circleSize = fit ? { minWidth: fit.dateHeight, height: fit.dateHeight, paddingHorizontal: 2, borderRadius: 6 } : undefined;
+  const circleSize = fit ? { minWidth: fit.dateHeight, height: fit.dateHeight, paddingHorizontal: 2, borderRadius: fit.dateHeight / 2 } : undefined;
   const desktopCellHeight = Math.max(120, Math.min(152, Math.floor((viewportHeight - 250) / calendarRowCount)));
 
   const dateStr = (day: number) =>
@@ -139,6 +145,8 @@ export function CalendarView({
       style={[
         styles.container,
         fit && styles.fitContainer,
+        mobile && styles.mobileCard,
+        mobile && !eventsOnly && styles.joinMonthBar,
         {
           backgroundColor: calendarTheme.surface,
           borderColor: calendarTheme.line,
@@ -146,17 +154,22 @@ export function CalendarView({
       ]}
     >
       <View style={[styles.dayNames, fit && styles.fitWeekdays, { borderBottomColor: calendarTheme.line }]}>
-        {DAY_NAMES.map((d, index) => (
-          <Text key={`${d}-${index}`} style={[styles.dayName, fit && { lineHeight: 18 }, { color: calendarTheme.muted }]}>{d}</Text>
+        {DAY_NAMES.map(day => (
+          <Text key={day} style={[styles.dayName, fit && { lineHeight: 18 }, mobile && styles.mobileWeekday, { color: calendarTheme.muted }]}>
+            {mobile && fontScale <= 1.3 ? day : day[0]}
+          </Text>
         ))}
       </View>
 
-      <>
-        <View style={[styles.grid, { backgroundColor: calendarTheme.surface }]}>
+      <View style={styles.grid}>
           {cells.map((day, i) => {
+          const rowLine = mobile && i >= 7
+            ? <View pointerEvents="none" style={[styles.rowLine, { backgroundColor: calendarTheme.line }]} />
+            : null;
           if (!day) return (
-            <View key={`empty-${i}`} style={[styles.cellOuter, styles.emptyCell, cellSize]}>
-              <View style={[styles.cellInner, cellContent]}>
+            <View key={`empty-${i}`} style={[styles.cellOuter, cellSize]}>
+              {rowLine}
+              <View style={[styles.cellInner, styles.emptyCell, cellContent]}>
                 <View style={[styles.todayCircle, circleSize]}>
                   <Text style={[styles.dayNum, fit && styles.fitNumber, { color: c.mutedForeground }]}>{new Date(year, month, i - firstDay + 1).getDate()}</Text>
                 </View>
@@ -262,6 +275,7 @@ export function CalendarView({
                 { opacity: isBeforeStart ? 0.58 : pressed ? 0.72 : 1 },
               ]}
             >
+              {rowLine}
               <View
                 style={[
                   styles.cellInner,
@@ -280,7 +294,7 @@ export function CalendarView({
                         fit && styles.fitNumber,
                         {
                           color: isToday || isSelected ? calendarHighlightText(c.primary) : calendarTheme.text,
-                          fontFamily: isToday || isSelected ? "Inter_700Bold" : "Inter_500Medium",
+                          fontFamily: isToday || isSelected ? "Inter_700Bold" : mobile ? "Inter_600SemiBold" : "Inter_500Medium",
                         },
                       ]}
                     >
@@ -302,7 +316,8 @@ export function CalendarView({
                           styles.balanceText,
                           fit && { lineHeight: 13 },
                           isDesktop && styles.desktopBalanceText,
-                          { color: isLowRiskDay ? calendarColors.risk.text : calendarTheme.green },
+                          mobile && textWidth >= 350 && styles.mobileAmount,
+                          { color: isLowRiskDay ? calendarColors.risk.text : calendarTheme.balance },
                         ]}
                         accessibilityLabel={`Balance ${formatCalendarBalance(visibleBalance.balance)}`}
                       />
@@ -312,12 +327,17 @@ export function CalendarView({
 
                 <View style={[styles.eventStack, fit && styles.fitStack]}>
                   {visibleChips.map((chip, index) => {
-                    const palette = calendarColors[calendarCategory(chip.kind)];
+                    const palette = labelTones[calendarCategory(chip.kind)];
                     // Use the actual name. The day sheet keeps every name and amount.
-                    const title = chip.label.replace(/ [+-]\$[\d,]+$/, "");
+                    const name = chip.label.replace(/ [+-]\$[\d,]+$/, "");
+                    // A full "Overdue" prefix crowds the bill name out of a phone cell.
+                    const title = mobile && chip.kind === "risk" ? name.replace(/^Overdue · /, "! ") : name;
                     return (
-                      <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[styles.eventChip, fit && styles.fitChip, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-                        <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.eventName, { color: palette.text }]}>{title}</Text>
+                      <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[
+                        styles.eventChip, fit && styles.fitChip, mobile && !highContrast && styles.mobileChip,
+                        { backgroundColor: palette.bg, borderColor: palette.border },
+                      ]}>
+                        <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.eventName, mobile && textWidth >= 370 && styles.mobileName, { color: palette.text }]}>{title}</Text>
                       </View>
                     );
                   })}
@@ -328,9 +348,8 @@ export function CalendarView({
             </Pressable>
           );
           })}
-        </View>
-      </>
-      <View accessibilityLabel="Calendar legend" style={[styles.legendRow, fit && styles.fitLegend, fit && !fit.withLegend && { paddingTop: 16 }]}>
+      </View>
+      <View accessibilityLabel="Calendar legend" style={[styles.legendRow, fit && styles.fitLegend, mobile && { borderTopWidth: 1, borderTopColor: c.border }, fit && !fit.withLegend && { paddingTop: 16 }]}>
         {CALENDAR_CATEGORIES.map(({ id, label }) => (
           <View key={id} accessibilityLabel={`${label} calendar color`} style={[styles.legendItem, fit && styles.fitKey]}>
             <View style={[styles.legendDot, { backgroundColor: calendarColors[id].color }]} />
@@ -354,18 +373,25 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 18,
   },
+  mobileCard: { borderRadius: 21 },
+  joinMonthBar: { borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTopWidth: 0 },
+  mobileWeekday: { fontFamily: "Inter_600SemiBold", letterSpacing: 0.2 },
+  rowLine: { position: "absolute", top: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth },
+  mobileAmount: { fontSize: 10.5, letterSpacing: -0.25, fontVariant: ["tabular-nums"] },
+  mobileName: { fontSize: 9.5, letterSpacing: -0.15 },
+  mobileChip: { borderWidth: 0, borderLeftWidth: 2, borderRadius: 4 },
   fitContainer: { paddingVertical: 4, paddingHorizontal: 1, marginBottom: 0 },
   fitWeekdays: { paddingTop: 0, paddingBottom: 3, marginBottom: 2 },
   fitCell: { paddingBottom: 1, paddingHorizontal: 0 },
   fitTop: { minHeight: 0, gap: 0 },
   dateLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 1 },
-  fitNumber: { fontSize: 13, lineHeight: 16 },
+  fitNumber: { fontSize: 14, lineHeight: 16 },
   extraCount: { fontSize: 9, lineHeight: 13, flexShrink: 1, fontFamily: "Inter_700Bold" },
   fitBalance: { minHeight: 13, paddingVertical: 0, paddingHorizontal: 0 },
   fitStack: { gap: 1, marginTop: 1, paddingHorizontal: 1 },
   fitChip: { minHeight: 14, paddingVertical: 0 },
   eventName: { textAlign: "center", fontSize: 9, lineHeight: 12, fontFamily: "Inter_600SemiBold" },
-  fitLegend: { paddingTop: 6, paddingBottom: 2, rowGap: 2, columnGap: 9, justifyContent: "center" },
+  fitLegend: { paddingTop: 5, paddingBottom: 2, rowGap: 2, columnGap: 9, justifyContent: "center" },
   fitKey: { minHeight: 16, gap: 3 },
   dayNames: {
     flexDirection: "row",

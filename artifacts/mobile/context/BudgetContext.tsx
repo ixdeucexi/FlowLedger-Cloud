@@ -410,6 +410,7 @@ interface BudgetContextType {
   getDebtMonthSettlements: (month: number, year: number) => Map<string, DebtMonthSettlement>;
   getDebtSourceCommitment: (billId: string, occurrenceDate: string) => DebtSourceCommitment | undefined;
   getDebtPlanForMonth: (month: number, year: number) => DatedSnowballMonthPlanResult | null;
+  getDebtPayoffMonths: () => ReadonlyMap<string, { month: number; year: number }>;
   getRemainingDebtPlanForMonth: (month: number, year: number) => DatedSnowballMonthPlanResult | null;
 
   runSnowball: (month: number, year: number, extraAmount: number) => SnowballAllocation[];
@@ -3979,6 +3980,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     getDebtSourceCommitment,
     getExtraPayment,
     getDebtPlanForMonth,
+    getDebtPayoffMonths,
     getRemainingDebtPlanForMonth,
     getMonthlyIncome,
     getIncomeOccurrencesInMonth,
@@ -7232,7 +7234,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       getOverride, getAmount, getPaidAmount, setPaidAmount, setCustomAmount, setPlannedDebtAmount, getCustomDueDay, setCustomDueDay,
       setBillOccurrenceAmount, skipBillOccurrence, endBillSeriesBeforeOccurrence,
       moveBillOccurrence, removeBillOccurrenceMove, getBillDateMoveForOccurrence, getBillDateMovesForMonth,
-      getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getBillMonthlyTotal, getBillEffectiveMonthlyTotal, getDebtMonthSettlements, getDebtSourceCommitment, getDebtPlanForMonth, getRemainingDebtPlanForMonth,
+      getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getBillMonthlyTotal, getBillEffectiveMonthlyTotal, getDebtMonthSettlements, getDebtSourceCommitment, getDebtPlanForMonth, getDebtPayoffMonths, getRemainingDebtPlanForMonth,
       runSnowball, previewDebtSnowball, applyDebtSnowballPayment, saveExtraPayment, getExtraPayment, deleteExtraPayment, removeDebtSnowballPayment, finalizeBillPayment,
       addBucketPurchase, removeBucketPurchase, previewBucketPurchaseSafetyStop, previewBucketBudgetSafetyStop,
       addTransaction, updateTransaction, deleteTransaction, restoreDeletedTransaction, undoRecentChange, saveTransfer, deleteTransfer, matchTransactionToBill, unmatchTransactionFromBill, matchPendingTransactionToBill, matchPendingTransactionToManual, matchPendingTransactionToBucket, createTransactionForPendingCharge, removePendingPlanMatch, reconcileTransaction, createSpendingBucketForTransaction, undoTransactionReconciliation, removeReviewSurplusFunding, getTransactionsForMonth,

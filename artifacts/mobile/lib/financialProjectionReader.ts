@@ -44,6 +44,7 @@ export function createFinancialProjectionReader(
     "getDebtSourceCommitment",
     "getExtraPayment",
     "getDebtPlanForMonth",
+    "getDebtPayoffMonths",
     "getRemainingDebtPlanForMonth",
     "getMonthlyIncome",
     "getIncomeOccurrencesInMonth",
@@ -54,6 +55,7 @@ export function createFinancialProjectionReader(
   ] as const;
   const dated = new Set<string>([
     "getDebtPlanForMonth",
+    "getDebtPayoffMonths",
     "getRemainingDebtPlanForMonth",
     "getCashFlow",
     "getDailyBalances",

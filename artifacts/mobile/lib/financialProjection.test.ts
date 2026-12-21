@@ -59,6 +59,46 @@ function debtPreviewFixture(): FinancialProjectionSnapshot {
 }
 const previewClock = { now: new Date("2026-10-01T12:00:00Z"), timeZone: "America/Chicago" };
 
+test("payoff months follow saved dated allocations across year boundaries, including overrides and pauses", () => {
+  const snapshot = debtPreviewFixture();
+  const clock = { now: new Date("2026-12-20T12:00:00Z"), timeZone: "UTC" };
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { amount: 30, balance: 140, snowball_minimum_boost: 50, due_day: 29 });
+  snapshot.overrides = [{ id: "exact", bill_id: bill.id, month: 11, year: 2026, planned_debt_amount: 31, paid_amount: 0 }];
+  const projection = createFinancialProjectionReader(snapshot, { now: () => clock.now, timeZone: clock.timeZone });
+  const expected = { month: 1, year: 2027 };
+  assert.deepEqual(projection.getDebtPayoffMonths().get(bill.id), expected);
+  assert.deepEqual([11, 0, 1].map(month =>
+    projection.getDebtPlanForMonth(month, month === 11 ? 2026 : 2027)?.payments[0].totalPayment), [31, 80, 29]);
+  // Mutating a returned result must not alter future reads or the underlying debt plan.
+  const result = projection.getDebtPayoffMonths().get(bill.id)!;
+  result.month = 10;
+  assert.deepEqual(projection.getDebtPayoffMonths().get(bill.id), expected);
+  bill.debt_payment_pauses = [{ id: "pause", start_date: "2027-01-01", resume_date: "2027-02-01", redirect_payment: false }];
+  assert.deepEqual(createFinancialProjection(snapshot, clock).getDebtPayoffMonths().get(bill.id), { month: 2, year: 2027 });
+});
+
+test("payoff months use committed principal, include APR and omit paid or unprojected balances", () => {
+  const snapshot = debtPreviewFixture();
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { amount: 50, balance: 40 });
+  snapshot.overrides = [{ id: "partial", bill_id: bill.id, month: 9, year: 2026, paid_amount: 30 }];
+  const projection = createFinancialProjection(snapshot, previewClock);
+  assert.equal(projection.getDebtPlanForMonth(9, 2026)?.balances.get(bill.id), 0, "unadjusted plan would count the paid amount twice");
+  assert.deepEqual(projection.getDebtPayoffMonths().get(bill.id), { month: 10, year: 2026 });
+  snapshot.overrides = [];
+  Object.assign(bill, { balance: 100, interest_rate: 12 });
+  snapshot.bills.push({ ...bill, id: "same-name", balance: 50, interest_rate: 0, include_in_snowball: false });
+  snapshot.bills.push({ ...bill, id: "long", balance: 100000 });
+  snapshot.bills.push({ ...bill, id: "paid", balance: 0 });
+  const payoffs = createFinancialProjection(snapshot, previewClock).getDebtPayoffMonths();
+  assert.deepEqual(payoffs.get(bill.id), { month: 11, year: 2026 });
+  assert.deepEqual(payoffs.get("same-name"), { month: 9, year: 2026 });
+  assert.equal(payoffs.size, 2);
+  snapshot.settings.debtPayoffEnabled = false;
+  assert.equal(createFinancialProjection(snapshot, previewClock).getDebtPayoffMonths().size, 0);
+});
+
 test("a direct calendar jump applies each long-term debt payment exactly once across month 240", () => {
   const snapshot = debtPreviewFixture();
   snapshot.bills[0].balance = 400000;

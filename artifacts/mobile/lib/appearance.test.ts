@@ -10,6 +10,7 @@ import {
   calendarAccentVariables,
   calendarCategory,
   calendarHighlightText,
+  calendarLabelTones,
 } from "./calendarAppearance";
 const {
   DEFAULT_APPEARANCE,
@@ -823,6 +824,10 @@ test("custom calendar hex changes one category while keeping chip text legible",
       for (const hex of ["#000000", "#ffffff", "#ffff00", "#ff00ff", "#123456"]) {
         const preferences = normalizeAppearance({ ...DEFAULT_APPEARANCE, calendarColors: { [id]: hex } });
         const tones = calendarAppearance(mode, preferences, base);
+        const mobile = calendarLabelTones(tones, mode, false);
+        assert.equal(mobile[id].border, hex);
+        assert.ok(contrastRatio(mobile[id].text, mobile[id].bg) >= 4.5);
+        assert.equal(calendarLabelTones(tones, mode, true), tones);
         assert.equal(tones[id].color, hex);
         assert.ok(contrastRatio(tones[id].text, tones[id].bg) >= 4.5, `${mode}/${id}/${hex}`);
         for (const other of CALENDAR_CATEGORIES.filter(category => category.id !== id))

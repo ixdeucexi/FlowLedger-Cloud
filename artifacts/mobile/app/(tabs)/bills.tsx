@@ -35,7 +35,6 @@ import type {
   BillEditableBaseline,
   BillEditableField,
 } from "@/lib/billEditPersistence";
-import { effectiveDebtMinimum } from "@/lib/snowball";
 import {
   requiredDebtPlanTotal,
 } from "@/lib/debtPaymentPlan";
@@ -96,15 +95,6 @@ const FILTER_LABELS: Record<Filter, string> = {
   stopped: "Stopped",
 };
 
-function debtMonthlyMinimum(
-  debt: Pick<Bill, "amount" | "snowball_minimum_boost">,
-): number {
-  return effectiveDebtMinimum(
-    debt.amount,
-    Number(debt.snowball_minimum_boost ?? 0),
-  );
-}
-
 function debtRequiredMinimum(debt: Pick<Bill, "amount">): number {
   return Math.max(0, Number(debt.amount) || 0);
 }
@@ -147,6 +137,7 @@ export default function BillsScreen() {
     getBillEffectiveMonthlyTotal,
     getDebtMonthSettlements,
     getDebtPlanForMonth,
+    getDebtPayoffMonths,
     getRemainingDebtPlanForMonth,
     getPaidAmount,
     activeHousehold,
@@ -598,6 +589,10 @@ export default function BillsScreen() {
   const datedDebtPlan = debtWorkEnabled
     ? getDebtPlanForMonth(debtPlanMonth, debtPlanYear)
     : null;
+  const debtPayoffMonths = useMemo(
+    () => datedDebtPlan ? getDebtPayoffMonths() : null,
+    [datedDebtPlan, getDebtPayoffMonths],
+  );
   const remainingDatedDebtPlan = debtWorkEnabled
     ? getRemainingDebtPlanForMonth(debtPlanMonth, debtPlanYear)
     : null;
@@ -879,12 +874,10 @@ export default function BillsScreen() {
       : isUnranked
         ? c.mutedForeground
         : (priorityColors[Math.min((strategyRank ?? 1) - 1, priorityColors.length - 1)] ?? c.primary);
-    const effectiveMinimum = debtMonthlyMinimum(item);
+    const payoff = debtPayoffMonths?.get(item.id);
     const requiredMinimum = debtRequiredMinimum(item);
     const forecastPayment = forecastPaymentByDebtId.get(item.id);
     const forecastRollover = forecastRolloverByDebtId.get(item.id) ?? 0;
-    const monthsToPayoff =
-      item.balance > 0 && effectiveMinimum > 0 ? Math.ceil(item.balance / effectiveMinimum) : 0;
 
     return (
       <Pressable
@@ -967,9 +960,9 @@ export default function BillsScreen() {
             <Text style={[styles.metaText, { color: isPaidOff ? c.success : c.mutedForeground }]}>
               {isPaidOff ? "Paid off" : formatBillDueText(item)}
             </Text>
-            {monthsToPayoff > 0 ? (
+            {payoff ? (
               <Text style={[styles.metaText, { color: c.mutedForeground }]}>
-                ~{monthsToPayoff} mo left
+                {`Est. payoff ${MONTH_FULL[payoff.month].slice(0, 3)} ${payoff.year}`}
               </Text>
             ) : null}
           </View>
@@ -995,7 +988,9 @@ export default function BillsScreen() {
               </View>
               {forecastPayment !== undefined ? (
                 <View style={styles.paymentRow}>
-                  <Text style={[styles.paymentLabel, { color: c.primary }]}>Total forecast</Text>
+                  <Text style={[styles.paymentLabel, { color: c.primary }]}>
+                    {`${MONTH_FULL[debtPlanMonth].slice(0, 3)} forecast`}
+                  </Text>
                   <Text
                     sensitive
                     numberOfLines={1}
@@ -1730,7 +1725,7 @@ export default function BillsScreen() {
 
 
                         >
-                          ${totalMinPayments.toFixed(0)}
+                          {summaryMoney(totalMinPayments)}
                         </Text>
                         <Text
                           style={[
@@ -1759,7 +1754,7 @@ export default function BillsScreen() {
 
 
                         >
-                          +${debtPaymentPlan.extraPayment.toFixed(0)}
+                          {`+${summaryMoney(debtPaymentPlan.extraPayment)}`}
                         </Text>
                         <Text
                           style={[
@@ -1906,7 +1901,7 @@ export default function BillsScreen() {
 
 
                                 >
-                                  +${debtPaymentPlan.extraPayment.toFixed(0)}
+                                  {`+${summaryMoney(debtPaymentPlan.extraPayment)}`}
                                 </Text>
                               </View>
                               <View
@@ -1933,7 +1928,7 @@ export default function BillsScreen() {
 
 
                                 >
-                                  ${debtPaymentPlan.totalPlanned.toFixed(0)}
+                                  {summaryMoney(debtPaymentPlan.totalPlanned)}
                                 </Text>
                               </View>
                             </View>

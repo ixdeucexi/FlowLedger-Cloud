@@ -21,7 +21,7 @@ import {
 import { PlannedTransferOccurrenceModal } from "@/components/PlannedTransferOccurrenceModal";
 import type { PlannedAccountTransfer } from "@/lib/plannedAccountTransfers";
 import { useDesktopExperience } from "@/hooks/useDesktopExperience";
-import { ForecastSizeButton, useForecastFrame } from "@/components/ForecastMonthControls";
+import { ForecastMonthBar, ForecastSizeButton, useForecastFrame } from "@/components/ForecastMonthControls";
 import { CalendarView } from "@/components/CalendarView";
 import { useMoneyPrivacy } from "@/context/MoneyPrivacyContext";
 import { useBudget } from "@/context/BudgetContext";
@@ -226,27 +226,35 @@ export function AccountForecastPanel({
             value={selectedForecastAccountRef}
             onChange={setSelectedForecastAccountRef}
           />}
-          <View style={styles.monthNavigation}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous account forecast month"
-              onPress={onPreviousMonth}
-              style={[styles.monthArrow, { borderColor: c.border }]}
-            >
-              <Feather name="chevron-left" size={24} color={c.mutedForeground} />
-            </Pressable>
-            <Text style={[styles.monthTitle, { color: c.foreground }]}>
-              {MONTHS[month]} {year}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Next account forecast month"
-              onPress={onNextMonth}
-              style={[styles.monthArrow, { borderColor: c.border }]}
-            >
-              <Feather name="chevron-right" size={24} color={c.mutedForeground} />
-            </Pressable>
-          </View>
+          {isDesktop ? (
+            <View style={styles.monthNavigation}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous account forecast month"
+                onPress={onPreviousMonth}
+                style={[styles.monthArrow, { borderColor: c.border }]}
+              >
+                <Feather name="chevron-left" size={24} color={c.mutedForeground} />
+              </Pressable>
+              <Text style={[styles.monthTitle, { color: c.foreground }]}>
+                {MONTHS[month]} {year}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next account forecast month"
+                onPress={onNextMonth}
+                style={[styles.monthArrow, { borderColor: c.border }]}
+              >
+                <Feather name="chevron-right" size={24} color={c.mutedForeground} />
+              </Pressable>
+            </View>
+          ) : (
+            <ForecastMonthBar
+              title={`${MONTHS[month]} ${year}`}
+              onPrevious={onPreviousMonth}
+              onNext={onNextMonth}
+            />
+          )}
 
           {!(compact && hidden) && <View style={styles.compactSummary}>
             <View style={[styles.balanceCopy, compact && { flexDirection: "row", alignItems: "center" }]}>
