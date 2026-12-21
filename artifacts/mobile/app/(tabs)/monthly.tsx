@@ -24,7 +24,6 @@ import { PlannedTransferModal } from "@/components/PlannedTransferModal";
 import { PlannedTransferOccurrenceModal } from "@/components/PlannedTransferOccurrenceModal";
 import type { PlannedAccountTransfer } from "@/lib/plannedAccountTransfers";
 import { AccountForecastPanel } from "@/components/AccountForecastPanel";
-import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
 import { FullPaymentPromptModal } from "@/components/FullPaymentPromptModal";
@@ -1942,7 +1941,6 @@ export default function MonthlyScreen() {
         </View>
       </View>
       {optionsOpen && <View style={styles.optionsPanel}>
-        <MobileBrandHeader />
         <AccountForecastPicker
           label="Forecast account" compact includeHousehold visibleOnly allowUnassigned={false}
           value={selectedForecastAccountRef} onChange={value => { setOptionsOpen(false); setSelectedForecastAccountRef(value); }}
