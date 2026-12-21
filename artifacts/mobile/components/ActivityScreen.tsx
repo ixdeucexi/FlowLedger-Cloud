@@ -199,6 +199,7 @@ interface ActivityItem {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
+const PENDING_YELLOW = "#ffda44";
 const PENDING_MATCH_HELP =
   "FlowLedger automatically approves exact matches when posted payments sync. Changes need your review.";
 
@@ -398,8 +399,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
 
   const c = useColors();
   const mint = c.isDark ? "#46d7be" : c.primary;
-  const pendingAccent = c.isDark ? mint : mixColor(mint, "#000000", 0.14);
-  const pendingSurface = mixColor(c.background, mint, c.isDark ? 0.17 : 0.08);
+  const pendingAccent = c.isDark ? PENDING_YELLOW : "#735200";
+  const pendingSurface = mixColor(c.background, PENDING_YELLOW, c.isDark ? 0.17 : 0.23);
   const onPrimary = calendarHighlightText(c.primary);
   const isDesktop = useDesktopExperience();
   const insets = useSafeAreaInsets();
@@ -3494,13 +3495,13 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 styles.attentionCard,
                 {
                   backgroundColor: pendingSurface,
-                  borderColor: pendingAccent + (c.isDark ? "AA" : "CC"),
+                  borderColor: c.isDark ? PENDING_YELLOW + "CC" : "#a17a00",
                   opacity: pressed ? 0.8 : 1,
                 },
               ]}
             >
-              <View style={[styles.attentionIcon, { backgroundColor: pendingAccent }]}>
-                <Feather name="clock" size={20} color={calendarHighlightText(pendingAccent)} />
+              <View style={[styles.attentionIcon, { backgroundColor: PENDING_YELLOW }]}>
+                <Feather name="clock" size={20} color={calendarHighlightText(PENDING_YELLOW)} />
               </View>
               <View style={styles.attentionCopy}>
                 <Text style={[styles.attentionEyebrow, { color: pendingAccent }]}>
