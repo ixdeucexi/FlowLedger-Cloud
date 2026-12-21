@@ -8,6 +8,8 @@ import { ActivityIndicator, Modal, Platform, FlatList, StyleSheet, useWindowDime
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AddBillModal, type AddBillInitialValues } from "@/components/AddBillModal";
+import { DashboardSummaryCard } from "@/components/DashboardSummaryCard";
+import { calendarHighlightText } from "@/lib/calendarAppearance";
 import { TransferPlansShortcut } from "@/components/TransferPlansShortcut";
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
@@ -105,7 +107,9 @@ export default function BillsScreen() {
   const c = useColors();
   const isDesktop = useDesktopExperience();
   const { width, fontScale } = useWindowDimensions();
-  const wrapFilters = width / fontScale < 390;
+  const compactLayout = width / fontScale < 380;
+  const onPrimary = calendarHighlightText(c.primary);
+  const accent = c.isDark ? "#46d7be" : c.primary;
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const routeParams = useLocalSearchParams<{
@@ -484,6 +488,8 @@ export default function BillsScreen() {
     0,
     currentBillTotal - currentBillPaidAmount,
   );
+  const unpaidBillCount = currentNonDebtBills.length - paidBillCount;
+  const allPaid = currentNonDebtBills.length > 0 && unpaidBillCount === 0;
   const currentBillPaymentProgress =
     currentBillTotal > 0
       ? Math.min(100, (currentBillPaidAmount / currentBillTotal) * 100)
@@ -514,7 +520,7 @@ export default function BillsScreen() {
     [nextBillOccurrence],
   );
   const frequencyText = useCallback((bill: Bill) => {
-    if (!bill.is_recurring) return "one-time";
+    if (!bill.is_recurring) return "One-time";
     if (bill.frequency === "weekly") return "/week";
     if (bill.frequency === "biweekly") return "biweekly";
     if (bill.frequency === "quarterly") return "every 3 months";
@@ -743,7 +749,7 @@ export default function BillsScreen() {
       ? `${totalCount} bill${totalCount !== 1 ? "s" : ""} · ${summaryMoney(totalAmount)}/mo recurring`
       : !debtWorkEnabled
         ? "Preparing your payoff plan…"
-        : `${debts.length} debt${debts.length !== 1 ? "s" : ""} · $${totalDebt.toLocaleString(undefined, { maximumFractionDigits: 0 })} total`;
+        : `${debts.length} debt${debts.length !== 1 ? "s" : ""} · ${MONTH_FULL[debtPlanMonth]} ${debtPlanYear} plan`;
   const listBottomPadding = isDesktop
     ? 48
     : insets.bottom + (Platform.OS === "web" ? 128 : 118);
@@ -754,88 +760,82 @@ export default function BillsScreen() {
     const overdue = overdueByBill.get(item.id);
     const pending = pendingByBill.get(item.id);
     return (
-      <Pressable
-        key={item.id}
-        onPress={() => openBill(item)}
-        style={({ pressed }) => [
-          styles.card,
-          { backgroundColor: c.card, borderColor: c.border, borderRadius: 16, opacity: pressed ? 0.88 : 1 },
-        ]}
-      >
-        <View style={styles.merchantColumn}>
-          <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="bill" size={38} />
-        </View>
-        <View style={styles.cardBody}>
-          <View style={styles.cardTop}>
-            <View style={styles.cardLeft}>
-              <Text style={[styles.billName, { color: c.foreground }]}>
-                {item.name}
-              </Text>
-            </View>
-            <View style={styles.cardRight}>
-              <Text
-                sensitive
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-                style={[styles.amount, { color: c.foreground }]}
-              >
-                {item.amount.toLocaleString(undefined, {
-                  style: "currency",
-                  currency: "USD",
-                  minimumFractionDigits: 2,
-                })}
-              </Text>
-              <Text style={[styles.amountSub, { color: c.mutedForeground }]}>
-                {frequencyText(item)}
-              </Text>
-            </View>
+      <View key={item.id} style={[styles.card, { backgroundColor: c.card, borderColor: c.border, borderRadius: 18 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Opens payment details and editing"
+          onPress={() => openBill(item)}
+          style={({ pressed }) => [styles.billDetails, { opacity: pressed ? 0.88 : 1 }]}
+        >
+          <View style={styles.merchantColumn}>
+            <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="bill" size={38} />
           </View>
-          <View style={styles.metaRow}>
-            <View style={[styles.tag, { backgroundColor: catColor + "18" }]}>
-              <Text style={[styles.tagText, { color: c.foreground }]}>{item.category}</Text>
+          <View style={styles.cardBody}>
+            <View style={styles.cardTop}>
+              <View style={styles.cardLeft}>
+                <Text style={[styles.billName, { color: c.foreground }]}>
+                  {item.name}
+                </Text>
+              </View>
+              <View style={styles.cardRight}>
+                <Text
+                  sensitive
+                  style={[styles.amount, { color: c.foreground }]}
+                >
+                  {item.amount.toLocaleString(undefined, {
+                    style: "currency",
+                    currency: "USD",
+                    minimumFractionDigits: 2,
+                  })}
+                </Text>
+                <Text style={[styles.amountSub, { color: c.mutedForeground }]}>
+                  {frequencyText(item)}
+                </Text>
+              </View>
             </View>
-            <Text style={[styles.metaText, { color: c.mutedForeground }]}>
-              {stopped ? formatStoppedText(item) : formatBillDueText(item)}
-            </Text>
+            <View style={styles.metaRow}>
+              <View style={[styles.tag, { backgroundColor: catColor + "18" }]}>
+                <Text style={[styles.tagText, { color: c.foreground }]}>{item.category}</Text>
+              </View>
+              <Text style={[styles.metaText, { color: c.mutedForeground }]}>
+                {stopped ? formatStoppedText(item) : formatBillDueText(item)}
+              </Text>
+            </View>
+            {stopped || overdue || pending ? (
+              <View style={styles.cardStatusRow}>
+                {stopped ? (
+                  <View style={[styles.tag, { backgroundColor: c.muted }]}>
+                    <Text style={[styles.tagText, { color: c.mutedForeground }]}>Stopped</Text>
+                  </View>
+                ) : null}
+                {overdue ? (
+                  <View style={[styles.tag, { backgroundColor: c.destructive + "18" }]}>
+                    <Text sensitive style={[styles.tagText, { color: c.destructive }]}>
+                      Past due · ${overdue.remainingAmount.toFixed(2)}
+                    </Text>
+                  </View>
+                ) : null}
+                {pending ? (
+                  <View style={[styles.tag, { backgroundColor: c.primary + "18" }]}>
+                    <Text style={[styles.tagText, { color: c.primary }]}>
+                      {pending.status === "ready_review" ? "Ready to review" : "Payment pending"}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
           </View>
-          {stopped || overdue || pending || !item.is_recurring ? (
-            <View style={styles.cardStatusRow}>
-              {stopped ? (
-                <View style={[styles.tag, { backgroundColor: c.muted }]}>
-                  <Text style={[styles.tagText, { color: c.mutedForeground }]}>Stopped</Text>
-                </View>
-              ) : null}
-              {overdue ? (
-                <View style={[styles.tag, { backgroundColor: c.destructive + "18" }]}>
-                  <Text sensitive style={[styles.tagText, { color: c.destructive }]}>
-                    Past due · ${overdue.remainingAmount.toFixed(2)}
-                  </Text>
-                </View>
-              ) : null}
-              {pending ? (
-                <View style={[styles.tag, { backgroundColor: c.primary + "18" }]}>
-                  <Text style={[styles.tagText, { color: c.primary }]}>
-                    {pending.status === "ready_review" ? "Ready to review" : "Payment pending"}
-                  </Text>
-                </View>
-              ) : null}
-              {!item.is_recurring ? (
-                <View style={[styles.tag, { backgroundColor: c.muted }]}>
-                  <Text style={[styles.tagText, { color: c.mutedForeground }]}>One-time</Text>
-                </View>
-              ) : null}
+          {!stopped && (
+            <View style={styles.editHint}>
+              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
             </View>
-          ) : null}
-        </View>
+          )}
+        </Pressable>
         {stopped ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Resume ${item.name}`}
-            onPress={(event) => {
-              event.stopPropagation?.();
-              handleRestartStoppedBill(item);
-            }}
+            onPress={() => handleRestartStoppedBill(item)}
             style={({ pressed }) => [
               styles.restartHint,
               { backgroundColor: c.primary + "18", opacity: pressed ? 0.78 : 1 },
@@ -843,12 +843,8 @@ export default function BillsScreen() {
           >
             <Feather name="refresh-cw" size={17} color={c.primary} />
           </Pressable>
-        ) : (
-          <View style={styles.editHint}>
-            <Feather name="chevron-right" size={17} color={c.mutedForeground} />
-          </View>
-        )}
-      </Pressable>
+        ) : null}
+      </View>
     );
   };
 
@@ -882,6 +878,8 @@ export default function BillsScreen() {
     return (
       <Pressable
         key={item.id}
+        accessibilityRole="button"
+        accessibilityHint="Opens payment details and editing"
         onPress={() => openBill(item)}
         style={({ pressed }) => [
           styles.card,
@@ -889,14 +887,14 @@ export default function BillsScreen() {
           isDesktop && styles.desktopCard,
           {
             backgroundColor: c.card,
-            borderColor: priorityColor + "30",
+            borderColor: strategyRank === 1 ? accent + "66" : c.border,
             borderRadius: 20,
             opacity: pressed ? 0.88 : 1,
           },
         ]}
       >
         <View style={styles.merchantColumn}>
-          <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="debt" size={32} />
+          <MerchantBadge logoRef={item.merchant_logo_ref} name={item.name} category={item.category} kind="debt" size={36} />
           <View
             style={[
               styles.priorityBadge,
@@ -919,10 +917,7 @@ export default function BillsScreen() {
             <View style={styles.cardRight}>
               <Text
                 sensitive={!isPaidOff}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-                style={[styles.balance, { color: isPaidOff ? c.success : c.destructive }]}
+                style={[styles.balance, { color: isPaidOff ? c.success : c.foreground }]}
               >
                 {isPaidOff
                   ? "Paid"
@@ -961,23 +956,23 @@ export default function BillsScreen() {
               {isPaidOff ? "Paid off" : formatBillDueText(item)}
             </Text>
             {payoff ? (
-              <Text style={[styles.metaText, { color: c.mutedForeground }]}>
-                {`Est. payoff ${MONTH_FULL[payoff.month].slice(0, 3)} ${payoff.year}`}
-              </Text>
+              <View style={styles.payoffDate}>
+                <Feather name="flag" size={12} color={accent} />
+                <Text style={[styles.metaText, { color: c.mutedForeground }]}>
+                  {`Est. payoff ${MONTH_FULL[payoff.month].slice(0, 3)} ${payoff.year}`}
+                </Text>
+              </View>
             ) : null}
           </View>
           {!isPaidOff ? (
-            <View style={styles.paymentDetails}>
+            <View style={[styles.paymentDetails, { borderTopColor: c.border }]}>
               <View style={styles.paymentRow}>
                 <Text style={[styles.paymentLabel, { color: c.mutedForeground }]}>
                   Required / month
                 </Text>
                 <Text
                   sensitive
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                  style={[styles.paymentAmount, { color: c.mutedForeground }]}
+                  style={[styles.paymentAmount, { color: c.foreground }]}
                 >
                   {requiredMinimum.toLocaleString(undefined, {
                     style: "currency",
@@ -988,15 +983,12 @@ export default function BillsScreen() {
               </View>
               {forecastPayment !== undefined ? (
                 <View style={styles.paymentRow}>
-                  <Text style={[styles.paymentLabel, { color: c.primary }]}>
+                  <Text style={[styles.paymentLabel, { color: accent }]}>
                     {`${MONTH_FULL[debtPlanMonth].slice(0, 3)} forecast`}
                   </Text>
                   <Text
                     sensitive
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
-                    style={[styles.paymentAmount, { color: c.primary }]}
+                    style={[styles.paymentAmount, { color: accent }]}
                   >
                     {forecastPayment.toLocaleString(undefined, {
                       style: "currency",
@@ -1011,9 +1003,6 @@ export default function BillsScreen() {
                   <Text style={[styles.paymentLabel, { color: c.success }]}>Rollover · extra</Text>
                   <Text
                     sensitive
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
                     style={[styles.paymentAmount, { color: c.success }]}
                   >
                     +
@@ -1239,13 +1228,12 @@ export default function BillsScreen() {
                   </Text>
                   <Text
                     style={[styles.subtitle, { color: c.mutedForeground }]}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
                   >
                     {subtitle}
                   </Text>
                 </View>
                 <CommandPlusButton
+                  size={46}
                   onPress={() => openBill(null)}
                   accessibilityLabel={
                     activeTab === "debt" ? "Add debt" : "Add bill or transfer"
@@ -1255,13 +1243,8 @@ export default function BillsScreen() {
               <DataFreshnessLabel inset compact />
 
               {/* Keep the Bills / Debt switch in one stable location for both views. */}
-              <View
-                style={[
-                  styles.segmentWrap,
-                  { paddingHorizontal: 16, marginBottom: 8 },
-                ]}
-              >
-                <View style={[styles.segment, { backgroundColor: c.muted, borderColor: c.border }]}>
+              <View style={styles.segmentWrap}>
+                <View accessibilityRole="tablist" style={[styles.segment, { backgroundColor: c.card, borderColor: c.border }]}>
                   {(["bills", "debt"] as Tab[]).map((t) => (
                     <Pressable
                       key={t}
@@ -1269,38 +1252,22 @@ export default function BillsScreen() {
                       accessibilityRole="tab"
                       accessibilityLabel={t === "bills" ? "Bills" : "Debt"}
                       accessibilityState={{ selected: activeTab === t }}
+                      aria-selected={activeTab === t}
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                         router.setParams({ view: t, debtId: undefined, attention: undefined });
                       }}
                       style={[
                         styles.segmentBtn,
-                        {
-                          backgroundColor:
-                            activeTab === t ? c.card : "transparent",
-                        },
+                        { backgroundColor: activeTab === t ? c.primary : "transparent" },
                       ]}
                     >
                       <Feather
                         name={t === "bills" ? "file-text" : "credit-card"}
-                        size={13}
-                        color={
-                          activeTab === t
-                            ? c.primary
-                            : c.mutedForeground
-                        }
+                        size={16}
+                        color={activeTab === t ? onPrimary : c.mutedForeground}
                       />
-                      <Text
-                        style={[
-                          styles.segmentText,
-                          {
-                            color:
-                              activeTab === t
-                                ? c.primary
-                                : c.mutedForeground,
-                          },
-                        ]}
-                      >
+                      <Text style={[styles.segmentText, { color: activeTab === t ? onPrimary : c.mutedForeground }]}>
                         {t === "bills" ? "Bills" : "Debt"}
                       </Text>
                     </Pressable>
@@ -1308,222 +1275,56 @@ export default function BillsScreen() {
                 </View>
               </View>
 
-              {overdueAlerts}
-
               {activeTab === "bills" ? (
-                <View
-                  style={[
-                    styles.billSnapshotCard,
-                    isDesktop && styles.desktopSection,
-                    { backgroundColor: c.card, borderColor: c.border },
-                  ]}
-                >
-                  <View style={styles.billSnapshotHeader}>
-                    <View style={styles.billSnapshotHeading}>
-                      <Text style={[styles.billSnapshotTitle, { color: c.mutedForeground }]}>
-                        Remaining in {MONTH_FULL[currentMonth]} {currentYear}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.billSnapshotBadge,
-                        {
-                          backgroundColor:
-                            paidBillCount === currentNonDebtBills.length &&
-                            currentNonDebtBills.length > 0
-                              ? c.success + "18"
-                              : c.warning + "18",
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.billSnapshotBadgeText,
-                          {
-                            color:
-                              paidBillCount === currentNonDebtBills.length &&
-                              currentNonDebtBills.length > 0
-                                ? c.success
-                                : c.warning,
-                          },
-                        ]}
-                      >
-                        {paidBillCount}/{currentNonDebtBills.length} paid
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.billSnapshotHero}>
-                    <View style={styles.billSnapshotAmountWrap}>
-                      <Text
-                        style={[
-                          styles.billSnapshotAmount,
-                          {
-                            color:
-                              currentBillRemaining > 0
-                                ? c.foreground
-                                : c.success,
-                          },
-                        ]}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.72}
-                        numberOfLines={1}
-                      >
-                        {summaryMoney(currentBillRemaining)}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotAmountSub,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        of {summaryMoney(currentBillTotal)} planned
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.billSnapshotPaidTile,
-                        {
-                          backgroundColor: c.success + "10",
-                          borderColor: c.success + "28",
-                        },
-                      ]}
-                    >
-                      <Feather
-                        name="check-circle"
-                        size={17}
-                        color={c.success}
-                      />
-                      <Text
-                        style={[
-                          styles.billSnapshotPaidValue,
-                          { color: c.success },
-                        ]}
-                      >
-                        {summaryMoney(currentBillPaidAmount)}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotPaidLabel,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        paid
-                      </Text>
-                    </View>
-                  </View>
-                  <View
-                    accessibilityRole="progressbar"
-                    accessibilityLabel="Bill payment progress"
-                    accessibilityValue={{
-                      min: 0,
-                      max: 100,
-                      now: Math.round(currentBillPaymentProgress),
-                    }}
-                    style={[
-                      styles.billProgressTrack,
-                      { backgroundColor: c.muted },
+                <View style={styles.summary}>
+                  <DashboardSummaryCard
+                    title={compactLayout
+                      ? `Left in ${MONTH_FULL[currentMonth].slice(0, 3)} ${currentYear}`
+                      : `Remaining in ${MONTH_FULL[currentMonth]} ${currentYear}`}
+                    amount={summaryMoney(currentBillRemaining)}
+                    badge={currentNonDebtBills.length ? `${paidBillCount}/${currentNonDebtBills.length} paid` : "None due"}
+                    badgeTone={allPaid ? "positive" : "neutral"}
+                    badgeIcon={allPaid ? "check-circle" : "clock"}
+                    progress={currentBillTotal > 0 ? {
+                      label: `Bill payment progress, ${unpaidBillCount} ${unpaidBillCount === 1 ? "bill" : "bills"} left`,
+                      value: currentBillPaymentProgress,
+                    } : undefined}
+                    metrics={[
+                      { label: "Paid so far", value: summaryMoney(currentBillPaidAmount), icon: "check-circle" },
+                      { label: "Total planned", value: summaryMoney(currentBillTotal), icon: "calendar" },
                     ]}
-                  >
-                    <View
-                      style={[
-                        styles.billProgressFill,
-                        {
-                          backgroundColor: c.success,
-                          width: `${currentBillPaymentProgress}%` as any,
-                        },
-                      ]}
-                    />
-                  </View>
-                  <View style={styles.billSnapshotStats}>
-                    <View
-                      style={[
-                        styles.billSnapshotStat,
-                        {
-                          backgroundColor: c.background,
-                          borderColor: c.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.billSnapshotValue, { color: c.primary }]}
-                      >
-                        {currentNonDebtBills.length}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotStatLabel,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        Scheduled
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.billSnapshotStat,
-                        {
-                          backgroundColor: c.background,
-                          borderColor: c.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.billSnapshotValue, { color: c.success }]}
-                      >
-                        {paidBillCount}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotStatLabel,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        Paid
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.billSnapshotStat,
-                        {
-                          backgroundColor: c.background,
-                          borderColor: c.border,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[styles.billSnapshotValue, { color: c.warning }]}
-                      >
-                        {Math.max(
-                          0,
-                          currentNonDebtBills.length - paidBillCount,
-                        )}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.billSnapshotStatLabel,
-                          { color: c.mutedForeground },
-                        ]}
-                      >
-                        Remaining
-                      </Text>
-                    </View>
-                  </View>
+                  />
+                </View>
+              ) : debtWorkEnabled ? (
+                <View style={styles.summary}>
+                  <DashboardSummaryCard
+                    title="Total remaining"
+                    amount={summaryMoney(totalDebt)}
+                    badge={`${activeDebtCount} active`}
+                    badgeIcon="credit-card"
+                    metrics={[
+                      { label: "Required / month", value: summaryMoney(totalMinPayments), icon: "calendar" },
+                      { label: "Extra planned", value: `+${summaryMoney(debtPaymentPlan.extraPayment)}`, icon: "trending-down" },
+                    ]}
+                  />
                 </View>
               ) : null}
+
+              {overdueAlerts}
 
               {/* ════════════════════ BILLS VIEW ════════════════════ */}
               {activeTab === "bills" && (
                 <>
                   <View style={styles.transfersCard}>
-                    <TransferPlansShortcut />
+                    <TransferPlansShortcut compact />
                   </View>
                   <View style={styles.sectionHeading}>
-                    <View>
-                      <Text style={[styles.sectionEyebrow, { color: c.primary }]}>
-                        Upcoming · {filteredBills.length} shown
-                      </Text>
-                      <Text style={[styles.sectionTitle, { color: c.foreground }]}>
+                    <View style={styles.sectionCopy}>
+                      <Text accessibilityRole="header" style={[styles.sectionTitle, { color: c.foreground }]}>
                         Your bills
+                      </Text>
+                      <Text style={[styles.sectionCaption, { color: c.mutedForeground }]}>
+                        {filteredBills.length} shown
                       </Text>
                     </View>
                     <LogoLibraryButton location="bills" />
@@ -1541,24 +1342,24 @@ export default function BillsScreen() {
                         key={f}
                         accessibilityRole="button"
                         accessibilityState={{ selected: filter === f }}
+                        aria-pressed={filter === f}
                         onPress={() => setFilter(f)}
                         style={[
                           styles.filterChip,
-                          wrapFilters && styles.mobileFilterChip,
+                          compactLayout && styles.mobileFilterChip,
                           {
-                            backgroundColor: filter === f ? c.secondary : c.card,
+                            backgroundColor: filter === f ? c.primary + "26" : c.card,
                             borderColor: filter === f ? c.primary : c.border,
                           },
                         ]}
                       >
                         <Text
-                          numberOfLines={1}
                           style={[
                             styles.filterText,
                             {
                               color:
                                 filter === f
-                                  ? c.secondaryForeground
+                                  ? c.foreground
                                   : c.mutedForeground,
                             },
                           ]}
@@ -1653,120 +1454,6 @@ export default function BillsScreen() {
               ) : null}
               {debtWorkEnabled && (
                 <View style={[styles.list, isDesktop && styles.desktopList]}>
-                  <View
-                    style={[
-                      styles.debtOverviewCard,
-                      { backgroundColor: c.card, borderColor: c.border },
-                    ]}
-                  >
-                    <View style={styles.debtOverviewHeader}>
-                      <View style={styles.debtOverviewHeaderCopy}>
-                        <Text
-                          style={[styles.sectionEyebrow, { color: c.primary }]}
-                        >
-                          Payoff overview
-                        </Text>
-                        <Text
-                          style={[
-                            styles.debtOverviewLabel,
-                            { color: c.mutedForeground },
-                          ]}
-                        >
-                          Total remaining
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.debtActiveBadge,
-                          { backgroundColor: c.primary + "14" },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.debtActiveBadgeText,
-                            { color: c.primary },
-                          ]}
-                        >
-                          {activeDebtCount} active
-                        </Text>
-                      </View>
-                    </View>
-                    <Text
-                      style={[
-                        styles.debtOverviewAmount,
-                        { color: c.foreground },
-                      ]}
-
-
-
-                    >
-                      $
-                      {totalDebt.toLocaleString(undefined, {
-                        minimumFractionDigits: 0,
-                        maximumFractionDigits: 0,
-                      })}
-                    </Text>
-                    <View style={styles.debtOverviewStats}>
-                      <View
-                        style={[
-                          styles.debtOverviewStat,
-                          {
-                            backgroundColor: c.background,
-                            borderColor: c.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.debtOverviewStatValue,
-                            { color: c.foreground },
-                          ]}
-
-
-
-                        >
-                          {summaryMoney(totalMinPayments)}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.debtOverviewStatLabel,
-                            { color: c.mutedForeground },
-                          ]}
-                        >
-                          Required / month
-                        </Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.debtOverviewStat,
-                          {
-                            backgroundColor: c.background,
-                            borderColor: c.border,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.debtOverviewStatValue,
-                            { color: c.success },
-                          ]}
-
-
-
-                        >
-                          {`+${summaryMoney(debtPaymentPlan.extraPayment)}`}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.debtOverviewStatLabel,
-                            { color: c.mutedForeground },
-                          ]}
-                        >
-                          Extra planned
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
                   <>
                     <PlanFeatureGate feature="debt_payoff" compact>
                       {settings.debtPayoffEnabled && debts.length > 0 && (
@@ -1776,8 +1463,6 @@ export default function BillsScreen() {
                             {
                               backgroundColor: c.card,
                               borderColor: c.border,
-                              marginHorizontal: 0,
-                              borderRadius: 24,
                             },
                           ]}
                         >
@@ -1799,7 +1484,7 @@ export default function BillsScreen() {
                               <Text
                                 style={[
                                   styles.debtAlgoEyebrow,
-                                  { color: c.primary },
+                                  { color: accent },
                                 ]}
                               >
                                 Current target
@@ -1827,8 +1512,8 @@ export default function BillsScreen() {
                             >
                               <Feather
                                 name="info"
-                                size={17}
-                                color={c.primary}
+                                size={19}
+                                color={accent}
                               />
                             </Pressable>
                           </View>
@@ -1852,26 +1537,19 @@ export default function BillsScreen() {
                             style={({ pressed }) => [
                               styles.debtPlanApplyButton,
                               {
-                                backgroundColor: c.primary,
+                                backgroundColor: accent + "12",
+                                borderColor: accent + "45",
                                 opacity: pressed ? 0.8 : 1,
                               },
                             ]}
                           >
-                            <Feather
-                              name="arrow-right"
-                              size={16}
-                              color={c.primaryForeground}
-                            />
-                            <Text
-                              style={[
-                                styles.debtPlanApplyText,
-                                { color: c.primaryForeground },
-                              ]}
-                            >
+                            <Feather name="target" size={18} color={accent} />
+                            <Text style={[styles.debtPlanApplyText, { color: c.foreground }]}>
                               {existingSnowball
                                 ? "Review saved payoff plan"
                                 : "Open payoff planner"}
                             </Text>
+                            <Feather name="chevron-right" size={18} color={accent} />
                           </Pressable>
                           {existingSnowball ? (
                             <View
@@ -1893,13 +1571,11 @@ export default function BillsScreen() {
                                   PAYOFF EXTRA
                                 </Text>
                                 <Text
+                                  sensitive
                                   style={[
                                     styles.debtPaymentStatValue,
                                     { color: c.primary },
                                   ]}
-
-
-
                                 >
                                   {`+${summaryMoney(debtPaymentPlan.extraPayment)}`}
                                 </Text>
@@ -1920,13 +1596,11 @@ export default function BillsScreen() {
                                   REMAINING PLAN
                                 </Text>
                                 <Text
+                                  sensitive
                                   style={[
                                     styles.debtPaymentStatValue,
                                     { color: c.success },
                                   ]}
-
-
-
                                 >
                                   {summaryMoney(debtPaymentPlan.totalPlanned)}
                                 </Text>
@@ -1980,33 +1654,15 @@ export default function BillsScreen() {
 
                       {settings.debtPayoffEnabled && (
                         <View
-                          style={[
-                            styles.methodRow,
-                            { marginHorizontal: 0, marginTop: 10 },
-                          ]}
+                          style={styles.methodRow}
                         >
-                          <View style={styles.methodHeading}>
-                            <Text
-                              style={[
-                                styles.sectionEyebrow,
-                                { color: c.primary },
-                              ]}
-                            >
-                              Payoff order
-                            </Text>
-                            <Text
-                              style={[
-                                styles.sectionTitle,
-                                { color: c.foreground },
-                              ]}
-                            >
-                              Your debts
-                            </Text>
-                          </View>
+                          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: c.foreground }]}>
+                            Your debts
+                          </Text>
                           <View
                             style={[
                               styles.sortToggle,
-                              { backgroundColor: c.muted, borderRadius: 14 },
+                              { backgroundColor: c.card, borderColor: c.border },
                             ]}
                           >
                             {(
@@ -2014,13 +1670,16 @@ export default function BillsScreen() {
                             ).map((s) => (
                               <Pressable
                                 key={s}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: sortMode === s }}
+                                aria-pressed={sortMode === s}
                                 onPress={() => setSortMode(s)}
                                 style={[
                                   styles.sortBtn,
                                   {
                                     backgroundColor:
-                                      sortMode === s ? c.card : "transparent",
-                                    borderRadius: 11,
+                                      sortMode === s ? c.primary + "28" : "transparent",
+                                    borderColor: sortMode === s ? c.primary : "transparent",
                                   },
                                 ]}
                               >
@@ -2194,14 +1853,14 @@ export default function BillsScreen() {
 const styles = StyleSheet.create({
   transfersCard: {
     marginHorizontal: 16,
-    marginBottom: 14,
+    marginBottom: 16,
   },
   searchRow: {
     marginHorizontal: 16,
-    marginBottom: 14,
+    marginBottom: 12,
     borderWidth: 1,
-    borderRadius: 16,
-    minHeight: 48,
+    borderRadius: 14,
+    minHeight: 46,
     paddingLeft: 14,
     flexDirection: "row",
     alignItems: "center",
@@ -2230,7 +1889,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     paddingHorizontal: 16,
-    paddingBottom: 16,
+    paddingBottom: 12,
   },
   headerCopy: { flex: 1, minWidth: 0, paddingRight: 14 },
   title: {
@@ -2307,115 +1966,18 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     marginTop: 3,
   },
-  billSnapshotCard: {
-    borderWidth: 1,
-    borderRadius: 19,
-    padding: 16,
-    marginHorizontal: 16,
-    marginBottom: 17,
-  },
-  billSnapshotHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 12,
-    marginBottom: 8,
-  },
-  billSnapshotHeading: { flex: 1, minWidth: 0 },
-  billSnapshotTitle: {
-    fontSize: 14,
-    fontFamily: "Inter_500Medium",
-    lineHeight: 21,
-  },
-  billSnapshotBadge: {
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-  },
-  billSnapshotBadgeText: {
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-  },
-  billSnapshotHero: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  billSnapshotAmountWrap: { flex: 1, minWidth: 134 },
-  billSnapshotAmount: {
-    fontSize: 34,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -1.1,
-  },
-  billSnapshotAmountSub: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    marginTop: 2,
-  },
-  billSnapshotPaidTile: {
-    minWidth: 80,
-    maxWidth: "100%",
-    minHeight: 68,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  billSnapshotPaidValue: {
-    fontSize: 16,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 3,
-  },
-  billSnapshotPaidLabel: {
-    fontSize: 10,
-    fontFamily: "Inter_600SemiBold",
-    marginTop: 1,
-  },
-  billProgressTrack: {
-    height: 7,
-    borderRadius: 999,
-    overflow: "hidden",
-    marginTop: 10,
-    marginBottom: 10,
-  },
-  billProgressFill: { height: "100%", borderRadius: 999 },
-  billSnapshotStats: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  billSnapshotStat: {
-    flex: 1,
-    minWidth: 76,
-    borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 8,
-    paddingVertical: 9,
-  },
-  billSnapshotValue: { fontSize: 16, fontFamily: "Inter_800ExtraBold" },
-  billSnapshotStatLabel: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-  },
+  summary: { paddingHorizontal: 16, marginBottom: 12 },
   sectionHeading: {
     flexDirection: "row",
     flexWrap: "wrap",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
-    paddingHorizontal: 18,
-    marginTop: 6,
-    marginBottom: 7,
+    gap: 8,
+    paddingHorizontal: 16,
+    marginBottom: 10,
   },
-  sectionEyebrow: {
-    fontSize: 9,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 1.1,
-  },
+  sectionCopy: { flex: 1, minWidth: 118, gap: 2 },
+  sectionCaption: { fontSize: 12, fontFamily: "Inter_500Medium" },
   sectionTitle: {
     fontSize: 19,
     fontFamily: "Inter_800ExtraBold",
@@ -2424,10 +1986,10 @@ const styles = StyleSheet.create({
   },
 
   // Segment toggle
-  segmentWrap: {},
+  segmentWrap: { paddingHorizontal: 16, marginBottom: 12 },
   segment: {
     flexDirection: "row",
-    borderRadius: 14,
+    borderRadius: 18,
     padding: 4,
     gap: 4,
     borderWidth: 1,
@@ -2457,7 +2019,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderWidth: 1,
     borderRadius: 12,
-    paddingHorizontal: 5,
+    paddingHorizontal: 3,
     paddingVertical: 9,
     alignItems: "center",
     justifyContent: "center",
@@ -2470,7 +2032,7 @@ const styles = StyleSheet.create({
   },
 
   // Shared list / card
-  list: { paddingHorizontal: 16, paddingTop: 6 },
+  list: { paddingHorizontal: 16 },
   card: {
     flexDirection: "row",
     alignItems: "center",
@@ -2485,10 +2047,10 @@ const styles = StyleSheet.create({
     elevation: 1,
     overflow: "hidden",
   },
-  cardBody: { flex: 1, minWidth: 0, paddingHorizontal: 10, paddingVertical: 12 },
+  cardBody: { flex: 1, minWidth: 0, paddingHorizontal: 11, paddingVertical: 14 },
   merchantColumn: { marginLeft: 12, alignItems: "center", gap: 6 },
   cardTop: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "flex-start" },
-  cardLeft: { flex: 1, flexBasis: "50%", minWidth: 0 },
+  cardLeft: { flex: 1, flexBasis: "43%", minWidth: 108, maxWidth: "100%" },
   cardRight: {
     maxWidth: "100%",
     minWidth: 0,
@@ -2503,10 +2065,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
   },
+  payoffDate: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: 4 },
   metaText: {
     flexShrink: 1,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 17,
     fontFamily: "Inter_400Regular",
   },
   cardStatusRow: {
@@ -2524,8 +2087,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   restartHint: {
-    width: 36,
-    minHeight: 40,
+    width: 44,
+    minHeight: 44,
     marginVertical: 12,
     marginRight: 8,
     borderRadius: 14,
@@ -2534,83 +2097,23 @@ const styles = StyleSheet.create({
   },
 
   // Bills-specific
+  billDetails: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", alignSelf: "stretch" },
   billName: {
-    fontSize: 14,
-    fontFamily: "Inter_800ExtraBold",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
     marginBottom: 4,
     letterSpacing: -0.2,
   },
   tag: { maxWidth: "100%", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
   tagText: { fontSize: 11, fontFamily: "Inter_500Medium" },
-  amount: { fontSize: 15, fontFamily: "Inter_800ExtraBold" },
-  amountSub: { fontSize: 10, fontFamily: "Inter_400Regular" },
+  amount: { fontSize: 16, fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"] },
+  amountSub: { fontSize: 11, fontFamily: "Inter_400Regular" },
 
   // Debt-specific
-  debtOverviewCard: {
-    borderWidth: 1,
-    borderRadius: 24,
-    padding: 18,
-    marginBottom: 12,
-    shadowColor: "#142e36",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  debtOverviewHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  debtOverviewHeaderCopy: { flex: 1, minWidth: 0 },
-  debtOverviewLabel: {
-    fontSize: 12,
-    fontFamily: "Inter_600SemiBold",
-    marginTop: 5,
-  },
-  debtActiveBadge: {
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  debtActiveBadgeText: {
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-  },
-  debtOverviewAmount: {
-    fontSize: 26,
-    lineHeight: 34,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -1.3,
-    marginTop: 2,
-  },
-  debtOverviewStats: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 15 },
-  debtOverviewStat: {
-    flex: 1,
-    minWidth: 170,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 11,
-    paddingVertical: 10,
-  },
-  debtOverviewStatValue: {
-    fontSize: 16,
-    fontFamily: "Inter_800ExtraBold",
-  },
-  debtOverviewStatLabel: {
-    fontSize: 10,
-    lineHeight: 14,
-    fontFamily: "Inter_600SemiBold",
-    marginTop: 2,
-  },
   debtAlgoCard: {
     borderWidth: 1,
     borderRadius: 22,
     padding: 16,
-    marginTop: 10,
     marginBottom: 2,
     gap: 10,
   },
@@ -2623,21 +2126,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  debtAlgoEyebrow: {
-    fontSize: 10,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 0.8,
-  },
-  debtAlgoTitle: {
-    fontSize: 17,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 2,
-  },
+  debtAlgoEyebrow: { fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  debtAlgoTitle: { fontSize: 18, fontFamily: "Inter_700Bold", marginTop: 2 },
   debtInfoButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 44,
+    height: 44,
+    borderRadius: 16,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -2708,18 +2202,13 @@ const styles = StyleSheet.create({
     minHeight: 46,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    marginTop: 12,
-    paddingHorizontal: 14,
+    gap: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
   },
-  debtPlanApplyText: {
-    fontSize: 14,
-    fontFamily: "Inter_800ExtraBold",
-    textAlign: "center",
-  },
+  debtPlanApplyText: { flex: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
   debtPaymentSummary: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -2729,7 +2218,7 @@ const styles = StyleSheet.create({
   },
   debtPaymentStat: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 115,
     alignItems: "center",
     gap: 3,
     paddingHorizontal: 5,
@@ -2743,7 +2232,7 @@ const styles = StyleSheet.create({
   debtPaymentStatValue: { fontSize: 15, fontFamily: "Inter_800ExtraBold" },
   debtAlgoCopy: {
     fontSize: 13,
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_400Regular",
     lineHeight: 18,
   },
   rolloverCard: {
@@ -2763,22 +2252,24 @@ const styles = StyleSheet.create({
   },
   methodRow: {
     gap: 10,
+    marginTop: 16,
     marginBottom: 8,
   },
-  methodHeading: { paddingHorizontal: 2 },
-  sortToggle: { flexDirection: "row", padding: 4, gap: 3 },
+  sortToggle: { flexDirection: "row", padding: 4, gap: 3, borderRadius: 16, borderWidth: 1 },
   sortBtn: {
     flex: 1,
-    minHeight: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    minHeight: 44,
     paddingHorizontal: 8,
     paddingVertical: 9,
     alignItems: "center",
     justifyContent: "center",
   },
-  sortBtnText: { fontSize: 11, fontFamily: "Inter_700Bold" },
+  sortBtnText: { fontSize: 13, fontFamily: "Inter_700Bold" },
   debtCard: { minHeight: 104 },
   priorityBadge: {
-    width: 32,
+    minWidth: 36,
     minHeight: 21,
     paddingVertical: 3,
     borderWidth: 1,
@@ -2788,22 +2279,21 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   priorityNum: {
-    fontSize: 9,
+    fontSize: 10,
     fontFamily: "Inter_800ExtraBold",
     letterSpacing: 0.3,
   },
-  debtName: { fontSize: 15, lineHeight: 20, fontFamily: "Inter_700Bold" },
+  debtName: { fontSize: 16, lineHeight: 20, fontFamily: "Inter_700Bold" },
   debtPauseBadge: { alignSelf: "flex-start", maxWidth: "100%", borderWidth: 1, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 5, marginBottom: 7, gap: 2 },
   debtPauseText: { fontSize: 10, fontFamily: "Inter_700Bold" },
   debtPauseDate: { fontSize: 10, lineHeight: 14, fontFamily: "Inter_400Regular" },
   aprBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 },
   aprText: { fontSize: 11, fontFamily: "Inter_700Bold" },
   balance: { fontSize: 18, lineHeight: 22, textAlign: "right", fontFamily: "Inter_700Bold" },
-  paymentDetails: { marginTop: 8, gap: 4 },
-  paymentRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  paymentLabel: { flex: 1, minWidth: 0, fontSize: 10, lineHeight: 15, fontFamily: "Inter_400Regular" },
-  paymentAmount: { flexShrink: 1, maxWidth: "60%", fontSize: 11, lineHeight: 15, textAlign: "right", fontFamily: "Inter_600SemiBold" },
-  minPay: { fontSize: 11, fontFamily: "Inter_400Regular", marginTop: 2 },
+  paymentDetails: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, gap: 5 },
+  paymentRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
+  paymentLabel: { flex: 1, flexBasis: "42%", fontSize: 12, lineHeight: 17, fontFamily: "Inter_400Regular" },
+  paymentAmount: { maxWidth: "100%", marginLeft: "auto", fontSize: 13, lineHeight: 17, textAlign: "right", fontFamily: "Inter_600SemiBold", fontVariant: ["tabular-nums"] },
   progressSection: { marginBottom: 8 },
   progressHeader: {
     flexDirection: "row",

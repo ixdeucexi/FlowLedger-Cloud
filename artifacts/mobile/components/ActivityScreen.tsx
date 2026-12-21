@@ -40,6 +40,8 @@ import {
 import { DesktopActivityPage } from "@/components/desktop/DesktopActivityPage";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { MobileBrandHeader } from "@/components/MobileBrandHeader";
+import { CommandPlusButton } from "@/components/CommandPlusButton";
+import { DashboardSummaryCard } from "@/components/DashboardSummaryCard";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
 import { FullPaymentPromptModal } from "@/components/FullPaymentPromptModal";
@@ -59,6 +61,7 @@ import type {
 } from "@/context/BudgetContext";
 import { useBudget } from "@/context/BudgetContext";
 import { useMembership } from "@/context/MembershipContext";
+import { calendarHighlightText } from "@/lib/calendarAppearance";
 import { useColors } from "@/hooks/useColors";
 import { useLocalDay } from "@/hooks/useLocalDay";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
@@ -238,9 +241,9 @@ function ActivityRowMoney({
   const balanceUnits = balanceLabel ? labelUnits(balanceLabel) : 0;
   // A stable natural width keeps ordinary amounts compact. The row caps this
   // column on smaller screens; text then fits that measured width in full.
-  const naturalWidth = Math.ceil(Math.max(72, amountUnits * 15, balanceUnits * 9)) + 2;
+  const naturalWidth = Math.ceil(Math.max(72, amountUnits * 15, balanceUnits * 10)) + 2;
   const amountSize = width > 0 ? Math.max(10, Math.min(15, Math.floor((width - 1) / amountUnits))) : 15;
-  const balanceSize = width > 0 && balanceUnits > 0 ? Math.max(8, Math.min(9, Math.floor((width - 1) / balanceUnits))) : 9;
+  const balanceSize = width > 0 && balanceUnits > 0 ? Math.max(8, Math.min(10, Math.floor((width - 1) / balanceUnits))) : 10;
 
   return (
     <View
@@ -393,6 +396,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const { alert: privacyAlert, formError: privacyFormError } = usePrivacyAlerts();
 
   const c = useColors();
+  const mint = c.isDark ? "#46d7be" : c.primary;
+  const onPrimary = calendarHighlightText(c.primary);
   const isDesktop = useDesktopExperience();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -1541,8 +1546,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const reviewAttentionBody =
     "Confirm posted activity so your plan stays accurate.";
   const pendingAttentionTitle = `${pendingActivityCount} bank ${pendingActivityCount === 1 ? "payment is" : "payments are"} ready to match`;
-  const pendingAttentionBody =
-    `Choose a bucket, bill, debt or manual entry. ${PENDING_MATCH_HELP}`;
+  const pendingAttentionBody = "Choose a bucket, bill, debt or manual entry.";
   const openFirstUnmatchedPending = () => {
     const pending = unmatchedPendingActivity[0];
     if (!pending) return;
@@ -1556,11 +1560,37 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     setPendingMatchTx(pending);
   };
 
-  const renderAccountFilter = () => <View style={{ minWidth: 0, gap: 7 }}>
-    <AccountForecastPicker label="Account" value={accountFilter === "unassigned" ? null : accountFilter}
-      onChange={setAccountFilter} includeHousehold nullLabel="All accounts" allowUnassigned={false} />
-    <Pressable accessibilityRole="checkbox" accessibilityLabel="Show unassigned Activity" accessibilityState={{ checked: accountFilter === "unassigned" }} aria-checked={accountFilter === "unassigned"} onPress={() => setAccountFilter(accountFilter === "unassigned" ? null : "unassigned")} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, alignSelf: "flex-start" }}><Feather name={accountFilter === "unassigned" ? "check-square" : "square"} size={15} color={accountFilter === "unassigned" ? c.primary : c.mutedForeground} /><Text style={{ color: c.mutedForeground, fontSize: 12 }}>Unassigned only</Text></Pressable>
-  </View>;
+  const renderAccountFilter = (compact = false) => (
+    <View style={compact ? styles.ledgerAccounts : { minWidth: 0, gap: 7 }}>
+      <View style={compact && styles.ledgerAccountPicker}>
+        <AccountForecastPicker
+          label="Account"
+          value={accountFilter === "unassigned" ? null : accountFilter}
+          onChange={setAccountFilter}
+          includeHousehold
+          nullLabel="All accounts"
+          allowUnassigned={false}
+          compact={compact}
+          inline={compact}
+        />
+      </View>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel="Show unassigned Activity"
+        accessibilityState={{ checked: accountFilter === "unassigned" }}
+        aria-checked={accountFilter === "unassigned"}
+        onPress={() => setAccountFilter(accountFilter === "unassigned" ? null : "unassigned")}
+        style={[styles.unassignedFilter, compact && styles.ledgerUnassignedFilter]}
+      >
+        <Feather
+          name={accountFilter === "unassigned" ? "check-square" : "square"}
+          size={compact ? 17 : 15}
+          color={accountFilter === "unassigned" ? c.primary : c.mutedForeground}
+        />
+        <Text style={{ color: c.mutedForeground, fontSize: 12, flexShrink: 1 }}>Unassigned only</Text>
+      </Pressable>
+    </View>
+  );
 
   const quickChips = [
     {
@@ -3287,12 +3317,58 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     );
   };
 
-  const renderTransferPlanActions = () => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-      {canEditHousehold ? <Pressable accessibilityRole="button" accessibilityLabel="Plan a transfer" accessibilityState={{ disabled: !activeHousehold || !startupCoreReady || !accountForecastReady || !plannedTransfersReady }} disabled={!activeHousehold || !startupCoreReady || !accountForecastReady || !plannedTransfersReady} onPress={() => setPlannedTransferOpen(true)} style={{ minHeight: 44, borderWidth: 1, borderColor: c.primary + "55", borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 7, opacity: !startupCoreReady || !plannedTransfersReady ? 0.5 : 1 }}><Feather name="repeat" size={16} color={c.primary} /><Text style={{ color: c.primary, fontSize: 12, fontFamily: "Inter_600SemiBold" }}>Plan transfer</Text></Pressable> : null}
-      <Pressable accessibilityRole="button" accessibilityLabel="Manage planned transfers" disabled={!activeHousehold || !startupCoreReady || !plannedTransfersReady} onPress={() => setTransferPlansOpen(true)} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 5 }}><Text style={{ color: c.primary, fontSize: 12, fontFamily: "Inter_600SemiBold" }}>Transfer plans</Text><Feather name="chevron-right" size={14} color={c.primary} /></Pressable>
-    </View>
-  );
+  const renderTransferPlanActions = () => {
+    const unavailable = !activeHousehold || !startupCoreReady || !plannedTransfersReady;
+    const cannotPlan = unavailable || !accountForecastReady;
+    const accent = isDesktop ? c.primary : mint;
+    return (
+      <View
+        style={isDesktop
+          ? styles.desktopTransferActions
+          : [styles.transferActions, { backgroundColor: c.card, borderColor: c.border }]}
+      >
+        {canEditHousehold ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Plan a transfer"
+            accessibilityState={{ disabled: cannotPlan }}
+            disabled={cannotPlan}
+            onPress={() => setPlannedTransferOpen(true)}
+            style={({ pressed }) => [
+              styles.transferAction,
+              isDesktop
+                ? [styles.desktopPlanAction, { borderColor: c.primary + "55" }]
+                : styles.mobileTransferAction,
+              { opacity: cannotPlan ? 0.5 : pressed ? 0.75 : 1 },
+            ]}
+          >
+            <Feather name="repeat" size={16} color={accent} />
+            <Text style={[styles.transferLabel, { color: accent }]}>Plan transfer</Text>
+          </Pressable>
+        ) : null}
+        {!isDesktop && canEditHousehold ? (
+          <View style={[styles.transferDivider, { backgroundColor: c.border }]} />
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Manage planned transfers"
+          accessibilityState={{ disabled: unavailable }}
+          disabled={unavailable}
+          onPress={() => setTransferPlansOpen(true)}
+          style={({ pressed }) => [
+            styles.transferAction,
+            !isDesktop && styles.mobileTransferAction,
+            { opacity: unavailable ? 0.5 : pressed ? 0.75 : 1 },
+          ]}
+        >
+          <Text style={[styles.transferLabel, { color: isDesktop ? c.primary : c.foreground }]}>
+            Transfer plans
+          </Text>
+          <Feather name="chevron-right" size={14} color={accent} />
+        </Pressable>
+      </View>
+    );
+  };
 
   const renderListHeader = () => (
     <>
@@ -3303,7 +3379,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         <View style={styles.headerCopy}>
           <PlanViewSelector textStyle={styles.title} />
           <Text style={[styles.subtitle, { color: c.mutedForeground }]}>
-            {activeDateRange.label} · {feedOrderLabel}
+            {activeDateRange.label}
           </Text>
         </View>
         <View style={styles.headerActions}>
@@ -3322,30 +3398,48 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           >
             <Feather name="download" size={18} color={c.foreground} />
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
+          <CommandPlusButton
+            size={46}
             accessibilityLabel="Add activity"
             onPress={() => {
               setEditTx(null);
               setEditModalVisible(true);
             }}
-            style={({ pressed }) => [
-              styles.addActivityButton,
-              {
-                backgroundColor: c.primary,
-                opacity: pressed ? 0.78 : 1,
-              },
-            ]}
-          >
-            <Feather name="plus" size={22} color={c.primaryForeground} />
-          </Pressable>
+          />
         </View>
       </View>
       <DataFreshnessLabel inset compact />
-      <View style={{ marginHorizontal: 16, marginTop: 6, marginBottom: 12 }}>{renderTransferPlanActions()}</View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${activitySummaryIsPartial ? "Loaded activity" : activitySummary.title} net flow ${activitySummary.net < 0 ? "negative " : ""}${formatActivityMoney(activitySummary.net)} dollars. Inflows ${formatActivityMoney(activitySummary.income)} dollars. Outflows ${formatActivityMoney(activitySummary.out)} dollars.`}
+        accessibilityHint="Opens the weekly breakdown"
+        onPress={() => setWeeklySummaryVisible(true)}
+        style={({ pressed }) => [styles.monthlySummaryCard, { opacity: pressed ? 0.88 : 1 }]}
+      >
+        <DashboardSummaryCard
+          title="NET FLOW"
+          subtitle={activitySummaryIsPartial ? "Loaded activity" : undefined}
+          amount={`${activitySummary.net > 0 ? "+" : activitySummary.net < 0 ? "−" : ""}$${formatActivityMoney(activitySummary.net)}`}
+          badge={activitySummary.net > 0 ? "Positive flow" : activitySummary.net < 0 ? "Outflows higher" : "Balanced"}
+          badgeTone={activitySummary.net > 0 ? "positive" : activitySummary.net < 0 ? "attention" : "neutral"}
+          badgeIcon={activitySummary.net > 0 ? "trending-up" : activitySummary.net < 0 ? "trending-down" : "minus"}
+          metrics={[
+            { label: "Inflows", value: `$${formatActivityMoney(activitySummary.income)}`, icon: "arrow-down-left" },
+            { label: "Outflows", value: `$${formatActivityMoney(activitySummary.out)}`, icon: "arrow-up-right" },
+          ]}
+          note={activitySummaryIsPartial ? "Totals reflect loaded activity. Load more to expand this view." : undefined}
+          footer={
+            <View style={styles.weekSummaryTrigger}>
+              <Feather name="bar-chart-2" size={18} color="#abf9eb" />
+              <Text style={styles.weekSummaryTitle}>Weekly breakdown</Text>
+              <Feather name="chevron-right" size={18} color="#ffffff" />
+            </View>
+          }
+        />
+      </Pressable>
 
       {activityReviewCount > 0 || pendingActivityCount > 0 ? (
-        <View style={styles.attentionStack}>
+        <View style={[styles.attentionStack, { backgroundColor: c.card, borderColor: c.border }]}>
           {activityReviewCount > 0 ? (
             <Pressable
               accessibilityRole="button"
@@ -3357,13 +3451,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   params: { section: "review" },
                 } as any)
               }
-              style={[
-                styles.attentionCard,
-                {
-                  borderColor: c.warning + "55",
-                  backgroundColor: c.warning + "12",
-                },
-              ]}
+              style={({ pressed }) => [styles.attentionCard, { opacity: pressed ? 0.75 : 1 }]}
             >
               <View
                 style={[
@@ -3371,7 +3459,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   { backgroundColor: c.warning + "1F" },
                 ]}
               >
-                <Feather name="alert-circle" size={21} color={c.warning} />
+                <Feather name="alert-circle" size={18} color={c.warning} />
               </View>
               <View style={styles.attentionCopy}>
                 <Text style={[styles.attentionEyebrow, { color: c.warning }]}>
@@ -3386,34 +3474,31 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   {reviewAttentionBody}
                 </Text>
               </View>
-              <Feather name="chevron-right" size={20} color={c.warning} />
+              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
             </Pressable>
           ) : null}
 
+          {activityReviewCount > 0 && pendingActivityCount > 0 ? (
+            <View style={[styles.attentionDivider, { backgroundColor: c.border }]} />
+          ) : null}
           {pendingActivityCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${pendingAttentionTitle}. ${pendingAttentionBody}`}
+              accessibilityLabel={`${pendingAttentionTitle}. ${pendingAttentionBody} ${PENDING_MATCH_HELP}`}
               accessibilityHint="Opens pending match options"
               onPress={openFirstUnmatchedPending}
-              style={[
-                styles.attentionCard,
-                {
-                  borderColor: c.warning + "55",
-                  backgroundColor: c.warning + "12",
-                },
-              ]}
+              style={({ pressed }) => [styles.attentionCard, { opacity: pressed ? 0.75 : 1 }]}
             >
               <View
                 style={[
                   styles.attentionIcon,
-                  { backgroundColor: c.warning + "1F" },
+                  { backgroundColor: mint + "1F" },
                 ]}
               >
-                <Feather name="clock" size={21} color={c.warning} />
+                <Feather name="clock" size={18} color={mint} />
               </View>
               <View style={styles.attentionCopy}>
-                <Text style={[styles.attentionEyebrow, { color: c.warning }]}>
+                <Text style={[styles.attentionEyebrow, { color: mint }]}>
                   MATCH PENDING
                 </Text>
                 <Text style={[styles.attentionTitle, { color: c.foreground }]}>
@@ -3425,159 +3510,22 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   {pendingAttentionBody}
                 </Text>
               </View>
-              <Feather name="chevron-right" size={20} color={c.warning} />
+              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
             </Pressable>
           ) : null}
         </View>
       ) : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${activitySummaryIsPartial ? "Loaded activity" : activitySummary.title} net flow ${activitySummary.net < 0 ? "negative " : ""}${formatActivityMoney(activitySummary.net)} dollars. Inflows ${formatActivityMoney(activitySummary.income)} dollars. Outflows ${formatActivityMoney(activitySummary.out)} dollars.`}
-        accessibilityHint="Opens the weekly breakdown"
-        onPress={() => setWeeklySummaryVisible(true)}
-        style={({ pressed }) => [
-          styles.monthlySummaryCard,
-          {
-            backgroundColor: c.card,
-            borderColor: c.border,
-            opacity: pressed ? 0.88 : 1,
-          },
-        ]}
-      >
-        <View style={styles.monthlySummaryHeader}>
-          <View style={styles.activityHeroHeading}>
-            <Text style={[styles.activityHeroLabel, { color: c.primary }]}>
-              NET FLOW
-            </Text>
-            <Text style={[styles.monthlySummaryTitle, { color: c.foreground }]}>
-              {activitySummaryIsPartial
-                ? "Loaded activity"
-                : activitySummary.title}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.activityHeroBadge,
-              {
-                backgroundColor:
-                  activitySummary.net >= 0
-                    ? c.success + "18"
-                    : c.destructive + "18",
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.activityHeroBadgeText,
-                { color: activitySummary.net >= 0 ? c.success : c.destructive },
-              ]}
-            >
-              {activitySummary.net >= 0 ? "Positive flow" : "Outflows higher"}
-            </Text>
-          </View>
-        </View>
-        <Text
-          style={[
-            styles.activityNetValue,
-            { color: activitySummary.net >= 0 ? c.success : c.destructive },
-          ]}
-
-
-
-        >
-          {activitySummary.net > 0 ? "+" : activitySummary.net < 0 ? "−" : ""}$
-          {formatActivityMoney(activitySummary.net)}
-        </Text>
-        <View style={styles.monthlySummaryStats}>
-          <View
-            style={[
-              styles.monthlySummaryStat,
-              {
-                backgroundColor: c.background,
-                borderColor: c.border,
-              },
-            ]}
-          >
-            <Text
-              style={[styles.monthlySummaryValue, { color: c.success }]}
-
-
-
-            >
-              ${formatActivityMoney(activitySummary.income)}
-            </Text>
-            <Text
-              style={[styles.monthlySummaryLabel, { color: c.mutedForeground }]}
-            >
-              Inflows
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.monthlySummaryStat,
-              {
-                backgroundColor: c.background,
-                borderColor: c.border,
-              },
-            ]}
-          >
-            <Text
-              style={[styles.monthlySummaryValue, { color: c.destructive }]}
-
-
-
-            >
-              ${formatActivityMoney(activitySummary.out)}
-            </Text>
-            <Text
-              style={[styles.monthlySummaryLabel, { color: c.mutedForeground }]}
-            >
-              Outflows
-            </Text>
-          </View>
-        </View>
-        {activitySummaryIsPartial ? (
-          <Text style={[styles.loadedTotalsNote, { color: c.mutedForeground }]}>
-            Totals reflect loaded activity. Load more to expand this view.
-          </Text>
-        ) : null}
-        <View style={[styles.weekSummaryTrigger, { borderTopColor: c.border }]}>
-          <View style={styles.weekSummaryCopy}>
-            <Text style={[styles.weekSummaryTitle, { color: c.foreground }]}>
-              Weekly breakdown
-            </Text>
-            <Text
-              style={[styles.weekSummarySub, { color: c.mutedForeground }]}
-              numberOfLines={1}
-            >
-              See weekly net by date range.
-            </Text>
-          </View>
-          <Feather name="chevron-right" size={18} color={c.mutedForeground} />
-        </View>
-      </Pressable>
+      {renderTransferPlanActions()}
 
       <View style={styles.recentActivityHeader}>
-        <View style={styles.recentActivityCopy}>
-          <Text style={[styles.recentActivityTitle, { color: c.foreground }]}>
-            Recent Activity
-          </Text>
-          <Text
-            style={[
-              styles.recentActivitySubtitle,
-              { color: c.mutedForeground },
-            ]}
-          >
-            {filtered.length} {historyHasMore ? "loaded" : "shown"} ·{" "}
-            {feedOrderLabel}
-          </Text>
-        </View>
+        <Text style={[styles.recentActivityTitle, { color: c.foreground }]}>Recent Activity</Text>
+        <Text style={[styles.recentActivitySubtitle, { color: c.mutedForeground }]}>
+          {filtered.length} {historyHasMore ? "loaded" : "shown"} · {feedOrderLabel}
+        </Text>
       </View>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.quickFilterRow}
+      <View
+        style={[styles.quickFilterRow, { backgroundColor: c.card, borderColor: c.border }]}
         accessibilityRole="tablist"
       >
         {quickChips.slice(0, 3).map((chip) => (
@@ -3591,8 +3539,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             style={({ pressed }) => [
               styles.quickFilterChip,
               {
-                backgroundColor: chip.active ? c.secondary : c.card,
-                borderColor: chip.active ? c.primary : c.border,
+                backgroundColor: chip.active ? c.primary : "transparent",
                 opacity: pressed ? 0.78 : 1,
               },
             ]}
@@ -3601,7 +3548,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               style={[
                 styles.quickFilterText,
                 {
-                  color: chip.active ? c.secondaryForeground : c.mutedForeground,
+                  color: chip.active ? onPrimary : c.mutedForeground,
                 },
               ]}
             >
@@ -3609,9 +3556,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             </Text>
           </Pressable>
         ))}
-      </ScrollView>
+      </View>
 
-      <View style={{ marginHorizontal: 16, marginBottom: 12 }}>{renderAccountFilter()}</View>
+      {renderAccountFilter(true)}
       <View style={[styles.searchWrap, { marginBottom: 8 }]}>
         <View
           style={[
@@ -3619,11 +3566,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             { backgroundColor: c.card, borderColor: c.border },
           ]}
         >
-          <Feather name="search" size={15} color={c.mutedForeground} />
+          <Feather name="search" size={17} color={c.mutedForeground} />
           <TextInput
             accessibilityLabel="Search activity by name or category"
             style={[styles.searchInput, { color: c.foreground }]}
-            placeholder="Search by name or category…"
+            placeholder="Name or category"
             placeholderTextColor={c.mutedForeground}
             value={search} sensitive={moneyPrivacySearchSensitive(search)}
             onChangeText={setSearch}
@@ -3658,7 +3605,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           <Feather
             name="filter"
             size={20}
-            color={activeFilterCount > 0 ? c.primaryForeground : c.foreground}
+            color={activeFilterCount > 0 ? onPrimary : c.foreground}
           />
           {activeFilterCount > 0 && (
             <View
@@ -3917,79 +3864,70 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   styles.txRow,
                   {
                     backgroundColor: c.card,
-                    borderRadius: 16,
                     borderColor: c.border,
                     opacity: pressed ? 0.85 : 1,
-                    marginBottom: isLast ? 10 : 7,
+                    borderTopWidth: index === 0 ? 1 : 0,
+                    borderTopLeftRadius: index === 0 ? 18 : 0,
+                    borderTopRightRadius: index === 0 ? 18 : 0,
+                    borderBottomLeftRadius: isLast ? 18 : 0,
+                    borderBottomRightRadius: isLast ? 18 : 0,
+                    marginBottom: isLast ? 10 : 0,
                   },
                 ]}
               >
-                <View
-                  style={[
-                    styles.rowAccent,
-                    { backgroundColor: sourceMeta.color },
-                  ]}
-                />
-                <MerchantBadge
-                  transaction={Boolean(item.rawTx || item.rawPending)}
-                  name={item.label}
-                  category={item.category}
-                  logoRef={item.logoRef}
-                  kind={activityBadgeKind(item)}
-                  size={38}
-                  fallbackIcon={sourceMeta.icon}
-                  fallbackColor={sourceMeta.color}
-                  fallbackBackground={sourceMeta.color + "20"}
-                />
-
-                {/* Middle */}
-                <View style={styles.txMid}>
-                  <Text style={[styles.txNote, { color: c.foreground }]}>
-                    {item.label}
-                  </Text>
-                  <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
-                    {sourceMeta.label} · {item.category}
-                  </Text>
-                  <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
-                    {formatDate(item.date)}
-                  </Text>
-                  <View style={[styles.txStatus, { backgroundColor: c.muted, flexDirection: "row", alignItems: "center", gap: 4 }]}>
-                    <Feather name="credit-card" size={10} color={c.mutedForeground} />
-                    <Text style={[styles.txStatusText, { color: c.mutedForeground }]}>
-                      {activityAccountLabel(item)}
-                    </Text>
-                  </View>
-                  {statusLabel ? (
-                    <View
-                      style={[
-                        styles.txStatus,
-                        { backgroundColor: statusColor + "18" },
-                      ]}
-                    >
-                      <Text style={[styles.txStatusText, { color: statusColor }]}>
-                        {statusLabel}
+                <View style={styles.txHeader}>
+                  <MerchantBadge
+                    transaction={Boolean(item.rawTx || item.rawPending)}
+                    name={item.label}
+                    category={item.category}
+                    logoRef={item.logoRef}
+                    kind={activityBadgeKind(item)}
+                    size={38}
+                    fallbackIcon={sourceMeta.icon}
+                    fallbackColor={sourceMeta.color}
+                    fallbackBackground={sourceMeta.color + "20"}
+                  />
+                  <View style={styles.txMid}>
+                    <View style={styles.txPrimary}>
+                      <Text style={[styles.txNote, { color: c.foreground }]}>{item.label}</Text>
+                      <ActivityRowMoney
+                        amountLabel={`${isExpense ? "−" : "+"}$${formatActivityMoney(item.amount)}`}
+                        balanceLabel={balanceLabel}
+                        amountColor={isExpense ? c.destructive : c.success}
+                        mutedColor={c.mutedForeground}
+                      />
+                    </View>
+                    <View style={styles.txMetadata}>
+                      <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
+                        {sourceMeta.label} · {item.category}
+                      </Text>
+                      <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
+                        {formatDate(item.date)}
                       </Text>
                     </View>
-                  ) : null}
+                    <View style={styles.txTags}>
+                      <View style={styles.txAccount}>
+                        <Feather name="credit-card" size={12} color={c.mutedForeground} />
+                        <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>{activityAccountLabel(item)}</Text>
+                      </View>
+                      {statusLabel ? (
+                        <View style={[styles.txStatus, { backgroundColor: statusColor + "18" }]}>
+                          <Text style={[styles.txStatusText, { color: statusColor }]}>{statusLabel}</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+                  <Feather
+                    name={
+                      needsIncomeReview || item.awaitingApproval || item.autoMatched || !item.editable
+                        ? "chevron-right"
+                        : "edit-2"
+                    }
+                    size={14}
+                    color={c.mutedForeground}
+                    style={styles.txActionHint}
+                  />
                 </View>
-
-                {/* Amount + action hint */}
-                <ActivityRowMoney
-                  amountLabel={`${isExpense ? "−" : "+"}$${formatActivityMoney(item.amount)}`}
-                  balanceLabel={balanceLabel}
-                  amountColor={isExpense ? c.destructive : c.success}
-                  mutedColor={c.mutedForeground}
-                />
-                <Feather
-                  name={
-                    needsIncomeReview || item.awaitingApproval || item.autoMatched || !item.editable
-                      ? "chevron-right"
-                      : "edit-2"
-                  }
-                  size={12}
-                  color={c.mutedForeground}
-                  style={styles.txActionHint}
-                />
               </Pressable>
             );
           }}
@@ -5401,17 +5339,10 @@ const styles = StyleSheet.create({
   headerCopy: { flex: 1, minWidth: 0, paddingRight: 8 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
   exportButton: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
     borderRadius: 15,
     borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  addActivityButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -5426,95 +5357,65 @@ const styles = StyleSheet.create({
     marginTop: 3,
     lineHeight: 18,
   },
-  attentionCard: {
-    minHeight: 86,
+  attentionStack: {
     marginHorizontal: 16,
-    marginBottom: 11,
+    marginBottom: 12,
     borderWidth: 1,
-    borderRadius: 20,
-    padding: 13,
+    borderRadius: 19,
+    paddingHorizontal: 13,
+  },
+  attentionCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-  },
-  attentionStack: {
+    paddingVertical: 12,
     gap: 10,
   },
+  attentionDivider: { height: 1 },
   attentionIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
   attentionCopy: { flex: 1, minWidth: 0 },
   attentionEyebrow: {
-    fontSize: 9,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: 0.8,
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.6,
     marginBottom: 3,
   },
   attentionTitle: {
     fontSize: 14,
-    fontFamily: "Inter_800ExtraBold",
+    fontFamily: "Inter_700Bold",
     lineHeight: 19,
   },
   attentionBody: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-    lineHeight: 16,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    lineHeight: 17,
     marginTop: 2,
   },
-  reviewAlertButton: {
-    width: 54,
-    height: 54,
-    borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.13,
-    shadowRadius: 14,
-    elevation: 3,
-  },
-  reviewAlertBadge: {
-    position: "absolute",
-    top: -6,
-    right: -6,
-    minWidth: 22,
-    height: 22,
-    borderRadius: 11,
-    paddingHorizontal: 6,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "#020617",
-  },
-  reviewAlertBadgeText: {
-    color: "#fff",
-    fontSize: 11,
-    fontFamily: "Inter_800ExtraBold",
-  },
-  pendingNotice: {
+  desktopTransferActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
+  desktopPlanAction: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12 },
+  transferActions: {
     marginHorizontal: 16,
-    marginBottom: 10,
+    marginBottom: 18,
     borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    borderRadius: 15,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
   },
-  pendingNoticeCopy: { flex: 1 },
-  pendingNoticeTitle: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  pendingNoticeBody: {
-    fontSize: 11,
-    lineHeight: 16,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
+  transferAction: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
+  mobileTransferAction: { flex: 1, minWidth: 0, padding: 8 },
+  transferLabel: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_600SemiBold" },
+  transferDivider: { height: 20, width: 1 },
 
   activityHeroLabel: {
     fontSize: 9,
@@ -5522,109 +5423,64 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
     textTransform: "uppercase",
   },
-  activityHeroHeading: { flex: 1, minWidth: 0 },
-  activityHeroBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  activityHeroBadgeText: { fontSize: 10, fontFamily: "Inter_800ExtraBold" },
-  monthlySummaryCard: {
-    marginHorizontal: 16,
-    marginBottom: 17,
-    borderWidth: 1,
-    borderRadius: 19,
-    padding: 16,
-  },
-  monthlySummaryHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: 12,
-    marginBottom: 8,
-  },
-  monthlySummaryTitle: {
-    fontSize: 15,
-    fontFamily: "Inter_800ExtraBold",
-    marginTop: 2,
-  },
-  activityNetValue: {
-    fontSize: 30,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.9,
-    marginBottom: 12,
-  },
-  monthlySummaryStats: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 12 },
-  monthlySummaryStat: {
-    flex: 1,
-    minWidth: 126,
-    borderRadius: 11,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-  },
-  monthlySummaryValue: { fontSize: 16, fontFamily: "Inter_800ExtraBold" },
-  monthlySummaryLabel: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-  },
-  loadedTotalsNote: {
-    fontSize: 10,
-    fontFamily: "Inter_500Medium",
-    lineHeight: 15,
-    marginBottom: 11,
-  },
+  monthlySummaryCard: { marginHorizontal: 16, marginTop: 4, marginBottom: 14, borderRadius: 22 },
   weekSummaryTrigger: {
-    borderTopWidth: 1,
-    paddingTop: 10,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
-  weekSummaryCopy: { flex: 1, minWidth: 0 },
-  weekSummaryTitle: { fontSize: 13, fontFamily: "Inter_800ExtraBold" },
-  weekSummarySub: {
-    fontSize: 11,
-    fontFamily: "Inter_500Medium",
-    marginTop: 2,
-    lineHeight: 15,
-  },
+  weekSummaryTitle: { flex: 1, color: "#ffffff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
   recentActivityHeader: {
     paddingHorizontal: 16,
     flexDirection: "row",
-    alignItems: "flex-end",
+    flexWrap: "wrap",
+    alignItems: "baseline",
     justifyContent: "space-between",
-    marginBottom: 10,
+    columnGap: 8,
+    rowGap: 3,
+    marginBottom: 11,
   },
-  recentActivityCopy: { flex: 1, minWidth: 0 },
   recentActivityTitle: {
-    fontSize: 20,
-    fontFamily: "Inter_800ExtraBold",
-    letterSpacing: -0.35,
+    fontSize: 19,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.45,
   },
   recentActivitySubtitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontFamily: "Inter_500Medium",
-    lineHeight: 16,
-    marginTop: 2,
+    lineHeight: 17,
   },
   quickFilterRow: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    gap: 8,
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginBottom: 10,
+    padding: 4,
+    borderWidth: 1,
+    borderRadius: 18,
+    gap: 4,
   },
   quickFilterChip: {
+    flex: 1,
+    minWidth: 0,
     minHeight: 44,
-    minWidth: 78,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    borderWidth: 1,
+    paddingHorizontal: 5,
+    paddingVertical: 5,
+    borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
   },
-  quickFilterText: { fontSize: 12, fontFamily: "Inter_700Bold" },
+  quickFilterText: { fontSize: 13, fontFamily: "Inter_600SemiBold", textAlign: "center" },
+  ledgerAccounts: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    marginHorizontal: 16,
+    marginBottom: 10,
+    columnGap: 10,
+  },
+  ledgerAccountPicker: { flexBasis: 144, flexGrow: 1, minWidth: 0 },
+  unassignedFilter: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, alignSelf: "flex-start" },
+  ledgerUnassignedFilter: { minHeight: 44, maxWidth: "100%" },
 
   summaryOverlay: {
     flex: 1,
@@ -5741,13 +5597,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     borderWidth: 1,
-    borderRadius: 18,
+    minHeight: 46,
+    minWidth: 0,
+    borderRadius: 14,
     paddingHorizontal: 13,
     paddingVertical: 10,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
+    minWidth: 0,
+    fontSize: 14,
     fontFamily: "Inter_400Regular",
     padding: 0,
   },
@@ -5760,9 +5619,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   filterIconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
+    width: 46,
+    height: 46,
+    borderRadius: 14,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -5992,73 +5851,47 @@ const styles = StyleSheet.create({
   editImportedText: { fontSize: 13, fontFamily: "Inter_700Bold" },
 
   list: {},
-  sectionHeader: { paddingHorizontal: 16, paddingTop: 13, paddingBottom: 7 },
+  sectionHeader: { paddingHorizontal: 16, paddingTop: 11, paddingBottom: 9 },
   sectionTitle: {
-    fontSize: 12,
-    fontFamily: "Inter_800ExtraBold",
-    textTransform: "uppercase",
-    letterSpacing: 0.7,
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: -0.2,
   },
-
   txRow: {
     minHeight: 78,
-    flexDirection: "row",
-    alignItems: "center",
     marginHorizontal: 16,
     paddingHorizontal: 12,
-    paddingVertical: 12,
-    gap: 8,
+    paddingVertical: 13,
     borderWidth: 1,
-    overflow: "hidden",
-    shadowColor: "#142e36",
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
   },
-  rowAccent: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3 },
-  txMid: { flex: 1, minWidth: 0 },
-  txNote: { fontSize: 14, fontFamily: "Inter_800ExtraBold", marginBottom: 4 },
-  txMetaLine: { fontSize: 10, fontFamily: "Inter_500Medium", lineHeight: 15 },
-  txStatus: {
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    marginTop: 5,
+  txHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  txMid: { flex: 1, minWidth: 0, gap: 5 },
+  txPrimary: { flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", columnGap: 7, rowGap: 3 },
+  txNote: {
+    flexGrow: 1, flexBasis: 102, minWidth: 0, maxWidth: "100%",
+    fontSize: 15, lineHeight: 20, fontFamily: "Inter_700Bold",
   },
-  txStatusText: { flexShrink: 1, fontSize: 9, fontFamily: "Inter_700Bold" },
-  txMeta: {
-    flexDirection: "row",
-    gap: 5,
-    alignItems: "center",
-    flexWrap: "wrap",
+  txMetadata: {
+    flexDirection: "row", justifyContent: "space-between",
+    flexWrap: "wrap", columnGap: 6, rowGap: 1,
   },
-  sourceBadge: { paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5 },
-  sourceBadgeText: { fontSize: 9, fontFamily: "Inter_700Bold" },
-  catBadge: { paddingHorizontal: 5, paddingVertical: 2, borderRadius: 5 },
-  catBadgeText: { fontSize: 9, fontFamily: "Inter_600SemiBold" },
-  debtBadge: {
-    maxWidth: 180,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 5,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-  },
-  debtBadgeText: { flexShrink: 1, fontSize: 9, fontFamily: "Inter_700Bold" },
-  txDate: { fontSize: 9, fontFamily: "Inter_400Regular" },
+  txMetaLine: { flexShrink: 1, fontSize: 11, fontFamily: "Inter_500Medium", lineHeight: 16 },
+  txTags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4 },
+  txAccount: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
+  txStatus: { maxWidth: "100%", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7 },
+  txStatusText: { fontSize: 10, lineHeight: 14, fontFamily: "Inter_600SemiBold" },
   txRight: {
-    maxWidth: "40%",
+    maxWidth: "100%",
     minWidth: 0,
-    flexShrink: 0,
+    marginLeft: "auto",
     alignItems: "flex-end",
   },
-  txAmount: { maxWidth: "100%", fontSize: 15, lineHeight: 19, textAlign: "right", fontFamily: "Inter_800ExtraBold" },
-  txBalance: { maxWidth: "100%", fontSize: 9, lineHeight: 13, textAlign: "right", fontFamily: "Inter_500Medium", marginTop: 3 },
-  txActionHint: { width: 14, flexShrink: 0 },
+  txAmount: {
+    maxWidth: "100%", lineHeight: 20, textAlign: "right",
+    fontFamily: "Inter_700Bold", fontVariant: ["tabular-nums"],
+  },
+  txBalance: { maxWidth: "100%", lineHeight: 14, textAlign: "right", fontFamily: "Inter_500Medium", marginTop: 3 },
+  txActionHint: { width: 15, flexShrink: 0 },
 
   // Detail bottom sheet
   sheetOverlay: {

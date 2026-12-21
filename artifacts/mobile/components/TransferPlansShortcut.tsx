@@ -11,8 +11,9 @@ import { useBudget } from "@/context/BudgetContext";
 import { useColors } from "@/hooks/useColors";
 
 /** A small entry point; full schedule management lives on the Transfers page. */
-export function TransferPlansShortcut() {
+export function TransferPlansShortcut({ compact = false }: { compact?: boolean }) {
   const c = useColors();
+  const accent = compact && c.isDark ? "#46d7be" : c.primary;
   const router = useRouter();
   const {
     activeHousehold,
@@ -38,14 +39,14 @@ export function TransferPlansShortcut() {
       accessibilityRole="button"
       accessibilityLabel={`Open transfers. ${summary}`}
       onPress={() => router.push("/(tabs)/transfers")}
-      style={({ pressed }) => [styles.row, {
+      style={({ pressed }) => [styles.row, compact && styles.compact, {
         backgroundColor: c.card,
         borderColor: c.border,
         opacity: pressed ? 0.75 : 1,
       }]}
     >
-      <View style={[styles.icon, { backgroundColor: c.primary + "14" }]}>
-        <Feather name="repeat" size={19} color={c.primary} />
+      <View style={[styles.icon, { backgroundColor: accent + "14" }]}>
+        <Feather name="repeat" size={19} color={accent} />
       </View>
       <View style={styles.copy}>
         <Text style={[styles.title, { color: c.foreground }]}>Transfers</Text>
@@ -60,6 +61,7 @@ export function TransferPlansShortcut() {
 
 const styles = StyleSheet.create({
   row: { minHeight: 76, borderWidth: 1, borderRadius: 18, padding: 13, flexDirection: "row", alignItems: "center", gap: 12 },
+  compact: { minHeight: 62, paddingVertical: 10 },
   icon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   copy: { flex: 1, minWidth: 0, gap: 3 },
   title: { fontSize: 15, lineHeight: 21, fontFamily: "Inter_700Bold" },

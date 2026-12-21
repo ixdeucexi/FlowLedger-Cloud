@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
+import { calendarHighlightText } from "./calendarAppearance";
 import * as overdueDomain from "./overdueBills";
 import * as pauseDomain from "./debtPaymentPause";
 import * as dateLabels from "./dateLabels";
@@ -74,6 +75,9 @@ function harness(component: string, props: Record<string, any> = {}, options: { 
     if (name === "expo-router") return { useLocalSearchParams: () => params, useRouter: () => router, useFocusEffect: (fn: () => void) => hooks.useEffect(fn, [fn]) };
     if (name === "react-native-safe-area-context") return { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) };
     const leaf = name.split("/").at(-1)!;
+    if (leaf === "calendarAppearance") return { calendarHighlightText };
+    if (leaf === "ThemeContext") return { useThemeMode: () => ({ appearance: { contrast: "standard" } }) };
+    if (leaf === "MoneyPrivacyContext") return { useMoneyPrivacy: () => ({ hidden: false }) };
     if (leaf === "BudgetContext") return { useBudget: () => budget };
     if (leaf === "AuthContext") return { useAuth: () => ({ user: { id: "owner" } }) };
     if (leaf === "AppDiscoveryContext") return { useAppDiscovery: () => ({ dismissedNotificationIds: [], dismissNotification() {} }) };
@@ -403,6 +407,48 @@ test("desktop debt list keeps a saved paused debt visible in the same rank and o
   rows()[0].props.onPress(); assert.equal(opened[0], bills[0]); assert.equal(opened[0].balance, 800); assert.equal(opened[0].amount, 100); assert.equal(opened[0].include_in_snowball, true);
 });
 
+function renderSummary(header: any) {
+  const summary = flatten(header).find(node => node.type === "DashboardSummaryCard");
+  assert.ok(summary, "screen includes a dashboard summary");
+  return harness("DashboardSummaryCard", summary.props).render();
+}
+
+test("Bills summary keeps partial payments and debt separate, showing exact cents and dollar progress", () => {
+  const power = { ...debt, id: "power", category: "Utilities", name: "Electricity", is_debt: false, amount: 10537.86 };
+  const budget = { bills: [power, debt], getPaidAmount: (id: string) => id === "power" ? 2550.12 : 0 };
+  const h = harness("BillsScreen", {}, { view: "bills", budget });
+  const summary = renderSummary(h.child("FlatList").props.ListHeaderComponent);
+  assert.match(copy(summary), /Remaining in January 2026.*0\/1 paid.*\$7,987\.74.*Paid so far.*\$2,550\.12.*Total planned.*\$10,537\.86/);
+  const progress = flatten(summary).find(node => node.props?.accessibilityRole === "progressbar");
+  assert.equal(progress.props.accessibilityValue.now, 24);
+  const amounts = flatten(summary).filter(node => node.props?.sensitive);
+  assert.equal(amounts.length, 3);
+  assert.ok(amounts.every(node => node.props.numberOfLines === undefined));
+});
+
+test("a stopped bill exposes separate controls to edit and resume it", () => {
+  const item = { ...debt, is_debt: false, end_date: "2025-12-31", name: "Old bill" };
+  const h = harness("BillsScreen", {}, { view: "bills", budget: { bills: [item] } });
+  const row = h.child("FlatList").props.renderItem({ item });
+  const controls = flatten(row).filter(node => node.props.accessibilityRole === "button");
+  assert.equal(controls.length, 2);
+  assert.ok(flatten(row).some(node => controls.every(control => node.props.children.includes(control))),
+    "Edit and Resume must be siblings");
+  assert.match(copy(controls[0]), /Old bill/);
+  assert.equal(controls[1].props.accessibilityLabel, "Resume Old bill");
+});
+
+test("the mobile debt summary keeps cents and announces the selected sort", () => {
+  const h = harness("BillsScreen", {}, { budget: { bills: [{ ...debt, balance: 176.98 }] } });
+  const header = () => h.child("FlatList").props.ListHeaderComponent;
+  const sort = (label: string) => flatten(header()).find(n => n.props.accessibilityRole === "button" && copy(n) === label);
+  assert.match(copy(renderSummary(header())), /Total remaining.*1 active.*\$176\.98/);
+  assert.equal(sort("Plan").props["aria-pressed"], true);
+  sort("APR").props.onPress();
+  assert.equal(sort("APR").props.accessibilityState.selected, true);
+  assert.equal(sort("Plan").props["aria-pressed"], false);
+});
+
 test("Bills and Debt stay separate across tab changes, refreshes, and links", () => {
   const power = { ...debt, id: "power", name: "Electricity", is_debt: false, amount: 70, category: "Utilities" };
   const params: Record<string, string | undefined> = { view: "bills" };
@@ -488,7 +534,7 @@ test("debt cards share saved payoff months and identify the forecast payment per
   const cards = bills.map(item => copy(list.props.renderItem({ item })));
   assert.match(cards[0], /Est\. payoff Feb 2027/);
   assert.match(cards[0], /Dec forecast.*\$30\.59/);
-  assert.match(copy(list.props.ListHeaderComponent), /\+\$0\.59\s+Extra planned/);
+  assert.match(copy(renderSummary(list.props.ListHeaderComponent)), /Extra planned\s+\+\$0\.59/);
   assert.doesNotMatch(cards[1], /Est\. payoff/);
   assert.doesNotMatch(cards.join(" "), /mo left/);
   h.render();
@@ -507,7 +553,7 @@ test("mobile debt hero renders canonical remaining cash for pause-only and no-re
       const remainingPanel = flatten(header).find(node => node.type === "View" && node.props.children.length === 2 && copy(node.props.children[0]).includes("PAYOFF EXTRA") && copy(node.props.children[1]).includes("REMAINING PLAN"));
       assert.ok(remainingPanel); assert.match(copy(remainingPanel.props.children[0]), new RegExp(`PAYOFF EXTRA.*\\+\\$\\s*${extra}`));
       assert.match(copy(remainingPanel.props.children[1]), new RegExp(`REMAINING PLAN.*\\$\\s*${remaining}`));
-      assert.match(copy(header), /\$200\.00\s+Required \/ month/); assert.match(copy(header), /Current target\s+Second card/);
+      assert.match(copy(renderSummary(header)), /Required \/ month\s+\$200\.00/); assert.match(copy(header), /Current target\s+Second card/);
     }
     assert.deepEqual(list.props.data.map((bill: any) => bill.id), ["first", "second"]);
     const pausedCard = copy(list.props.renderItem({ item: bills[0] }));
