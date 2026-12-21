@@ -1,3 +1,4 @@
+import type { PendingPlanMatch } from "./pendingPlanMatches";
 import type { autoPendingApprovals } from "./autoPendingApproval";
 import { normalizePendingPlanMatchRow } from "./financialProjectionInput";
 
@@ -6,16 +7,30 @@ type Work = ReturnType<typeof autoPendingApprovals>;
 
 // Only a complete live plan may trigger a write. Ordinary normalization,
 // including disk-cache hydration and partial bank reads, drops these fields.
-export function livePendingMatches(rows: any[], uid: string, scope?: Scope | null) {
+export function livePendingMatches(rows: any[], uid: string, scope?: Scope | null, attempted?: ReadonlySet<string>) {
   return rows.map(row => {
     const match = normalizePendingPlanMatchRow(row);
     if (!scope?.householdId || !scope.budgetId || !uid
       || row.household_id !== scope.householdId || row.budget_id !== scope.budgetId
-      || row.auto_approval_user_id !== uid || row.auto_approval_ready !== true
+      || row.auto_approval_user_id !== uid || row.auto_approval_ready !== true || attempted?.has(match.id)
       || match.status !== "ready_review" || !match.posted_transaction_id || !match.posted_plaid_transaction_id
       || !["bill", "manual", "bucket"].includes(row.target_type)) return match;
     return { ...match, auto_approval_user_id: uid, auto_approval_ready: true };
   });
+}
+
+// Presentation only. Keep live cash and reservations in the ledger while a
+// verified pending choice is being checked. Never treat this set as approval.
+export function matchingPostedIds(matches: readonly PendingPlanMatch[], uid: string): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const match of matches) {
+    if (match.status === "ready_review" && match.auto_approval_ready && match.auto_approval_user_id === uid
+      && match.posted_transaction_id && match.pending_amount === match.posted_amount
+      && match.pending_amount > 0 && Number.isFinite(match.pending_amount)) {
+      ids.add(match.posted_transaction_id);
+    }
+  }
+  return ids;
 }
 
 export async function submitPendingApprovals(

@@ -42,6 +42,11 @@ from public.bills where id='bill-1';
 insert into public.bills (id,user_id,household_id,budget_id,name,amount,category,due_day,created_at)
 select 'old-bill',user_id,household_id,budget_id,'FAKE water',100,'Utilities',15,'fixture'
 from public.bills where id='bill-1';
+insert into public.bills (id,user_id,household_id,budget_id,name,amount,category,due_day,created_at,is_debt,balance)
+select x.id,user_id,household_id,budget_id,x.id,100,'Utilities',15,'fixture',x.debt,x.remaining
+from public.bills cross join (values
+  ('under-plan',false,0), ('above-plan',false,0), ('capped-debt',true,105), ('edited-plan',false,0)
+) x(id,debt,remaining) where bills.id='bill-1';
 insert into public.transactions (id,user_id,household_id,budget_id,date,amount,category,note,source)
 select 'entry',user_id,household_id,budget_id,test.due()::text,-30,'Food','Groceries','manual'
 from public.bills where id='bill-1';
@@ -51,15 +56,16 @@ insert into public.plaid_transactions(id,user_id,household_id,plaid_account_id,p
 select gen_random_uuid(),a.user_id,a.household_id,a.id,x.hold,test.due(),x.hold,x.amount,true,'{}',now(),now()
 from public.plaid_accounts a cross join (values
   ('hold-old',-100), ('hold-bill',-100), ('hold-debt',-80), ('hold-entry',-30),
-  ('hold-bucket',-25.71), ('hold-extra',-40), ('hold-other',-100), ('hold-created',-30)
+  ('hold-bucket',-25.71), ('hold-extra',-40), ('hold-other',-100), ('hold-created',-30),
+  ('hold-under',-90.26), ('hold-above',-115.78), ('hold-capped',-105.01), ('hold-edited',-84.55)
 ) x(hold,amount) where a.plaid_account_id='fake-provider-1';
 
-create function test.assign(hold text,target text,kind text default 'bill',due date default test.due())
+create function test.assign(hold text,target text,kind text default 'bill',due date default test.due(),estimate numeric default null)
 returns void language sql security invoker as $$
   insert into public.pending_plan_matches(user_id,household_id,budget_id,created_by,pending_plaid_transaction_id,
     pending_account_id,target_type,target_id,target_name,occurrence_date,planned_amount,pending_amount,pending_transaction_date)
   select auth.uid(),p.household_id,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',auth.uid(),hold,
-    p.plaid_account_id::text,kind,target,coalesce(b.name,'Groceries'),due,-p.amount,-p.amount,p.transaction_date
+    p.plaid_account_id::text,kind,target,coalesce(b.name,'Groceries'),due,coalesce(estimate,-p.amount),-p.amount,p.transaction_date
   from public.plaid_transactions p left join public.bills b on b.id=target where p.plaid_transaction_id=hold
 $$;
 create function test.assign_bucket(hold text) returns jsonb language sql security invoker as $$
@@ -111,6 +117,26 @@ update public.transactions set note='Edited' where id='manual-1';
 
 select test.assert((select private.recent_change_reason(c) is null
   from private.recent_changes c where c.entity_id='manual-1'),'Prior manual edits remain undoable');
+
+-- Only an unambiguous and still-current pending bill can be enrolled on upgrade.
+set local role authenticated;
+select test.assign('hold-under','under-plan',estimate=>100);
+select test.assign('hold-above','above-plan',estimate=>100);
+select test.assign('hold-edited','edited-plan',estimate=>100);
+update public.pending_plan_matches set updated_at=now()+interval '1 hour' where pending_plaid_transaction_id='hold-above';
+reset role;
+update public.bills set category='Other' where id='edited-plan';
+select test.assert(not exists (select 1 from private.pending_auto_intents i join public.pending_plan_matches l
+  on l.id=i.match_id where l.target_type='bill' and l.planned_amount <> l.pending_amount),
+  'Old policy did not capture holds for variable bills');
+\ir ../../../supabase/migrations/20261221210258_exact_pending_post_auto_approval.sql
+select test.assert((select count(*)=1 and bool_and(l.pending_plaid_transaction_id='hold-under' and i.actor_id=l.created_by)
+  from private.pending_auto_intents i join public.pending_plan_matches l on i.match_id=l.id
+  where l.target_type='bill' and l.planned_amount <> l.pending_amount),
+  'Only the unchanged active assignment with a known editor is enrolled');
+-- Exercise fresh assignments for the rest of the fixture.
+delete from public.pending_plan_matches where pending_plaid_transaction_id in ('hold-under','hold-above','hold-edited');
+
 set local role authenticated;
 select test.assert((select not auto_approval_ready and auto_approval_user_id is null from public.pending_plan_matches
   where pending_plaid_transaction_id='hold-old'), 'Existing posted transactions are left alone');
@@ -136,6 +162,9 @@ update public.plaid_transactions set removed_at=now() where plaid_transaction_id
 select test.post('hold-debt',true);
 select test.post('hold-entry');
 select test.post('hold-bucket');
+-- Sync can replay an identical posting before the editor opens the app.
+update public.pending_plan_matches set posted_amount=posted_amount,updated_at=now()+interval '1 minute'
+  where pending_plaid_transaction_id in ('hold-bucket','hold-bill','hold-entry','hold-debt');
 reset role;
 select test.editor();
 
@@ -163,6 +192,107 @@ select test.assert(not test.auto('hold-old'),'Existing ready reviews are never e
 select test.assert(not test.auto('hold-extra'),'An active hold cannot be approved');
 reset role;
 
+
+-- A bill estimate may be higher or lower than the amount already authorized.
+savepoint variable_bills;
+set local role authenticated;
+select test.editor();
+select test.assign('hold-under','under-plan',estimate=>100);
+select test.assign('hold-above','above-plan',estimate=>100);
+select test.assign('hold-capped','capped-debt',estimate=>100);
+select test.assign('hold-edited','edited-plan',estimate=>100);
+reset role;
+update public.bills set amount=84.55 where id='edited-plan';
+set local role service_role;
+select test.service();
+savepoint changed_bank_amount;
+select test.post('hold-under',false,90.27);
+select test.post('hold-above',false,100);
+set local role authenticated;
+select test.editor();
+select test.assert(not test.auto('hold-under') and not test.auto('hold-above')
+  and not exists (select 1 from public.transaction_reconciliations),
+  'A cent difference still needs approval, even when the final amount equals the bill estimate');
+rollback to changed_bank_amount;
+
+select test.post('hold-under');
+select test.post('hold-above',true);
+select test.post('hold-capped');
+select test.post('hold-edited');
+update public.pending_plan_matches set posted_amount=90.26, updated_at=now()+interval '1 minute'
+  where pending_plaid_transaction_id='hold-under';
+savepoint stale_proposal;
+set local role authenticated;
+select test.editor();
+select test.assert(not test.auto('hold-under','{"planned_amount":90.26}'),
+  'Client cannot replace the estimate with the lower payment amount');
+rollback to stale_proposal;
+set local role authenticated;
+select test.editor();
+select test.assert(test.auto('hold-under') and test.auto('hold-above'),
+  'The assigned debits cleared for their exact amounts');
+select test.assert(not test.auto('hold-under') and not test.auto('hold-above'),
+  'Variable bill replays do not pay twice');
+select test.assert(not test.auto('hold-capped') and not test.auto('hold-edited'),
+  'Overpaying a debt and changing an estimate each require manual review');
+reset role;
+select test.assert((select matched_amount=90.26 and planned_amount=100 and settlement='partial'
+    from public.bill_transaction_matches where transaction_id='tx-hold-under')
+  and (select matched_amount=115.78 and planned_amount=100 and settlement='full'
+    from public.bill_transaction_matches where transaction_id='tx-hold-above')
+  and (select paid_amount=90.26 from public.monthly_overrides where bill_id='under-plan')
+  and (select paid_amount=115.78 from public.monthly_overrides where bill_id='above-plan')
+  and (select count(*)=2 from public.transaction_reconciliations),
+  'Bill settlement preserves the estimate and applies only the money actually debited');
+rollback to variable_bills;
+
+savepoint changed_then_restored;
+set local role service_role;
+select test.service();
+update public.pending_plan_matches set posted_amount=25.72 where pending_plaid_transaction_id='hold-bucket';
+update public.pending_plan_matches set posted_amount=25.71 where pending_plaid_transaction_id='hold-bucket';
+set local role authenticated;
+select test.editor();
+select test.assert(not test.auto('hold-bucket'), 'A changed posting is never rearmed by a replay of the original amount');
+rollback to changed_then_restored;
+
+-- A manual plan is replaced as a whole. Linked debt amounts cannot be
+-- changed automatically as the replacement transfers applied principal.
+savepoint variable_manual;
+insert into public.transactions (id,user_id,household_id,budget_id,date,amount,category,note,source,linked_bill_id)
+select x.id,t.user_id,t.household_id,t.budget_id,test.due()::text,x.amount,'Food','Groceries','manual',x.debt
+from public.transactions t cross join (values
+  ('manual-less',-27,null), ('manual-more',-110,null), ('manual-debt',-80,'debt-1')
+) x(id,amount,debt) where t.id='entry';
+set local role authenticated;
+select test.editor();
+select test.assign('hold-created','manual-less','manual',estimate=>27);
+select test.assign('hold-other','manual-more','manual',estimate=>110);
+select test.assign('hold-edited','manual-debt','manual',estimate=>80);
+set local role service_role;
+select test.service();
+select test.post('hold-created');
+select test.post('hold-other');
+select test.post('hold-edited');
+set local role authenticated;
+select test.editor();
+savepoint revised_manual;
+update public.transactions set amount=-30 where id='manual-less';
+select test.assert(not test.auto('hold-created'),'Manual estimate changes after assignment require review');
+rollback to revised_manual;
+select test.assert(not test.auto('hold-edited') and (select removed_at is null from public.transactions where id='manual-debt'),
+  'A different planned amount on a debt-linked manual transaction stays in review');
+select test.assert(test.auto('hold-created') and test.auto('hold-other'),
+  'A verified unchanged payment can replace a lower or higher ordinary manual estimate');
+select test.assert((select count(*)=2 from public.transactions where id in ('manual-less','manual-more') and removed_at is not null)
+  and (select amount=-30 and category='Food' and note='Groceries' and auto_matched from public.transactions where id='tx-hold-created')
+  and (select settlement='full' and planned_amount=27 from public.transaction_reconciliations where transaction_id='tx-hold-created')
+  and (select settlement='full' and planned_amount=110 from public.transaction_reconciliations where transaction_id='tx-hold-other'),
+  'Only actual posted amounts remain, using the notes, categories and saved manual estimates');
+select public.undo_manual_transaction_reconciliation('tx-hold-created');
+select test.assert(not test.auto('hold-created') and (select removed_at is null and amount=-27 from public.transactions where id='manual-less'),
+  'Undo restores the original estimate without reapplying the payment');
+rollback to variable_manual;
 
 -- Create Transaction writes the manual row and then routes it to a bank
 -- account inside one RPC. The saved intent must include that final routing.

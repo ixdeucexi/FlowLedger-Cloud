@@ -50,5 +50,11 @@ test("ordinary Activity still reads its ledger, builds income occurrences, and r
   }), []);
   assert.equal(incomeCalls, 25);
   assert.throws(() => execute("monthSummaryBasis", { matchingOnly: false, monthFilter: "2026-11", getRemainingDebtPlanForMonth: () => { throw new Error("Ordinary debt plan requested"); } }), /Ordinary debt plan requested/);
-  assert.equal(execute("activityReviewCount", { matchingOnly: false, transactions: [], localDay: "2026-11-16", buildReviewQueue: () => [row] }), 1);
+  const reviewContext = {
+    matchingOnly: false, transactions: [row], localDay: "2026-11-16", buildReviewQueue: () => [row],
+    autoMatchingTransactionIds: new Set<string>(),
+  };
+  assert.equal(execute("activityReviewCount", reviewContext), 1);
+  reviewContext.autoMatchingTransactionIds.add(row.id);
+  assert.equal(execute("activityReviewCount", reviewContext), 0);
 });

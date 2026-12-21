@@ -45,6 +45,7 @@ export type DesktopActivityRow = {
   editable: boolean;
   pending?: boolean;
   awaitingApproval?: boolean;
+  autoMatching?: boolean;
   autoMatched?: boolean;
   countsInCashFlow: boolean;
   detail?: string;
@@ -614,7 +615,7 @@ export function DesktopActivityPage({
                     <Pressable
                       key={row.id}
                       {...ledgerRowProps}
-                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}`}
+                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.autoMatching ? ", matching" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
@@ -681,7 +682,7 @@ export function DesktopActivityPage({
                       <View style={styles.colType}>
                         <StatusBadge
                           label={
-                            row.pending ? "Pending" : row.awaitingApproval ? "To approve"
+                            row.pending ? "Pending" : row.autoMatching ? "Matching…" : row.awaitingApproval ? "To approve"
                               : row.autoMatched ? "Auto-matched" : sourceLabel(row.source)
                           }
                           tone={

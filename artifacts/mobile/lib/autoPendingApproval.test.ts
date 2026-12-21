@@ -93,6 +93,23 @@ test("same verified debit, paid from the right account, keeps the exact saved in
   }] });
 });
 
+test("exact bank postings keep the saved bill estimate even when the charge is below or above it", () => {
+  for (const amount of [42.18, 48.19]) {
+    const saved = { ...link, pending_amount: amount, posted_amount: amount };
+    const payment = { ...posted, amount: -amount };
+    const input = fixture({ pendingPlanMatches: [saved], transactions: [payment] });
+    check(input, link.planned_amount);
+    // A changed estimate still requires review, even if it now equals the charge.
+    check(fixture({ pendingPlanMatches: [saved], transactions: [payment], bills: [{ ...bill, amount }] }));
+    // A one-cent bank correction must never be mistaken for the saved amount.
+    const corrected = Math.round(amount * 100 + 1) / 100;
+    check(fixture({
+      pendingPlanMatches: [{ ...saved, posted_amount: corrected }],
+      transactions: [{ ...payment, amount: -corrected }],
+    }));
+  }
+});
+
 test("moved, renamed, paid, changed, cross-month or partly settled bill stays in review", () => {
   for (const patch of [
     { amount: 45.14 }, { amount: 45.16 }, { name: "Changed" }, { due_day: 20 }, { funding_account_ref: "missing" },
@@ -113,6 +130,12 @@ test("moved, renamed, paid, changed, cross-month or partly settled bill stays in
 test("active debt works, paused or repaid debt needs review", () => {
   const debt = { ...bill, is_debt: true, balance: 300 };
   check(fixture({ bills: [debt] }), 45.15);
+  const extra = {
+    pendingPlanMatches: [{ ...link, pending_amount: 60.15, posted_amount: 60.15 }],
+    transactions: [{ ...posted, amount: -60.15 }],
+  };
+  check(fixture({ ...extra, bills: [debt] }), 45.15);
+  check(fixture({ ...extra, bills: [{ ...debt, balance: 60.14 }] }));
   check(fixture({ bills: [{ ...debt, balance: 0 }] }));
   check(fixture({ bills: [{ ...debt, balance: 45.14 }] }));
   check(fixture({ bills: [{ ...debt, debt_payment_pauses: [{
@@ -146,6 +169,21 @@ test("the selected manual entry can clear next month only when unchanged and sti
   ]) check({ ...input, transactions: [{ ...manual, ...patch }, bank] });
 });
 
+test("an exact posting can replace a saved manual estimate while a debt payment still has to agree", () => {
+  const manual: Transaction = { id: "entry", amount: -50, category: "Other", note: "Purchase", source: "manual", date };
+  const saved: PendingPlanMatch = { ...link, target_type: "manual", target_id: manual.id, target_name: manual.note, planned_amount: 50 };
+  const input = fixture({ pendingPlanMatches: [saved], transactions: [manual, posted], bills: [{ ...bill, is_debt: true, balance: 300 }] });
+  check(input, 50);
+  check({ ...input, transactions: [manual, { ...posted, date: "2027-02-02" }] }, 50);
+  check({ ...input, transactions: [{ ...manual, amount: posted.amount }, posted] });
+  check({ ...input, pendingPlanMatches: [{ ...saved, posted_amount: 45.16 }], transactions: [manual, { ...posted, amount: -45.16 }] });
+  for (const patch of [{ linked_bill_id: bill.id }, { debt_applied_bill_id: bill.id }, { debt_applied_amount: 50 }]) {
+    check({ ...input, transactions: [{ ...manual, ...patch }, posted] });
+  }
+  const debtPayment = { ...manual, linked_bill_id: bill.id, debt_applied_bill_id: bill.id, debt_applied_amount: 50 };
+  check({ ...input, pendingPlanMatches: [{ ...saved, pending_amount: 50, posted_amount: 50 }], transactions: [debtPayment, { ...posted, amount: -50 }] }, 50);
+});
+
 test("bucket assignment allows the reserved purchase, protects other holds and never splits", () => {
   const goal: Goal = { id: "bucket", name: "Food", goal_type: "planned_expense", target_amount: 100.15,
     current_amount: 20, target_date: "2027-01-31", created_at: date };
@@ -166,7 +204,18 @@ test("bucket assignment allows the reserved purchase, protects other holds and n
   const second = { ...posted, id: "posted2", plaid_transaction_id: "final2", amount: -35 };
   const next: PendingPlanMatch = { ...another, status: "ready_review", posted_transaction_id: second.id, posted_amount: 35,
     posted_plaid_transaction_id: second.plaid_transaction_id };
-  check({ ...input, pendingPlanMatches: [saved, next], transactions: [posted, second], pendingBankTransactions: [] }, 80.15);
+  const postedBoth = { ...input, pendingPlanMatches: [saved, next], transactions: [posted, second], pendingBankTransactions: [] };
+  check(postedBoth, 80.15);
+  // After a lost response the earlier purchase must still be reserved, but
+  // must not block a separate eligible charge when the plan reloads.
+  const retry = { ...postedBoth, attemptedIds: new Set([saved.id]) };
+  const work = autoPendingApprovals(retry);
+  assert.equal(work.length, 1);
+  assert.equal(work[0].link, next);
+  assert.equal(work[0].plannedAmount, 80.15);
+  assert.equal(work[0].eligible, true);
+  assert.equal(autoPendingApprovals({ ...retry, goals: [{ ...goal, current_amount: 20.01 }] })[0].eligible, false);
+  assert.deepEqual(autoPendingApprovals({ ...postedBoth, attemptedIds: new Set([saved.id, next.id]) }), []);
   check({ ...input, pendingPlanMatches: [next], transactions: [second], pendingBankTransactions: [],
     goals: [{ ...goal, current_amount: 65.15 }] }, 35);
 });

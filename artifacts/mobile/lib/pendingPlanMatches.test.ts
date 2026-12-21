@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { livePendingMatches, submitPendingApprovals } from "./autoApprovalRunner";
+import { livePendingMatches, matchingPostedIds, submitPendingApprovals } from "./autoApprovalRunner";
 import { normalizePendingPlanMatchRow } from "./financialProjectionInput";
 import {
   activePendingPlanMatches,
@@ -250,6 +250,21 @@ test("only an authoritative read for the assigning editor and budget may request
     { auto_approval_ready: "false" }, { household_id: "other" }, { budget_id: "other" }, { target_type: "other" },
   ]) {
     assert.equal(livePendingMatches([{ ...row, ...change }], "editor", approvalScope)[0].auto_approval_ready, undefined);
+  }
+});
+
+test("only the assigning editor sees matching in progress on an exact, unclaimed live posting", () => {
+  const raw = { ...postedMatch, household_id: "house", budget_id: "budget" };
+  const live = livePendingMatches([raw], "editor", approvalScope);
+  assert.deepEqual([...matchingPostedIds(live, "editor")], ["posted"]);
+  assert.equal(matchingPostedIds(live, "another").size, 0);
+  assert.equal(matchingPostedIds(live.map(normalizePendingPlanMatchRow), "editor").size, 0);
+  const [retrieved] = livePendingMatches([raw], "editor", approvalScope, new Set([raw.id]));
+  assert.equal(retrieved.auto_approval_ready, undefined);
+  assert.equal(retrieved.status, "ready_review");
+  for (const change of [{ posted_amount: 99.99 }, { pending_amount: 100.01 }, { auto_approval_ready: false },
+    { posted_transaction_id: undefined }, { status: "completed" as const }]) {
+    assert.equal(matchingPostedIds([{ ...postedMatch, ...change }], "editor").size, 0);
   }
 });
 

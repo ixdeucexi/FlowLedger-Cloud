@@ -25,7 +25,7 @@ const money = (value: number) => Math.abs(value).toLocaleString("en-US", { style
 const types = { bill: "Bill", debt: "Debt payment", manual: "Manual transaction", bucket: "Spending bucket" };
 const icons = { bill: "file-text", debt: "credit-card", manual: "edit-3", bucket: "archive" } as const;
 
-/** A saved choice is distinct from a suggested match. Only an explicit action can settle it. */
+/** Review changes or a saved match that could not be verified automatically. */
 export function PostedApprovalCard({
   title, type, bucketId, pendingAmount, postedAmount, dateLabel, note, available, canEdit,
   approving, actionLabel = "Approve match", onApprove, onChange,

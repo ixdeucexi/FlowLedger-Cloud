@@ -192,6 +192,7 @@ interface ActivityItem {
   accountUnavailable?: boolean;
   pendingMatchLabel?: string;
   awaitingApproval?: boolean;
+  autoMatching?: boolean;
   autoMatched?: boolean;
   logoRef?: string | null;
   debtName?: string;
@@ -425,6 +426,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     transactions,
     pendingBankTransactions,
     pendingPlanMatches,
+    autoMatchingTransactionIds,
     addTransaction,
     updateTransaction,
     deleteTransaction,
@@ -631,6 +633,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const approvingMatch = useRef(false);
   const savedMatch = useMemo(() => postedPendingApproval(matchTx, pendingPlanMatches, forecastAccounts),
     [matchTx, pendingPlanMatches, forecastAccounts]);
+  const matchingAutomatically = !!matchTx && !!autoMatchingTransactionIds?.has(matchTx.id);
   const approval = changingMatch ? undefined : savedMatch;
   useEffect(() => { setChangingMatch(false); }, [matchTx?.amount, matchTx?.date, savedMatch?.id, savedMatch?.updated_at]);
   const [showOtherMatchAccounts, setShowOtherMatchAccounts] = useState(false);
@@ -780,9 +783,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     ? pendingBudgetMatchingRows(pendingBankTransactions, { month: matchingMonth, year: matchingYear }, accountFilter,
       row => transactionForecastAccountRef({ source: "plaid", plaid_account_id: row.plaid_account_id }, forecastAccounts)) : [],
   [accountFilter, forecastAccounts, matchingMonth, matchingOnly, matchingReady, matchingYear, pendingBankTransactions]);
-  const inlinePostedRows = useMemo(() => matchingOnly && matchingReady
+  const inlinePostedQueue = useMemo(() => matchingOnly && matchingReady
     ? postedBudgetMatchingRows(transactions, { month: matchingMonth, year: matchingYear }, accountFilter, resolveTransactionAccountRef) : [],
   [accountFilter, matchingMonth, matchingOnly, matchingReady, matchingYear, resolveTransactionAccountRef, transactions]);
+  const inlinePostedRows = useMemo(() => inlinePostedQueue.filter(row => !autoMatchingTransactionIds?.has(row.id)),
+    [inlinePostedQueue, autoMatchingTransactionIds]);
   // Zero Budget replaces the ordinary Activity feed. Keep completed matches
   // reachable here without adding them to the count of payments needing review.
   const inlineAutoMatches = useMemo(() => {
@@ -998,7 +1003,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         editable: true,
         rawTx: tx,
         autoMatched: isAutoMatched(tx),
-        awaitingApproval: linkedIds.has(tx.id) && !!postedPendingApproval(tx, livePendingMatches, forecastAccounts),
+        autoMatching: autoMatchingTransactionIds?.has(tx.id),
+        awaitingApproval: !autoMatchingTransactionIds?.has(tx.id) && linkedIds.has(tx.id) && !!postedPendingApproval(tx, livePendingMatches, forecastAccounts),
         logoRef: matchedBill?.merchant_logo_ref ?? (selectedDebt
           ? activityBills.get(selectedDebt.id)?.merchant_logo_ref : null),
         debtName: selectedDebt?.name,
@@ -1153,6 +1159,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     matchingOnly,
     localDay,
     activityTransactions,
+    autoMatchingTransactionIds,
     pendingBankTransactions,
     pendingPlanMatches,
     overrides,
@@ -1357,8 +1364,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   }, [activityAccountLabel, filtered, runningBalanceById]);
 
   const activityReviewCount = useMemo(
-    () => matchingOnly ? 0 : buildReviewQueue(transactions, localDay).length,
-    [matchingOnly, transactions, localDay],
+    () => matchingOnly ? 0 : buildReviewQueue(transactions, localDay)
+      .filter(row => !autoMatchingTransactionIds?.has(row.id)).length,
+    [matchingOnly, transactions, localDay, autoMatchingTransactionIds],
   );
   const unmatchedPendingActivity = useMemo(
     () => matchingOnly ? [] :
@@ -1974,7 +1982,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const approvalDelta = (approvalOption?.plannedAmount ?? 0) - approvalActual;
   const approvalAccount = approval ? matchingTargetAccount(approval.target_type, approval.target_id) : null;
   const approvalOtherAccount = approvalAccount?.ref && approvalAccount.ref !== matchedSourceAccountRef;
-  const approvalEnabled = matchingReady && canEditHousehold && !isFeatureLocked("transaction_matching");
+  const approvalEnabled = !matchingAutomatically && matchingReady && canEditHousehold && !isFeatureLocked("transaction_matching");
   const approvalScope = JSON.stringify([matchTargetScope, approval?.id, approval?.updated_at, approval?.target_id,
     approval?.occurrence_date, approvalOption?.plannedAmount, matchTx?.amount, matchTx?.date, approvalEnabled, showOtherMatchAccounts]);
   const liveApproval = useRef(approvalScope);
@@ -3696,6 +3704,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             };
           }) : []}
           postedCount={inlinePostedRows.length}
+          matchingCount={inlinePostedQueue.length - inlinePostedRows.length}
           onAssignBucket={id => {
             if (!matchingReady || !inlinePendingRows.some(row => row.plaid_transaction_id === id)) return;
             openPendingBucket(id);
@@ -3732,6 +3741,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             editable: item.editable,
             pending: item.pending,
             awaitingApproval: item.awaitingApproval,
+            autoMatching: item.autoMatching,
             autoMatched: item.autoMatched,
             detail: item.detail,
             note: item.rawTx?.note,
@@ -3873,6 +3883,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 : isExpense
                   ? "Match pending"
                   : "Deposit pending"
+              : item.autoMatching ? "Matching…"
               : item.awaitingApproval
                 ? "Awaiting approval"
               : item.autoMatched
@@ -4376,7 +4387,11 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               </Pressable>
             </View>
 
-            {matchedTargetName ? (
+            {matchingAutomatically ? (
+              <Text accessibilityLiveRegion="polite" style={[styles.matchIntro, { color: c.mutedForeground }]}>
+                Matching this payment to your pending choice…
+              </Text>
+            ) : matchedTargetName ? (
               <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={styles.matchBody} showsVerticalScrollIndicator={isDesktop}>
                 <View
                   style={[
@@ -4655,7 +4670,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               </>
             )}
 
-            {!approval && matchingBankActivity &&
+            {!matchingAutomatically && !approval && matchingBankActivity &&
             !matchedTargetName &&
             matchTx?.amount < 0 &&
             matchTx.review_status === "needs_review" ? (
@@ -4710,7 +4725,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               </Pressable>
             ) : null}
 
-            {!approval && matchingBankActivity && !matchedTargetName ? (
+            {!matchingAutomatically && !approval && matchingBankActivity && !matchedTargetName ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Save this as a one-time charge"
@@ -4751,7 +4766,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               </Pressable>
             ) : null}
 
-            {!approval && canEditHousehold && !matchingOnly ? <Pressable
+            {!matchingAutomatically && !approval && canEditHousehold && !matchingOnly ? <Pressable
               accessibilityRole="button"
               accessibilityLabel={
                 matchingBankActivity

@@ -132,7 +132,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   const { user } = useAuth();
   const handledCloseRequestRef = useRef<string | null>(null);
   const {
-    activeHousehold, startupCoreReady, accountForecastReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions,
+    activeHousehold, startupCoreReady, accountForecastReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions, autoMatchingTransactionIds,
     getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride, getDailyBalances,
     createSpendingBucketForTransaction, addGoal, updateGoal, deleteGoal, closeSpendingBucket, closeSpendingBucketAndRouteRemainder, reopenSpendingBucket,
     archiveSpendingBucket, restoreArchivedSpendingBucket,
@@ -165,10 +165,12 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   const [showOtherAccounts, setShowOtherAccounts] = useState(false);
   useEffect(() => { setReviewAccountRef(null); setShowOtherAccounts(false); }, [bucketMutationScope]);
   const [reviewFilter, setReviewFilter] = useState<"all" | "expense" | "income">(initialFilter);
-  const queue = useMemo(() => prioritizeReviewTransaction(fullQueue.filter(transaction =>
+  const filteredQueue = useMemo(() => prioritizeReviewTransaction(fullQueue.filter(transaction =>
     (!reviewAccountRef || resolveTransactionAccountRef(transaction) === reviewAccountRef)
     && (reviewFilter === "all" || (reviewFilter === "income" ? transaction.amount > 0 : transaction.amount < 0))
   ), focusTransactionId), [focusTransactionId, fullQueue, reviewFilter, reviewAccountRef, resolveTransactionAccountRef]);
+  const queue = useMemo(() => filteredQueue.filter(row => !autoMatchingTransactionIds?.has(row.id)),
+    [filteredQueue, autoMatchingTransactionIds]);
   const [saving, setSaving] = useState(false);
   const [varianceChoice, setVariance] = useState<VarianceChoice | null>(null);
   const [splitCategory, setSplitCategory] = useState<string | null>(null);
@@ -1275,6 +1277,12 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
           <Pressable accessibilityRole="button" accessibilityLabel="Review skipped transactions" onPress={() => setSkippedIds([])} style={[styles.primaryButton, styles.reviewSkippedButton, { backgroundColor: c.primary }]}>
             <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>Review skipped items</Text>
           </Pressable>
+        </View>
+      ) : !current && filteredQueue.length > queue.length ? (
+        <View style={[styles.emptyCard, { backgroundColor: c.card, borderColor: c.border }]}>
+          <Feather name="refresh-cw" size={24} color={c.primary} />
+          <Text accessibilityLiveRegion="polite" style={[styles.emptyTitle, { color: c.foreground }]}>Matching…</Text>
+          <Text style={[styles.emptyText, { color: c.mutedForeground }]}>Checking your saved pending payment.</Text>
         </View>
       ) : !current ? (
         <View style={[styles.emptyCard, { backgroundColor: c.card, borderColor: c.success + "44" }]}>

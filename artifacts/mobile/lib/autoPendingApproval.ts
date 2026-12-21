@@ -13,6 +13,7 @@ import { bucketAvailability, bucketReservations, isEligibleSpendingBucketMatch, 
 
 interface ApprovalInput {
   userId: string;
+  attemptedIds?: ReadonlySet<string>;
   pendingPlanMatches: PendingPlanMatch[];
   transactions: Transaction[];
   pendingBankTransactions: readonly PendingBankTransaction[];
@@ -72,8 +73,10 @@ function billAmount(
     input.getBillOccurrencesInMonth, input.getBillOccurrenceAmount,
     (item, day) => allocations.get(occurrenceKey(item.id, day)), link, input.getOverride,
   );
+  // The bank's pending and posted amounts must agree. The saved bill estimate
+  // is a separate check so a partial payment still leaves the remainder due.
   return candidate?.occurrenceDates.length === 1 && candidate.occurrenceDates[0] === date
-    && candidate.plannedAmount === link.planned_amount && candidate.plannedAmount === link.pending_amount
+    && candidate.plannedAmount === link.planned_amount
     ? candidate.plannedAmount : null;
 }
 
@@ -91,9 +94,12 @@ function manualAmount(
   const [candidate] = manualActivityMatchCandidates(
     [manual, posted], posted.date, posted.id, input.bills, false, input.pendingPlanMatches,
   );
-  return candidate?.billId === link.target_id
-    && candidate.plannedAmount === link.planned_amount && candidate.plannedAmount === link.pending_amount
-    ? candidate.plannedAmount : null;
+  if (candidate?.billId !== link.target_id || candidate.plannedAmount !== link.planned_amount) return null;
+  // Only replace a debt payment automatically if the bank charge also agrees
+  // with the original entry. A different amount may affect its principal.
+  const debtLinked = manual.linked_bill_id != null || manual.debt_applied_bill_id != null
+    || (manual.debt_applied_amount ?? 0) !== 0;
+  return debtLinked && candidate.plannedAmount !== link.pending_amount ? null : candidate.plannedAmount;
 }
 
 /** Only the member who assigned the pending payment can consume its one-shot
@@ -105,6 +111,9 @@ export function autoPendingApprovals(input: ApprovalInput): Approval[] {
   const buckets = new Set<string>();
   const ready = matches.filter(link => {
     if (link.status !== "ready_review" || link.auto_approval_ready !== true || link.auto_approval_user_id !== userId) return false;
+    // An attempted charge still reserves funds and counts in duplicate checks.
+    // It must not take the next approval slot if its response was lost.
+    if (input.attemptedIds?.has(link.id)) return false;
     // Recheck the next charge against the refreshed balance after the first RPC.
     if (link.target_type === "bucket") {
       if (buckets.has(link.target_id)) return false;

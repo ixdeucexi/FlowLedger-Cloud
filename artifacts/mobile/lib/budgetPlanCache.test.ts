@@ -165,7 +165,7 @@ test("startup hydrates an exact cached plan before awaiting the financial core",
   assert.match(auth, /await clearBudgetPlanCachesForUser\(signedOutUserId\)/);
 });
 
-function hydrateActualCallback(cache: BudgetPlanCacheRecord, actor = cache.userId, household = cache.household, options: { intents?: import("./householdNames").HouseholdNicknameIntent[]; known?: typeof cache.households } = {}) {
+function hydrateActualCallback(cache: BudgetPlanCacheRecord, actor = cache.userId, household = cache.household, options: { intents?: import("./householdNames").HouseholdNicknameIntent[]; known?: typeof cache.households; approvalStage?: 'writing' | 'refreshing' } = {}) {
   const source = readFileSync("context/BudgetContext.tsx", "utf8");
   const ast = ts.createSourceFile("BudgetContext.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callback: ts.Expression | undefined;
@@ -192,6 +192,9 @@ function hydrateActualCallback(cache: BudgetPlanCacheRecord, actor = cache.userI
     DEFAULT_SETTINGS: {}, canonicalDebtPaymentMethod: (value: unknown) => value,
     reorderDebtPriorities: (rows: unknown[]) => rows, normalizeDailyCheckingCloseRows: (rows: unknown[]) => rows,
     reuseStructurallyEqualFinancialValue: (_previous: unknown, next: unknown) => next, isValidExtraPaymentPlan: () => true,
+    financialScopeGenerationRef: { current: 1 },
+    autoApprovalInFlight: { current: new Set(options.approvalStage === "writing" ? [1] : []) },
+    approvalReloadAfter: { current: options.approvalStage === "refreshing" ? 42 : null },
     financialDataUserIdRef: { current: actor }, planCacheHydrationWriteSkipRef: { current: null },
     householdsRef: { current: options.known ?? [] }, overridesRef: { current: [] }, billDateMovesRef: { current: [] },
     accountsRef: { current: [] }, authoritativeAccountsByIdRef: { current: new Map() },
@@ -215,6 +218,15 @@ function hydrateActualCallback(cache: BudgetPlanCacheRecord, actor = cache.userI
   const hydrate = new Function("dependencies", `with (dependencies) { return (${expression}); }`)(dependencies);
   return { result: hydrate(cache, household), state, dependencies };
 }
+
+test("cache cannot restore a pending approval action during the write or the following live refresh", () => {
+  const cached = record();
+  for (const approvalStage of ["writing", "refreshing"] as const) {
+    const hydrated = hydrateActualCallback(cached, cached.userId, cached.household, { approvalStage });
+    assert.equal(hydrated.result, false);
+    assert.deepEqual(hydrated.state.calls, []);
+  }
+});
 
 test("actual cache hydration rebuilds old inferred holds without advancing financial freshness", () => {
   for (const scenario of [

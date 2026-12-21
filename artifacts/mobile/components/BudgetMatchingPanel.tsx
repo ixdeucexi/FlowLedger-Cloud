@@ -16,6 +16,7 @@ type Props = {
   pending: PendingRow[];
   pendingCount: number;
   postedCount: number;
+  matchingCount?: number;
   autoMatchedCount: number;
   ready: boolean;
   canEdit: boolean;
@@ -29,13 +30,13 @@ type Props = {
 /** The disclosure and its tabs never navigate away from the monthly draft. */
 export function BudgetMatchingPanel({
   expanded, onToggle, accountLabel, tab, onTabChange, pending, pendingCount, postedCount,
-  autoMatchedCount, ready, canEdit, canAssignBucket, onOpenPending, onAssignBucket, accountPicker, children,
+  autoMatchedCount, matchingCount = 0, ready, canEdit, canAssignBucket, onOpenPending, onAssignBucket, accountPicker, children,
 }: Props) {
   const c = useColors();
   const teal = c.isDark ? "#54d7c1" : "#006e61";
   const summary = !ready ? "Loading activity…"
     : pendingCount || postedCount ? `${pendingCount} pending · ${postedCount} to review`
-      : "Nothing to review";
+      : matchingCount ? "Matching…" : "Nothing to review";
   const matched = ready && autoMatchedCount > 0 ? `${autoMatchedCount} auto-matched` : "";
   return (
     <View style={[styles.panel, { borderColor: c.border, backgroundColor: c.card }]}>
