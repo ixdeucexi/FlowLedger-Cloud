@@ -112,7 +112,9 @@ export function BudgetEditor({
           </Text>
         ) : (
           <Text style={[s.hint, { color: c.mutedForeground }]}>
-            {billTotal > 0
+            {row.snowballReserve
+              ? `Leave blank to use ${money(billTotal)}. Your snowball payment stays scheduled if you change this budget.`
+              : billTotal > 0
               ? `Leave blank to use ${money(billTotal)} in planned bills. Enter 0 to budget nothing.`
               : "Leave blank to follow planned bills. Enter 0 for no budget."}
           </Text>

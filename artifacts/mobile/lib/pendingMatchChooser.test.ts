@@ -462,7 +462,7 @@ test("Activity undo sends all three auto-match types back through reconciliation
     const events: string[] = [];
     const undo = (overrides = {}) => extract("handleUnmatchBill", "openExtraPaymentEditor", {
       matchTx: { id: "posted", review_status: "matched", review_resolution, auto_matched: true },
-      savingMatch: false,
+      savingMatch: false, protectsRollover: false,
       setSavingMatch: (value: boolean) => events.push(value ? "start" : "finish"),
       removeReviewSurplusFunding: async (id: string) => events.push("surplus " + id),
       undoTransactionReconciliation: async (id: string) => events.push("undo " + id),
@@ -472,6 +472,7 @@ test("Activity undo sends all three auto-match types back through reconciliation
     });
     await undo({ canEditHousehold: false })();
     await undo({ savingMatch: true })();
+    await undo({ protectsRollover: true })();
     await undo({ matchTx: null })();
     assert.deepEqual(events, []);
     await undo()();

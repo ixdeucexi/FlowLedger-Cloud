@@ -1,4 +1,13 @@
+export interface CategorySnowballReserve {
+  billId: string;
+  category: string;
+  amount: number;
+  charged: number;
+}
+
 export interface CategoryPlanBill {
+  id?: string;
+  frequency?: string;
   category: string;
   amount: number;
   is_debt?: boolean;
@@ -15,6 +24,7 @@ export interface CategoryBudgetLimit {
 }
 
 export interface CategoryPlanRow {
+  snowballReserve?: number;
   category: string;
   budgeted: number;
   spent: number;
@@ -71,7 +81,7 @@ export function applyCategoryBudgetMove(
     && Number.isSafeInteger(Math.round(value * 100)) && Math.round(value * 100) / 100 === value)) return { ...currentBudgets };
   const fromCents = nonnegativeCents(fromBudget);
   const toCents = nonnegativeCents(toBudget);
-  if (transferCents > fromCents - nonnegativeCents(fromRow.spent)
+  if (transferCents > fromCents - nonnegativeCents(fromRow.spent) - nonnegativeCents(fromRow.snowballReserve ?? 0)
     || !Number.isSafeInteger(toCents + transferCents)) return { ...currentBudgets };
 
   return {
@@ -100,6 +110,7 @@ export function buildCategoryPlan(
   bills: CategoryPlanBill[],
   transactions: CategoryPlanTransaction[],
   budgets: CategoryBudgetLimit[] = [],
+  reserves: readonly CategorySnowballReserve[] = [],
 ): CategoryPlanRow[] {
   const explicitCategories = new Set((categories.length ? categories : ["Other"]).map(category => category || "Other"));
   const names = new Set(explicitCategories);
@@ -109,22 +120,36 @@ export function buildCategoryPlan(
   const budgetByCategory = new Map(budgets.map(budget => [budget.category || "Other", Math.max(0, Number(budget.amount) || 0)]));
 
   const rows = Array.from(names).map(category => {
+    const holds = reserves.filter(hold => hold.category === category);
     const billBudget = bills
       .filter(bill => (bill.category || "Other") === category)
-      .reduce((sum, bill) => sum + Math.max(0, Number(bill.amount) || 0), 0);
+      .reduce((sum, bill) => {
+        const amount = Math.max(0, Number(bill.amount) || 0);
+        // Monthly settlement may have replaced the estimate with the actual
+        // charge. Keep just the routed share assigned until payment or release.
+        const restored = bill.frequency === "monthly" && holds.find(hold => hold.billId === bill.id
+          && nonnegativeCents(hold.charged) === nonnegativeCents(amount));
+        return sum + amount + (restored ? restored.amount : 0);
+      }, 0);
     const baseBudget = budgetByCategory.has(category) ? budgetByCategory.get(category)! : billBudget;
     const budgeted = Math.max(0, roundCurrency(baseBudget));
     const spent = transactions
       .filter(transaction => (transaction.category || "Other") === category && transaction.amount < 0)
       .reduce((sum, transaction) => sum + nonnegativeCents(Math.abs(Number(transaction.amount))), 0) / 100;
     const percentUsed = budgeted > 0 ? Math.round((spent / budgeted) * 100) : spent > 0 ? 100 : 0;
-    const remaining = roundCurrency(budgeted - spent);
+    // Only protect funds actually left in this category. Spending and the
+    // original assignment stay intact, including explicit budget overrides.
+    const unused = roundCurrency(budgeted - spent);
+    const held = holds.reduce((sum, hold) => sum + nonnegativeCents(hold.amount), 0) / 100;
+    const snowballReserve = Math.min(Math.max(0, unused), held);
+    const remaining = roundCurrency(unused - snowballReserve);
     return {
       category,
       budgeted,
       spent,
       remaining,
       percentUsed,
+      ...(snowballReserve > 0 ? { snowballReserve } : {}),
       status: remaining < -0.005 ? "over" : percentUsed >= 85 ? "watch" : "available",
     } satisfies CategoryPlanRow;
   });

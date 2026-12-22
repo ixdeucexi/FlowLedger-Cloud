@@ -1,7 +1,12 @@
 import { buildPaycheckPlan, makeDateKey, type PaycheckPlanResult } from "./paycheckPlanning";
+import type { ExtraPayment } from "./financialProjectionTypes";
+import { billSavingsReserves, savedForLaterPayments } from "./billSavingsReserves";
+import type { ReviewTransactionLike } from "./reviewCenter";
 import type { FinancialEvent } from "./forecast";
 
 export interface PaydayReviewSource {
+  extraPayments?: ExtraPayment[];
+  transactions?: ReviewTransactionLike[];
   getDailyBalances: (month: number, year: number) => Array<{ day: number; balance: number; projectionEvents?: FinancialEvent[] }>;
 }
 export type PaydayReviewPlan = PaycheckPlanResult & { forecastComplete: boolean };
@@ -12,13 +17,14 @@ export function buildPaydayReviewPlan(source: PaydayReviewSource, now: Date, hor
   const bills: Parameters<typeof buildPaycheckPlan>[1] = [];
   const balances: Parameters<typeof buildPaycheckPlan>[2] = [];
   const eventCoverage = new Set<string>();
+  const reserves = billSavingsReserves(source.extraPayments, source.transactions);
   const horizon = Math.max(2, Math.min(horizonMonths, 6));
   for (let i = 0; i < horizon; i += 1) {
     const date = new Date(now.getFullYear(), now.getMonth() + i, 1);
     const month = date.getMonth(), year = date.getFullYear();
     source.getDailyBalances(month, year).forEach(day => {
       const dayDate = makeDateKey(year, month, day.day);
-      balances.push({ date: dayDate, balance: day.balance });
+      balances.push({ date: dayDate, balance: day.balance, reservedForSnowball: savedForLaterPayments(reserves, dayDate) });
       if (day.projectionEvents && day.projectionEvents.every(event => Number.isFinite(event.amount))) eventCoverage.add(dayDate);
       // These are the cash-impact events used for this exact forecast balance,
       // after matching, occurrence overrides, debt settlement and deduplication.
@@ -49,7 +55,9 @@ export function paydayReviewMessage(plan: PaycheckPlanResult & { forecastComplet
   const paragraphs = [
     `Here's your payday review. Your next expected paycheck is ${money(plan.nextPaycheck.amount)} from ${plan.nextPaycheck.name} on ${dateLabel(plan.nextPaycheck.date)}.`,
     `Before then, ${money(plan.billsTotal)} is still planned for bills and debt payments. Your tightest forecast point is ${money(plan.lowestBalance)} on ${dateLabel(plan.lowestBalanceDate)}.`,
-    `I'm protecting your ${money(safetyFloor)} safety cushion. That leaves ${money(plan.safeToSpend)} of projected room to spend before payday—not extra money on top of your current balance.`,
+    plan.reservedForSnowball
+      ? `I'm protecting your ${money(safetyFloor)} safety cushion and ${money(plan.reservedForSnowball)} in bill savings for your debt snowball. That leaves ${money(plan.safeToSpend)} to spend before payday.`
+      : `I'm protecting your ${money(safetyFloor)} safety cushion. That leaves ${money(plan.safeToSpend)} of projected room to spend before payday—not extra money on top of your current balance.`,
   ];
   if (plan.lowestBalance < safetyFloor) paragraphs.push(`Your forecast falls ${money(safetyFloor - plan.lowestBalance)} below that cushion on ${dateLabel(plan.lowestBalanceDate)}. Hold off on extra debt payments or purchases and review what can be reduced or rescheduled.`);
   else paragraphs.push(plan.safeToSpend < 100 ? "Your room is tight. Keep the remaining money available for essentials until payday." : "Keep your bill money and cushion untouched, and stay within that spending room until payday.");

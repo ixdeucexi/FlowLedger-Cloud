@@ -130,6 +130,7 @@ select test.assert(not exists (select 1 from private.pending_auto_intents i join
   on l.id=i.match_id where l.target_type='bill' and l.planned_amount <> l.pending_amount),
   'Old policy did not capture holds for variable bills');
 \ir ../../../supabase/migrations/20261221210258_exact_pending_post_auto_approval.sql
+\ir ../../../supabase/migrations/20261222022744_auto_bill_savings.sql
 select test.assert((select count(*)=1 and bool_and(l.pending_plaid_transaction_id='hold-under' and i.actor_id=l.created_by)
   from private.pending_auto_intents i join public.pending_plan_matches l on i.match_id=l.id
   where l.target_type='bill' and l.planned_amount <> l.pending_amount),
@@ -236,15 +237,115 @@ select test.assert(not test.auto('hold-under') and not test.auto('hold-above'),
 select test.assert(not test.auto('hold-capped') and not test.auto('hold-edited'),
   'Overpaying a debt and changing an estimate each require manual review');
 reset role;
-select test.assert((select matched_amount=90.26 and planned_amount=100 and settlement='partial'
+select test.assert((select matched_amount=90.26 and planned_amount=100 and settlement='full'
     from public.bill_transaction_matches where transaction_id='tx-hold-under')
   and (select matched_amount=115.78 and planned_amount=100 and settlement='full'
     from public.bill_transaction_matches where transaction_id='tx-hold-above')
-  and (select paid_amount=90.26 from public.monthly_overrides where bill_id='under-plan')
+  and (select paid_amount=90.26 and actual_amount=90.26 and custom_amount=90.26 from public.monthly_overrides where bill_id='under-plan')
   and (select paid_amount=115.78 from public.monthly_overrides where bill_id='above-plan')
   and (select count(*)=2 from public.transaction_reconciliations),
   'Bill settlement preserves the estimate and applies only the money actually debited');
+select test.assert((select count(*)=1 and bool_and(transaction_id='tx-hold-under' and amount=9.74
+    and status='pending' and routed_amount=0 and actor_id=auth.uid()) from private.auto_bill_savings)
+  and (select amount=100 from public.bills where id='under-plan'),
+  'Only the verified under-budget payment generates savings, leaving the next estimate intact');
+select test.assert(not has_function_privilege('anon','public.get_auto_bill_savings(uuid,uuid)','execute')
+  and not has_table_privilege('authenticated','private.auto_bill_savings','select,insert,update,delete'),
+  'No anonymous or direct ledger access');
+
+-- The base fixture includes only the forward bill RPC. Restore its
+-- companion here for actual Undo, then roll this fixture back with the bills.
+\ir ../../../supabase/migrations/20260715001742_bill_transaction_matching.sql
+revoke execute on function public.unmatch_transaction_from_bill(text) from authenticated;
+revoke insert, update, delete on public.bill_transaction_matches from authenticated;
+
+create function test.savings() returns jsonb language sql security invoker as $$
+  select public.get_auto_bill_savings('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1')
+$$;
+savepoint receipt;
+set local role authenticated;
+select test.assert(jsonb_array_length(test.savings())=1 and test.savings()->0 @>
+  '{"transaction_id":"tx-hold-under","status":"pending","amount":9.74,"is_actor":true}'::jsonb
+  and not (test.savings()->0 ? 'actor_id'), 'Only the assigning editor owns this savings decision');
+select test.assert(public.get_auto_bill_savings('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1')='[]'::jsonb,'A different budget cannot see the notice');
+select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
+select test.assert(test.savings()->0->>'is_actor'='false','A household member can see the notice but does not own it');
+select set_config('request.jwt.claim.sub','44444444-4444-4444-8444-444444444444',true);
+select test.assert(test.savings()='[]'::jsonb,'Outsiders cannot read another household’s bill savings');
+select test.editor();
+select public.undo_transaction_reconciliation('tx-hold-under');
+select test.assert((select paid_amount=0 and actual_amount is null and custom_amount is null
+    from public.monthly_overrides where bill_id='under-plan'),
+  'Undo restores the pre-match month estimate when the automatic override is untouched');
+select test.assert(test.savings()='[]'::jsonb and not test.auto('hold-under'),
+  'Undo removes the pending notice and cannot automatically settle the same payment again');
+rollback to receipt;
+
+savepoint preserve_estimate;
+update public.monthly_overrides set custom_amount=101.25 where bill_id='under-plan';
+set local role authenticated;
+select public.undo_transaction_reconciliation('tx-hold-under');
+select test.assert((select custom_amount=101.25 from public.monthly_overrides where bill_id='under-plan'),
+  'Undo leaves a later estimate edit intact');
+rollback to preserve_estimate;
+
+\ir route.sql
 rollback to variable_bills;
+
+-- A debit can clear before a moved due date. Preserve a pre-existing
+-- monthly estimate and leave the recurring bill untouched.
+savepoint moved_bill;
+insert into public.bill_date_moves (id, household_id, budget_id, bill_id, from_date, to_date)
+select 'earlier', household_id, budget_id, id, test.due(), test.due()+4
+  from public.bills where id='under-plan';
+insert into public.monthly_overrides(id,user_id,bill_id,month,year,custom_amount,household_id,budget_id)
+select 'custom-estimate',user_id,id,extract(month from test.due())-1,extract(year from test.due()),114.70,
+  household_id,budget_id from public.bills where id='under-plan';
+set local role authenticated;
+select test.editor();
+select test.assign('hold-under','under-plan',due=>test.due()+4,estimate=>114.70);
+set local role service_role;
+select test.service();
+select test.post('hold-under');
+set local role authenticated;
+select test.editor();
+select test.assert(test.auto('hold-under'), 'A payment can clear before its moved due date');
+reset role;
+select test.assert((select amount=24.44 and prior_custom_amount=114.70 from private.auto_bill_savings
+    where transaction_id='tx-hold-under')
+  and (select settlement='full' and occurrence_date=test.due()+4 from public.bill_transaction_matches
+    where transaction_id='tx-hold-under')
+  and (select amount=100 from public.bills where id='under-plan')
+  and not exists (select 1 from public.extra_payments),
+  'Only the actual difference is saved for this moved occurrence, without a duplicate payment');
+\ir ../../../supabase/migrations/20260715001742_bill_transaction_matching.sql
+set local role authenticated;
+select public.undo_transaction_reconciliation('tx-hold-under');
+select test.assert((select custom_amount=114.70 from public.monthly_overrides where id='custom-estimate'),
+  'Undo restores a pre-existing monthly estimate');
+rollback to moved_bill;
+
+-- A smaller debt installment still leaves principal due. Unlike an
+-- ordinary variable bill, its shortfall must never fund another debt.
+savepoint under_debt;
+update public.bills set is_debt=true,balance=900 where id='under-plan';
+set local role authenticated;
+select test.editor();
+select test.assign('hold-under','under-plan',estimate=>100);
+set local role service_role;
+select test.service();
+select test.post('hold-under');
+set local role authenticated;
+select test.editor();
+select test.assert(test.auto('hold-under'),'The exact smaller debt installment posts once');
+reset role;
+select test.assert((select settlement='partial' and matched_amount=90.26
+    from public.bill_transaction_matches where transaction_id='tx-hold-under')
+  and not exists (select 1 from private.auto_bill_savings)
+  and not exists (select 1 from public.extra_payments),
+  'A debt shortfall cannot become bill savings or a new extra payment');
+rollback to under_debt;
 
 savepoint changed_then_restored;
 set local role service_role;

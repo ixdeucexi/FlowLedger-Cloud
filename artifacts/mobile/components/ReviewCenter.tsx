@@ -161,6 +161,8 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       : buildReviewQueue(transactions, localDay, focusTransactionId),
     [bucketsOnly, focusTransactionId, transactions, localDay, matchingPeriod?.month, matchingPeriod?.year, matchingAccountFilter, resolveTransactionAccountRef],
   );
+  const reviewCountsQueue = useMemo(() => autoMatchingTransactionIds?.size
+    ? fullQueue.filter(row => !autoMatchingTransactionIds.has(row.id)) : fullQueue, [fullQueue, autoMatchingTransactionIds]);
   const [reviewAccountRef, setReviewAccountRef] = useState<ForecastAccountRef | null>(null);
   const [showOtherAccounts, setShowOtherAccounts] = useState(false);
   useEffect(() => { setReviewAccountRef(null); setShowOtherAccounts(false); }, [bucketMutationScope]);
@@ -1062,8 +1064,8 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
         ] as const).map(([value, label]) => {
           const selected = reviewFilter === value;
           const count = value === "all"
-            ? fullQueue.length
-            : fullQueue.filter(transaction => value === "income" ? transaction.amount > 0 : transaction.amount < 0).length;
+            ? reviewCountsQueue.length
+            : reviewCountsQueue.filter(transaction => value === "income" ? transaction.amount > 0 : transaction.amount < 0).length;
           return (
             <Pressable
               key={value}

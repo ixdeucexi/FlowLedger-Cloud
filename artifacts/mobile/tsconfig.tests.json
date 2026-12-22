@@ -16,6 +16,7 @@
     "lib/transactionMerchant.test.ts",
     "lib/householdNicknames.test.ts",
     "lib/autoPendingApproval.test.ts",
+    "lib/autoBillSavings.test.ts",
     "lib/budgetMatching.test.ts",
     "lib/budgetMatchingPanel.test.ts",
     "lib/zeroBudgetPlan.test.ts",

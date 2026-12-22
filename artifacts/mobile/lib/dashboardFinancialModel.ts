@@ -1,4 +1,6 @@
 import { connectedCheckingBalance, type ForecastConfidence } from "./accounts";
+import { billSavingsReserves, billSavingsByCategory, savedForLaterPayments } from "./billSavingsReserves";
+import type { ExtraPayment } from "./financialProjectionTypes";
 import { buildAlgorithmSuite } from "./algorithmSuite";
 import type { BillImportance } from "./billImportance";
 import { isBillEligibleForUpcomingPlan } from "./billEligibility";
@@ -174,6 +176,8 @@ export interface DashboardFinancialModelInput {
   connectedBankAccounts: DashboardConnectedBankAccount[];
   pendingBankTransactions: DashboardPendingTransaction[];
   pendingPlanMatches: PendingPlanMatch[];
+  extraPayments?: ExtraPayment[];
+  allTransactions?: DashboardTransaction[];
   categories: string[];
   categoryBudgets: Record<string, number>;
   goals: DashboardGoal[];
@@ -298,18 +302,20 @@ export function buildDashboardFinancialModel(input: DashboardFinancialModelInput
   const todayIso = `${now.getFullYear()}-${String(currentMonth + 1).padStart(2, "0")}-${String(today).padStart(2, "0")}`;
   const monthlyBills = getMonthlyBills(currentMonth, selectedYear).filter(isBillEligibleForUpcomingPlan);
   const monthTransactions = getTransactionsForMonth(currentMonth, selectedYear);
+  const reserves = billSavingsReserves(input.extraPayments, input.allTransactions ?? monthTransactions);
 
   const categoryPlan = settings.zeroBasedBudgetEnabled
     ? buildCategoryPlan(
         categories,
         monthlyBills.map((bill) => ({
-          category: bill.is_debt ? "Debt" : bill.category || "Other",
+          id: bill.id, frequency: bill.frequency, category: bill.is_debt ? "Debt" : bill.category || "Other",
           amount: getBillMonthlyTotal(bill, currentMonth, selectedYear),
         })),
         monthTransactions
           .flatMap((transaction) => transactionCategoryParts(transaction))
           .filter((transaction) => transaction.category !== "Income"),
         Object.entries(categoryBudgets).map(([category, amount]) => ({ category, amount })),
+        billSavingsByCategory(reserves, monthTransactions),
       )
     : [];
 
@@ -418,6 +424,7 @@ export function buildDashboardFinancialModel(input: DashboardFinancialModelInput
       expense: day.expense,
       net: day.net,
       balance: day.balance,
+      reservedForSnowball: savedForLaterPayments(reserves, `${todayIso.slice(0, 8)}${String(day.day).padStart(2, "0")}`),
     })),
     todayDate: todayIso,
     forecastBalances: futureForecastDays.map(day => ({

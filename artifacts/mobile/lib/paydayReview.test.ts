@@ -101,3 +101,18 @@ test("review agrees with real Forecast for full-under-budget match, custom weekl
   assert.equal(review.lowestBalance, Math.min(...canonical.map(day => day.balance)));
   assert.equal(review.safeToSpend, Math.max(0, review.lowestBalance - 200));
 });
+
+test("Flo protects automatic savings before payday even if the extra is scheduled next month", () => {
+  const input = source();
+  input.extraPayments = [{
+    id: "next-payment", month: 10, year: 2026, amount: 24.44, payment_date: "2026-11-04",
+    allocations: [{ billId: "card", billName: "Card", payment: 24.44, balanceBefore: 100, balanceAfter: 75.56, paidOff: false }],
+    sources: [{ type: "bill_surplus", autoRollover: true, pendingBalanceApply: true, amount: 24.44,
+      reviewTransactionId: "insurance-payment", billId: "insurance", debtId: "card" }],
+  }];
+  const result = buildPaydayReviewPlan(input, new Date(2026, 9, 5), 2, 500);
+  assert.equal(result.lowestBalance, 700);
+  assert.equal(result.safeToSpend, 175.56);
+  assert.match(paydayReviewMessage(result, 500, "high", true).join(" "), /\$24\.44 in bill savings/);
+  assert.equal(buildPaydayReviewPlan(input, new Date(2026, 9, 5), 2, 690).safeToSpend, 0);
+});

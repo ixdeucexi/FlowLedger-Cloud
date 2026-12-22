@@ -545,6 +545,7 @@ function TabContent() {
     activeHousehold,
     settings,
     transactions,
+    autoMatchingTransactionIds,
     pendingBankTransactions,
     pendingPlanMatches,
     getMonthlyBills,
@@ -571,8 +572,8 @@ function TabContent() {
     /iPhone|iPad|iPod/i.test(navigator.userAgent);
   const webTabMetrics = webTabBarMetrics(insets.bottom, isIosWeb);
   const activityReviewCount = React.useMemo(
-    () => countReviewQueue(transactions, todayIsoDate()),
-    [transactions],
+    () => countReviewQueue(transactions, todayIsoDate(), undefined, autoMatchingTransactionIds),
+    [transactions, autoMatchingTransactionIds],
   );
   const pendingAlertCount = React.useMemo(
     () =>

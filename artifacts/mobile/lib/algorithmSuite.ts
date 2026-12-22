@@ -9,6 +9,8 @@ import {
 } from "./flowScorePolicy";
 
 export interface AlgorithmDailyBalance {
+  /** Only funds reserved for payments *after* this day. */
+  reservedForSnowball?: number;
   day: number;
   income: number;
   bills: number;
@@ -257,7 +259,10 @@ function buildAlgorithmSuiteForEligibleBills(input: AlgorithmSuiteInput): Algori
   const lowest = minBy(remainingBalances.length ? remainingBalances : balances, day => day.balance);
   const lowestBalance = lowest?.balance ?? 0;
   const lowestDay = lowest?.day ?? null;
-  const safeCushionAmount = roundCurrency(Math.max(0, lowestBalance - input.safetyFloor));
+  // After a payment is reflected in the forecast it must not be deducted a second time.
+  const spendableLow = remainingBalances.reduce((low, day) =>
+    Math.min(low, day.balance - (day.reservedForSnowball ?? 0)), lowestBalance);
+  const safeCushionAmount = roundCurrency(Math.max(0, spendableLow - input.safetyFloor));
   const billSchedule = input.bills.map(bill => ({ bill, ...buildBillScheduleStatus(bill, input.todayDay) }));
   const requiredBillSchedule = billSchedule.filter(({ bill }) => isRequiredBill(bill.importance, bill.is_debt));
   const overdueBills = requiredBillSchedule
@@ -1394,7 +1399,10 @@ function buildSafeCushionDetails(
   const calendarHint = facts.lowestDay
     ? `Forecast will point you to ${formatMonthDay(input, facts.lowestDay)}, where an adjustment can create the most breathing room.`
     : "Forecast will show the first date where an adjustment can strengthen your cushion.";
-  const topReason = status === "safe"
+  const savingsHeld = input.dailyBalances.find(day => day.day === input.todayDay)?.reservedForSnowball ?? 0;
+  const topReason = savingsHeld > 0
+    ? `$${savingsHeld.toFixed(2)} in bill savings is set aside for your snowball. Safe to spend already accounts for that money.`
+    : status === "safe"
     ? `Your tightest forecast point stays $${facts.safeCushionAmount.toFixed(0)} above the $${input.safetyFloor.toFixed(0)} floor.`
     : status === "watch"
       ? `Your plan keeps $${facts.safeCushionAmount.toFixed(0)} of breathing room above the $${input.safetyFloor.toFixed(0)} floor at its tightest point.`

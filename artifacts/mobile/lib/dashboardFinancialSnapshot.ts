@@ -358,6 +358,7 @@ export function buildDashboardFinancialSnapshot(
     ?? input.getDailyBalances(currentMonth, input.selectedYear);
   const model = buildDashboardFinancialModel({
     ...modelInput,
+    allTransactions,
     cashFlow,
     currentMonthBalances,
   });

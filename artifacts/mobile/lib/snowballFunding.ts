@@ -4,6 +4,8 @@ export interface SnowballFundingSourceLike {
   billId?: string;
   billName?: string;
   reviewTransactionId?: string;
+  autoRollover?: boolean;
+  debtId?: string;
   bucketId?: string;
   bucketName?: string;
   availableDate?: string;

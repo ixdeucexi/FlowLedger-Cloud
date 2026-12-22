@@ -626,6 +626,7 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     categories,
     connectedBankAccounts,
     demoMode,
+    extraPayments,
     forecastConfidence,
     getBillEffectiveMonthlyTotal,
     getBillOccurrenceAmount,
@@ -810,6 +811,8 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     categoryBudgets,
     goals,
     incomes,
+    extraPayments,
+    allTransactions: transactions,
     cashFlow,
     currentMonthBalances,
     getMonthlyBills,
@@ -819,7 +822,7 @@ function PlanSimulatorWorkspace({ canPersistScenarios, canSaveDevice, canCompare
     getBillMonthlyTotal,
     getPaidAmount,
     getBillOccurrencesInMonth,
-  }), [accounts, cashFlow, categories, categoryBudgets, connectedBankAccounts, currentMonthBalances, currentYear, forecastConfidence, getBillMonthlyTotal, getBillOccurrencesInMonth, getDailyBalances, getMonthlyBills, getMonthlyIncome, getPaidAmount, getTransactionsForMonth, goals, incomes, now, pendingBankTransactions, pendingPlanMatches, settings]);
+  }), [accounts, cashFlow, categories, categoryBudgets, connectedBankAccounts, currentMonthBalances, currentYear, extraPayments, transactions, forecastConfidence, getBillMonthlyTotal, getBillOccurrencesInMonth, getDailyBalances, getMonthlyBills, getMonthlyIncome, getPaidAmount, getTransactionsForMonth, goals, incomes, now, pendingBankTransactions, pendingPlanMatches, settings]);
   const livePayoffPreview = useMemo(() => {
     try { return previewDebtSnowball(currentMonth, currentYear, 0); } catch { return null; }
   }, [currentMonth, currentYear, previewDebtSnowball]);

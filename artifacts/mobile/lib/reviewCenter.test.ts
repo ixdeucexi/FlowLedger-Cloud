@@ -357,6 +357,7 @@ test("count-only review selector has exact queue membership without sorting", ()
     buildReviewQueue(rows, "2026-07-15").length,
   );
   assert.equal(countReviewQueue(rows, "2026-07-15"), 2);
+  assert.equal(countReviewQueue(rows, "2026-07-15", undefined, new Set(["current", "done"])), 1);
   assert.equal(
     countReviewQueue(rows, "2026-07-15", "old"),
     buildReviewQueue(rows, "2026-07-15", "old").length,

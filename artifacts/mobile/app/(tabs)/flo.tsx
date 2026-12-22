@@ -63,6 +63,7 @@ import { floV4PreviewEnabled } from "@/lib/floV4Preview";
 import { summarizeMonthlyBills } from "@/lib/monthlySummary";
 import { buildDecisionHistory } from "@/lib/decisionHistory";
 import { buildDecisionRiskAlerts } from "@/lib/decisionRisk";
+import { billSavingsByCategory, billSavingsReserves, savedForLaterPayments } from "@/lib/billSavingsReserves";
 import { buildCategoryPlan } from "@/lib/categoryPlanning";
 import { categoryBudgetStorageKey, loadCategoryBudgets, readCategoryBudgetCache, subscribeCategoryBudgets } from "@/lib/categoryBudgetStore";
 import { transactionCategoryParts } from "@/lib/reviewCenter";
@@ -115,7 +116,7 @@ export default function FloScreen() {
   const isDesktop = useDesktopExperience();
   const { user } = useAuth();
   const { isFeatureLocked, previewTier, isAdmin, accessReady, accessError, floAllowance, hasFoundingAccess, actualPlan, refreshAccess } = useMembership();
-  const { activeHousehold, bills, billDateMoves, transactions, decisions, settings, forecastConfidence, retryBudgetLoad, getDailyBalances, getCashFlow, getMonthlyBills, getBillMonthlyTotal, getBillOccurrencesInMonth, getDebtMonthSettlements, getIncomeOccurrencesInMonth, getPaidAmount, getTransactionsForMonth, categories, incomes, goals, demoMode, canEditHousehold, accounts, previewTransactionSafetyStop } = useBudget();
+  const { activeHousehold, bills, billDateMoves, transactions, extraPayments, decisions, settings, forecastConfidence, retryBudgetLoad, getDailyBalances, getCashFlow, getMonthlyBills, getBillMonthlyTotal, getBillOccurrencesInMonth, getDebtMonthSettlements, getIncomeOccurrencesInMonth, getPaidAmount, getTransactionsForMonth, categories, incomes, goals, demoMode, canEditHousehold, accounts, previewTransactionSafetyStop } = useBudget();
   const categoryBudgetScope = useMemo(() => ({
     userId: user?.id,
     householdId: activeHousehold?.householdId,
@@ -477,6 +478,7 @@ export default function FloScreen() {
     };
   }, [categoryBudgetKey, categoryBudgetScope, now]);
 
+  const reserves = useMemo(() => billSavingsReserves(extraPayments, transactions), [extraPayments, transactions]);
   const categoryPlan = useMemo(() => {
     if (!settings.zeroBasedBudgetEnabled) return [];
     const month = now.getMonth();
@@ -484,10 +486,11 @@ export default function FloScreen() {
     const monthBills = getMonthlyBills(month, year)
       .filter(isBillEligibleForUpcomingPlan)
       .map(bill => ({
-        category: bill.is_debt ? "Debt" : bill.category || "Other",
+        id: bill.id, frequency: bill.frequency, category: bill.is_debt ? "Debt" : bill.category || "Other",
         amount: getBillMonthlyTotal(bill, month, year),
       }));
-    const transactionDetails = getTransactionsForMonth(month, year)
+    const activity = getTransactionsForMonth(month, year);
+    const transactionDetails = activity
       .flatMap(transaction => transactionCategoryParts(transaction).map(part => ({ ...part, date: transaction.date })))
       .filter(part => part.category !== "Income");
     const monthTransactions = transactionDetails;
@@ -496,6 +499,7 @@ export default function FloScreen() {
       monthBills,
       monthTransactions,
       Object.entries(categoryBudgets).map(([category, amount]) => ({ category, amount })),
+      billSavingsByCategory(reserves, activity),
     );
     return rows.map(row => {
       const topTransaction = transactionDetails
@@ -515,7 +519,7 @@ export default function FloScreen() {
         } : undefined,
       };
     });
-  }, [categories, categoryBudgets, getMonthlyBills, getBillMonthlyTotal, getTransactionsForMonth, now, settings.zeroBasedBudgetEnabled]);
+  }, [categories, categoryBudgets, getMonthlyBills, getBillMonthlyTotal, getTransactionsForMonth, now, settings.zeroBasedBudgetEnabled, reserves]);
 
   const decisionHistory = useMemo(
     () => buildDecisionHistory(decisions.filter(decision => decisionStillHasSource(decision, transactions)), today, now.toISOString()),
@@ -527,8 +531,8 @@ export default function FloScreen() {
     [decisions, baseline, settings.safety_floor, today],
   );
   const paycheckPlan = useMemo(() => {
-    return buildPaydayReviewPlan({ getDailyBalances }, now, settings.forecast_horizon_months, settings.safety_floor);
-  }, [getBillMonthlyTotal, getBillOccurrencesInMonth, getDailyBalances, getDebtMonthSettlements, getIncomeOccurrencesInMonth, getMonthlyBills, getPaidAmount, now, settings.forecast_horizon_months, settings.safety_floor, today]);
+    return buildPaydayReviewPlan({ getDailyBalances, extraPayments, transactions }, now, settings.forecast_horizon_months, settings.safety_floor);
+  }, [getBillMonthlyTotal, getBillOccurrencesInMonth, getDailyBalances, getDebtMonthSettlements, getIncomeOccurrencesInMonth, getMonthlyBills, getPaidAmount, now, settings.forecast_horizon_months, settings.safety_floor, today, extraPayments, transactions]);
   const facts = useMemo<FloFacts>(() => {
     const lowest = baseline.reduce(
       (best, day) => day.balance < best.balance ? day : best,
@@ -570,6 +574,7 @@ export default function FloScreen() {
         expense: day.expense,
         net: day.net,
         balance: day.balance,
+        reservedForSnowball: savedForLaterPayments(reserves, `${currentMonth}-${String(day.day).padStart(2, "0")}`),
       })),
       bills: getMonthlyBills(month, year).map(bill => {
         const debtSettlement = bill.is_debt ? debtSettlements.get(bill.id) : undefined;
@@ -809,7 +814,7 @@ export default function FloScreen() {
         })),
       },
     };
-  }, [baseline, today, settings.safety_floor, getCashFlow, getDailyBalances, getMonthlyBills, getBillMonthlyTotal, getBillOccurrencesInMonth, getDebtMonthSettlements, getPaidAmount, getTransactionsForMonth, transactions, upcoming, decisions, forecastConfidence, categoryPlan, paycheckPlan, billDateMoves, bills, decisionHistory, decisionRiskAlerts, now, incomes, goals, decisionHubSettings]);
+  }, [baseline, today, reserves, settings.safety_floor, getCashFlow, getDailyBalances, getMonthlyBills, getBillMonthlyTotal, getBillOccurrencesInMonth, getDebtMonthSettlements, getPaidAmount, getTransactionsForMonth, transactions, upcoming, decisions, forecastConfidence, categoryPlan, paycheckPlan, billDateMoves, bills, decisionHistory, decisionRiskAlerts, now, incomes, goals, decisionHubSettings]);
 
   const quickPrompts = useMemo(() => {
     const entity = Array.isArray(params.entityType) ? params.entityType[0] : params.entityType;

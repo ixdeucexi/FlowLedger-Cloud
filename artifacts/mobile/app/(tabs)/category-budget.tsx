@@ -21,6 +21,7 @@ import { buildCategoryPlan, buildZeroBudgetSummary, categoryBudgetPeriod, type C
 import { loadCategoryBudgetsExact, readCategoryBudgetCache, saveMonthlyCategoryBudgetChanges, subscribeCategoryBudgets, subscribeCategoryCatalog } from "@/lib/categoryBudgetStore";
 import { categoryMatches, normalizeCategoryInput, remapCategoryBudgetMap, remapCategoryDrafts } from "@/lib/categoryCatalog";
 import { applyCategoryBudgetChanges, buildCategoryBudgetMoveDraft, buildCategoryBudgetRestartDraft, changedCategoryBudgets, isSpendingBudgetCategory, parseCategoryBudgetChanges, type CategoryBudgetMoveSource } from "@/lib/categoryBudgetRules";
+import { billSavingsByCategory, billSavingsReserves } from "@/lib/billSavingsReserves";
 import { transactionCategoryParts } from "@/lib/reviewCenter";
 import { assertFinancialMutationOnline } from "@/lib/networkStatus";
 import { parseMoneyInput } from "@/lib/moneyFormInput";
@@ -49,6 +50,8 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
   const {
     categories,
     categoriesReady,
+    extraPayments,
+    transactions,
     getMonthlyBills,
     getBillMonthlyTotal,
     getMonthlyIncome,
@@ -219,10 +222,13 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
 
   const plannedBills = useMemo(() => getMonthlyBills(month, year)
     .filter(isBillEligibleForUpcomingPlan)
-    .map(bill => ({ category: bill.is_debt ? "Debt" : bill.category || "Other", amount: getBillMonthlyTotal(bill, month, year) })),
+    .map(bill => ({ id: bill.id, frequency: bill.frequency, category: bill.is_debt ? "Debt" : bill.category || "Other", amount: getBillMonthlyTotal(bill, month, year) })),
     [getMonthlyBills, getBillMonthlyTotal, month, year]);
-  const billAmounts = useMemo(() => new Map(buildCategoryPlan(editableCategories, plannedBills, [])
-    .map(row => [row.category, row.budgeted])), [editableCategories, plannedBills]);
+  const snowballReserves = useMemo(() => settings.zeroBasedBudgetEnabled
+    ? billSavingsByCategory(billSavingsReserves(extraPayments, transactions), getTransactionsForMonth(month, year))
+    : undefined, [settings.zeroBasedBudgetEnabled, extraPayments, transactions, getTransactionsForMonth, month, year]);
+  const billAmounts = useMemo(() => new Map(buildCategoryPlan(editableCategories, plannedBills, [], [], snowballReserves)
+    .map(row => [row.category, row.budgeted])), [editableCategories, plannedBills, snowballReserves]);
 
   const categoryPlan = useMemo(() => {
     return buildCategoryPlan(
@@ -230,11 +236,12 @@ export function CategoryBudgetScreen({ embedded = false, requestedPeriod }: Cate
       plannedBills,
       getTransactionsForMonth(month, year).flatMap(tx => transactionCategoryParts(tx)).filter(tx => tx.category !== "Income"),
       Object.entries(previewBudgets).map(([category, amount]) => ({ category, amount })),
+      snowballReserves,
     ).map(row => {
       const hasBudget = settings.zeroBasedBudgetEnabled || Object.prototype.hasOwnProperty.call(previewBudgets, row.category) || row.budgeted > 0.005;
       return hasBudget ? { ...row, hasBudget } : { ...row, hasBudget, remaining: 0, percentUsed: 0, status: "available" as const };
     }).sort((left, right) => statusRank(left.status) - statusRank(right.status) || left.remaining - right.remaining);
-  }, [previewBudgets, editableCategories, plannedBills, getTransactionsForMonth, month, year, settings.zeroBasedBudgetEnabled]);
+  }, [previewBudgets, editableCategories, plannedBills, getTransactionsForMonth, month, year, settings.zeroBasedBudgetEnabled, snowballReserves]);
 
   const visibleRows = categoryPlan.filter(row => filter === "all" || row.status === filter);
   const monthlyIncome = getMonthlyIncome(month, year);

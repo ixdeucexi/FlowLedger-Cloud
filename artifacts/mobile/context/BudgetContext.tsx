@@ -158,6 +158,7 @@ import { canonicalConnectedAccounts, isInferredPendingBankHold, pendingPlaidActi
 import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 
 import { type PendingPlanMatch } from "@/lib/pendingPlanMatches";
+import { canReleaseBillSaving, planAutoBillSaving, type AutoBillSaving } from "@/lib/autoBillSavings";
 import { autoPendingApprovals } from "@/lib/autoPendingApproval";
 import { livePendingMatches, matchingPostedIds, submitPendingApprovals } from "@/lib/autoApprovalRunner";
 import { householdResolutionIsCurrent, loadResolvedHouseholdSelection, PWA_RESUME_STALE_MS, scopedRequestIsCurrent, shouldRefreshPlanOnResume, shouldReleaseBudgetLoading, shouldShowBudgetLoadError } from "@/lib/resumePolicy";
@@ -308,6 +309,9 @@ interface BudgetContextType {
   pendingBankTransactions: PendingBankTransaction[];
   pendingPlanMatches: PendingPlanMatch[];
   autoMatchingTransactionIds: ReadonlySet<string>;
+  autoBillSavings: readonly AutoBillSaving[];
+  canMakeBillSavingsAvailable: (transactionId: string) => boolean;
+  makeBillSavingsAvailable: (transactionId: string) => Promise<void>;
   incomes: IncomeItem[];
   goals: Goal[];
   extraPayments: ExtraPayment[];
@@ -829,6 +833,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const heldByBucket = useMemo(() => bucketHolds(pendingPlanMatches, pendingBankTransactions, transactions), [pendingPlanMatches, pendingBankTransactions, transactions]);
   const [incomes,       setIncomes,       incomesRevision] = useRevisionedState<IncomeItem[]>([]);
   const [goals,         setGoals,         goalsRevision] = useRevisionedState<Goal[]>([]);
+  // Never persist decision authority in the on-device cache.
+  const [savingsRead, setSavingsRead] = useState<{
+    scope: string; request: number; rows: AutoBillSaving[];
+  } | null>(null);
   const [extraPayments, setExtraPayments, extraPaymentsRevision] = useRevisionedState<ExtraPayment[]>([]);
   const [categories,    setCategories,    categoriesRevision] = useRevisionedState<string[]>(DEFAULT_CATEGORIES);
   const [accounts,      setAccounts,      accountsRevision] = useRevisionedState<Account[]>([]);
@@ -1011,6 +1019,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     setDeletedTransactions([]);
     setPendingBankTransactions([]);
     setPendingPlanMatches([]);
+    setSavingsRead(null);
     setIncomes([]);
     setGoals([]);
     setExtraPayments([]);
@@ -1077,6 +1086,13 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   );
   const plannedTransferScopeKey = userId && activeHousehold?.householdId && activeHousehold.budgetId
     ? `${userId}:${activeHousehold.householdId}:${activeHousehold.budgetId}` : null;
+  const autoBillSavings = useMemo(() => {
+    if (demoMode || !savingsRead || savingsRead.scope !== plannedTransferScopeKey || !savingsRead.rows.length) return [];
+    // A manual Undo may refresh transactions before the next full plan read.
+    const matched = new Set(transactions.filter(t => t.auto_matched && t.review_status === "matched"
+      && t.review_resolution === "bill" && !t.removed_at && !t.deleted_at).map(t => t.id));
+    return savingsRead.rows.filter(row => matched.has(row.transaction_id));
+  }, [demoMode, savingsRead, plannedTransferScopeKey, transactions]);
   const plannedTransfersReady = demoMode || Boolean(plannedTransferScopeKey && plannedTransferScopeKey === plannedTransfersReadyScope);
   const publishPlannedTransferData = useCallback((data: { transfers: PlannedAccountTransfer[]; occurrences: PlannedTransferOccurrence[] }, scopeKey: string) => {
     const sameScope = plannedDataScopeRef.current === scopeKey;
@@ -2331,7 +2347,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
             staleTime: afterApproval ? 0 : 15_000,
             gcTime: 5 * 60_000,
             queryFn: async () => {
-              const [results, storedBillDateMoves] = await Promise.all([
+              const [results, storedBillDateMoves, billSavings] = await Promise.all([
                 Promise.all([
                   applyHouseholdSelect(supabase.from("bills").select("*"), uid),
                   applyHouseholdSelect(supabase.from("monthly_overrides").select("*"), uid),
@@ -2361,9 +2377,18 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
                   supabase.rpc("get_planned_account_transfer_data", { p_household_id: scope?.householdId, p_budget_id: scope?.budgetId }),
                 ]),
                 loadBillDateMoves(uid, scope),
+                // Savings notices are optional. A failed read cannot authorize a
+                // rollover and must not prevent the rest of the plan loading.
+                scope?.householdId && scope.budgetId
+                  ? withLoadTimeout(supabase.rpc("get_auto_bill_savings", {
+                      p_household_id: scope.householdId, p_budget_id: scope.budgetId,
+                    }), 5000, "Load bill savings").then(result =>
+                      !result.error && Array.isArray(result.data) ? result.data as AutoBillSaving[] : null,
+                      () => null)
+                  : null,
               ]);
               fetchedLivePlan = true;
-              return { results, storedBillDateMoves };
+              return { results, storedBillDateMoves, billSavings };
             },
           }),
           12000,
@@ -2441,6 +2466,14 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
             eventType: "unhandled_error", operation: "app_error", platform: diagnosticPlatform(),
             errorCode: "unknown_plaid_account",
           }).catch(() => undefined);
+        }
+        if (scope?.householdId && scope.budgetId && coreLoad.billSavings) {
+          setSavingsRead({
+            scope: `${uid}:${scope.householdId}:${scope.budgetId}`,
+            request: fetchedLivePlan ? requestId : -1,
+            rows: coreLoad.billSavings.filter(row => row.household_id === scope.householdId
+              && row.budget_id === scope.budgetId && row.amount > 0 && Number.isFinite(row.amount)),
+          });
         }
         setPendingPlanMatches(fetchedLivePlan
           ? livePendingMatches(pendingPlanData ?? [], uid, scope, attemptedAutoMatches.current)
@@ -5736,6 +5769,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const undoTransactionReconciliation = useCallback(async (transactionId: string) => {
     if (!user) throw new Error("Sign in to undo this review");
     assertCanEditHousehold("undo a transaction review");
+    if (autoBillSavings.some(row => row.transaction_id === transactionId && row.status === "routed")) {
+      throw new Error("This payment has savings in Snowball. Make them available before undoing the match.");
+    }
     const reviewedTransaction = transactions.find(item => item.id === transactionId);
     if (reviewedTransaction?.linked_plan_type === "goal" && goals.some(goal => goal.id === reviewedTransaction.linked_plan_id && goal.goal_type === "planned_expense")) {
       await removeBucketPurchase(transactionId); return;
@@ -5805,7 +5841,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       markSaveFailed(error, () => undoTransactionReconciliation(transactionId), saveOperationId);
       throw error;
     }
-  }, [user, assertCanEditHousehold, transactions, bills, goals, removeBucketPurchase, demoMode, refreshBillMatchData, refreshDebtRows, syncDebtTransactionsAndRefresh, markSaveStarted, markSaveCompleted, markSaveFailed]);
+  }, [user, assertCanEditHousehold, autoBillSavings, transactions, bills, goals, removeBucketPurchase, demoMode, refreshBillMatchData, refreshDebtRows, syncDebtTransactionsAndRefresh, markSaveStarted, markSaveCompleted, markSaveFailed]);
 
   const matchTransactionToBill = useCallback(async (transactionId: string, billId: string, occurrenceDate?: string, plannedAmount?: number) => {
     if (!user) throw new Error("Sign in to match a bill");
@@ -6482,14 +6518,99 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     getDailyBalances,
   }), [getDailyBalances]);
 
-  const debtPreviewSnapshot = useMemo(() => ({ settings, bills, overrides, billDateMoves, transactions, deletedTransactions, incomes, goals, extraPayments, decisions, accounts, connectedBankAccounts, transactionAccountIdentities, pendingBankTransactions, pendingPlanMatches }), [settings, bills, overrides, billDateMoves, transactions, deletedTransactions, incomes, goals, extraPayments, decisions, accounts, connectedBankAccounts, transactionAccountIdentities, pendingBankTransactions, pendingPlanMatches]);
   const previewDebtSnowball = useCallback((month: number, year: number, requestedExtra?: number, additionalSafeCredit = 0, paymentDateOverride?: string, editingPaymentId?: string): SnowballProjectionResult => previewCanonicalDebtSnowball(
-    debtPreviewSnapshot,
+    financialProjectionSnapshot,
     { now: new Date(), timeZone: householdTimeZone },
     month, year, requestedExtra, additionalSafeCredit, paymentDateOverride, editingPaymentId,
-  ), [debtPreviewSnapshot, householdTimeZone]);
+  ), [financialProjectionSnapshot, householdTimeZone]);
+
+  // Serialize with automatic matches. Each subsequent decision needs the new
+  // balance, dated debt plan and remaining capacity from the committed write.
+  const reloadAfterSavings = useCallback((generation: number) => {
+    autoApprovalInFlight.current.delete(generation);
+    if (!userId || !plannedTransferScopeKey) return;
+    void queryClient.invalidateQueries({ queryKey: ["budget-core", userId] });
+    if (!autoApprovalMounted.current || generation !== financialScopeGenerationRef.current
+      || userScopeIdRef.current !== userId) return;
+    bankRefreshRequestRef.current += 1;
+    approvalReloadAfter.current = ++loadRequestRef.current;
+    backgroundRefreshPendingRef.current = loaded.current;
+    setLoadRetryNonce(value => value + 1);
+  }, [userId, plannedTransferScopeKey, queryClient]);
+
+  const retrySavingsAfter = useRef(new Map<string, number>());
+  useEffect(() => {
+    const householdId = activeHousehold?.householdId, budgetId = activeHousehold?.budgetId;
+    const generation = financialScopeGenerationRef.current;
+    if (!userId || !householdId || !budgetId || !canEditHousehold || demoMode || loadError || saveError
+      || !startupCoreReady || !loaded.current || !accountForecastReady || accountForecastError
+      || !plannedTransfersReady || plannedTransfersError || !savingsRead || savingsRead.request !== loadRequestRef.current
+      || userId !== financialDataUserIdRef.current || householdId !== householdScopeRef.current?.householdId
+      || budgetId !== householdScopeRef.current?.budgetId || !canEditHouseholdPlan(householdScopeRef.current.role)
+      || autoApprovalInFlight.current.has(generation) || approvalReloadAfter.current !== null
+      || activeSaveOperationsRef.current.size || failedSaveOperationsRef.current.size
+      || knownNetworkStatus() === false) return;
+    const saving = autoBillSavings.find(row => row.is_actor && row.status === "pending"
+      && (retrySavingsAfter.current.get(row.transaction_id) ?? 0) <= Date.now());
+    if (!saving) return;
+    autoApprovalInFlight.current.add(generation);
+    void (async () => {
+      const plan = planAutoBillSaving({
+        saving, today: localDateInTimeZone(new Date(), householdTimeZone), timeZone: householdTimeZone, pendingPlanMatches,
+        settings, bills, transactions, extraPayments, forecastAccounts,
+        getRemainingDebtPlanForMonth, previewDebtSnowball,
+      });
+      const { data, error } = await supabase.rpc("plan_auto_bill_savings", {
+        p_transaction_id: saving.transaction_id, p_household_id: householdId, p_budget_id: budgetId, ...plan,
+      });
+      if (error || !data || !["routed", "available", "released"].includes(data.status)) {
+        throw new Error("Could not verify the bill savings decision.");
+      }
+    })().catch(() => {
+      // A lost response may have committed. Read back before any further
+      // decisions and do not spin on a conflicted payment.
+      // Allow one immediate, fresh re-evaluation. Further attempts require
+      // a subsequent live plan read after the network or conflict has settled.
+      retrySavingsAfter.current.set(saving.transaction_id,
+        retrySavingsAfter.current.has(saving.transaction_id) ? Date.now() + 60_000 : 0);
+      console.warn("Automatic bill savings could not be verified. Refresh the plan to check its status.");
+    }).finally(() => reloadAfterSavings(generation));
+  }, [userId, activeHousehold, demoMode, canEditHousehold, startupCoreReady, loadError, saveError, saveStatus,
+    accountForecastReady, accountForecastError, plannedTransfersReady, plannedTransfersError, savingsRead,
+    autoBillSavings, settings, bills, transactions, pendingPlanMatches, extraPayments, forecastAccounts, householdTimeZone,
+    getRemainingDebtPlanForMonth, previewDebtSnowball, reloadAfterSavings]);
+
+  const canMakeBillSavingsAvailable = useCallback((transactionId: string) => {
+    const saving = autoBillSavings.find(row => row.transaction_id === transactionId);
+    return !!saving && !demoMode && canEditHousehold && startupCoreReady
+      && canReleaseBillSaving(saving, extraPayments, transactions);
+  }, [autoBillSavings, demoMode, canEditHousehold, startupCoreReady, extraPayments, transactions]);
+
+  const makeBillSavingsAvailable = useCallback(async (transactionId: string) => {
+    const householdId = activeHousehold?.householdId, budgetId = activeHousehold?.budgetId;
+    const generation = financialScopeGenerationRef.current;
+    if (!userId || !householdId || !budgetId || userId !== userScopeIdRef.current
+      || householdId !== householdScopeRef.current?.householdId || budgetId !== householdScopeRef.current?.budgetId
+      || !canMakeBillSavingsAvailable(transactionId)) throw new Error("This rollover is no longer available to change.");
+    if (autoApprovalInFlight.current.has(generation) || approvalReloadAfter.current !== null
+      || activeSaveOperationsRef.current.size) throw new Error("Your plan is updating. Try again in a moment.");
+    if (knownNetworkStatus() === false) throw new Error("Reconnect to make these savings available.");
+    autoApprovalInFlight.current.add(generation);
+    try {
+      const { data, error } = await supabase.rpc("release_auto_bill_savings", {
+        p_transaction_id: transactionId, p_household_id: householdId, p_budget_id: budgetId,
+      });
+      if (error || data?.status !== "released") throw new Error("The payment may have changed or posted. Check Activity before trying again.");
+    } finally {
+      reloadAfterSavings(generation);
+    }
+  }, [userId, activeHousehold, canMakeBillSavingsAvailable, reloadAfterSavings]);
 
   const removeReviewSurplusFunding = useCallback(async (transactionId: string) => {
+    if (extraPayments.some(payment => payment.sources?.some(source =>
+      source.reviewTransactionId === transactionId && source.autoRollover))) {
+      throw new Error("Use Make available to release this automatic rollover.");
+    }
     const affectedPayments = extraPayments.filter(payment =>
       payment.sources?.some(source => source.reviewTransactionId === transactionId),
     );
@@ -7254,7 +7375,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     }
   }, [dashboardDataRevision]);
   const budgetContextValue: BudgetContextType = {
-      autoMatchingTransactionIds,
+      autoMatchingTransactionIds, autoBillSavings, canMakeBillSavingsAvailable, makeBillSavingsAvailable,
       bills, overrides, billDateMoves, transactions, deletedTransactions, pendingBankTransactions, pendingPlanMatches, incomes, goals, extraPayments, categories, settings, accounts, connectedBankAccounts, transactionAccountIdentities, householdTimeZone, decisions,
       plannedAccountTransfers, plannedTransferOccurrences, plannedTransfersReady, plannedTransfersError, savePlannedAccountTransfer, convertBillToPlannedTransfer, deletePlannedAccountTransfer, savePlannedTransferOccurrence, getPlannedTransferIssues,
       forecastAccounts, accountForecastPreferences, accountForecastReady, accountForecastError, selectedForecastAccountRef, setSelectedForecastAccountRef,
@@ -7314,6 +7435,8 @@ function DashboardFinancialSnapshotController({
     bills,
     categories,
     connectedBankAccounts,
+    extraPayments,
+    autoMatchingTransactionIds,
     forecastConfidence,
     getBillMonthlyTotal,
     getBillOccurrencesInMonth,
@@ -7643,7 +7766,7 @@ function DashboardFinancialSnapshotController({
       () => { getRemainingDebtPlanForMonth(asOfMonth, asOfYear); },
       () => { getRemainingDebtPlanForMonth(nextMonth, nextMonthYear); },
       () => {
-        preparedReviewCenterCount = countReviewQueue(transactions, asOfDate);
+        preparedReviewCenterCount = countReviewQueue(transactions, asOfDate, undefined, autoMatchingTransactionIds);
       },
       () => {
         preparedPostedIncome = sumPostedDashboardIncome(
@@ -7680,6 +7803,7 @@ function DashboardFinancialSnapshotController({
           getDebtMonthSettlements,
           allBills: bills,
           allTransactions: transactions,
+          extraPayments,
           preparedCashFlow,
           preparedCurrentMonthBalances,
           reviewCenterCount: preparedReviewCenterCount ?? 0,
@@ -7741,6 +7865,8 @@ function DashboardFinancialSnapshotController({
     categoryBudgetsExact,
     computedSnapshot?.key,
     connectedBankAccounts,
+    extraPayments,
+    autoMatchingTransactionIds,
     dashboardSnapshotDemanded,
     forecastConfidence,
     getBillMonthlyTotal,

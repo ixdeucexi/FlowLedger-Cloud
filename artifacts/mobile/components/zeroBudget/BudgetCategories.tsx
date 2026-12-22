@@ -178,7 +178,9 @@ export function BudgetCategories({
                 ? "Set budget"
                 : "No budget"
               : money(remaining) + " left";
-        const detail = empty ? (changed ? "Draft" : "") : money(spent) + " spent of " + money(budgeted);
+        const reserve = row.snowballReserve ? money(row.snowballReserve) + " set aside for snowball" : "";
+        const detail = empty ? (changed ? "Draft" : "")
+          : money(spent) + " spent of " + money(budgeted) + (reserve ? " · " + reserve : "");
         const usage = (budgeted > 0 || spent > 0) && !hidden && (
           <View style={[s.track, { backgroundColor: c.border }]}>
             <View style={[s.fill, { backgroundColor: color, width: `${budgeted ? Math.min(100, (spent / budgeted) * 100) : 100}%` }]} />
@@ -201,6 +203,7 @@ export function BudgetCategories({
                   <Text style={[s.cellText, { color: c.foreground }]}>{category}</Text>
                   {historical || changed ? <Text style={[s.tag, { color: historical ? c.mutedForeground : teal }]}>{historical ? "Past category" : "Draft"}</Text> : null}
                   {usage}
+                  {reserve ? <Text sensitive style={[s.meta, { color: c.mutedForeground }]}>{reserve}</Text> : null}
                 </View>
               </View>
               <Text style={[s.amountColumn, s.cellText, { color: c.foreground }]}>{empty ? "—" : money(budgeted)}</Text>

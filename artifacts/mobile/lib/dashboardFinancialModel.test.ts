@@ -30,6 +30,9 @@ import {
   type DashboardFinancialSnapshotIdentity,
 } from "./dashboardFinancialSnapshot";
 import { countReviewQueue } from "./reviewCenter";
+import { billSavingsReserves, savedForLaterPayments } from "./billSavingsReserves";
+import { applyCategoryBudgetMove, buildZeroBudgetSummary } from "./categoryPlanning";
+import type { ExtraPayment } from "./financialProjectionTypes";
 
 const settings: Settings = {
   zeroBasedBudgetEnabled: true,
@@ -1304,4 +1307,108 @@ test("a paused lender minimum stays out of upcoming debt while a protected bank 
     assert.deepEqual(value.upcomingBills, []);
     assert.deepEqual(value.upcomingDebt.map(entry => [entry.amount, entry.pending]), state === "pending" ? [[40, true]] : []);
   }
+});
+
+function rolloverPayment(date = "2026-08-04"): ExtraPayment {
+  return {
+    id: "rollover", payment_date: date, year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) - 1, amount: 24.44,
+    allocations: [{ billId: "debt", billName: "Card", payment: 24.44, balanceBefore: 100, balanceAfter: 75.56, paidOff: false }],
+    sources: [{ type: "bill_surplus", amount: 24.44, autoRollover: true, pendingBalanceApply: true,
+      reviewTransactionId: "insurance-payment", billId: "insurance", debtId: "debt" }],
+  };
+}
+
+test("next month's automatic rollover reduces only safe spending until release or posting", () => {
+  const input = dashboardSnapshotBuildInput();
+  const cushion = () => buildDashboardFinancialSnapshot(snapshotIdentity, input).value.model.algorithmSuite.safeCushion;
+  const baseline = cushion();
+  const payment = rolloverPayment();
+  input.extraPayments = [payment];
+  assert.equal(cushion().amount, 1750.56);
+  assert.match(cushion().topReason, /\$24\.44 in bill savings/);
+  assert.equal(cushion().lowestBalance, 1975);
+  input.extraPayments = [];
+  assert.deepEqual(cushion(), baseline);
+  input.extraPayments = [payment];
+  input.allTransactions.push({
+    id: "paid-early", amount: -24.44, date: "2026-07-10", category: "Debt", note: "Card",
+    review_status: "matched", review_resolution: "snowball",
+    review_allocations: [{ type: "extra_principal", targetId: "debt", occurrenceDate: payment.payment_date,
+      amount: 24.44, settlement: "exact" }],
+  });
+  assert.deepEqual(cushion(), baseline);
+});
+
+test("the daily forecast already includes the rollover on the payment date and thereafter", () => {
+  const input = dashboardSnapshotBuildInput();
+  input.extraPayments = [rolloverPayment("2026-07-15")];
+  input.getDailyBalances = () => [{ ...balances[0], balance: 1975 }, { ...balances[1], balance: 1200 }];
+  const { safeCushion } = buildDashboardFinancialSnapshot(snapshotIdentity, input).value.model.algorithmSuite;
+  assert.equal(safeCushion.amount, 1000);
+  assert.equal(safeCushion.lowestBalance, 1200);
+  assert.equal(safeCushion.lowestDay, 15);
+});
+
+test("only active auto savings are held once, capped by unpaid principal across year-end", () => {
+  const payment = rolloverPayment("2027-01-01");
+  payment.sources!.push({ type: "manual", pendingBalanceApply: true, amount: 10 },
+    { ...payment.sources![0], autoRollover: false, reviewTransactionId: "manual" },
+    { ...payment.sources![0], pendingBalanceApply: false, reviewTransactionId: "closed" });
+  payment.allocations[0].payment = 83.32;
+  payment.amount = 83.32;
+  const held = billSavingsReserves([payment, payment]);
+  assert.equal(savedForLaterPayments(held, "2026-12-31"), 24.44);
+  assert.equal(savedForLaterPayments(held, "2027-01-01"), 0);
+  assert.deepEqual(billSavingsReserves([payment], [{ id: "linked", amount: -83.32, date: "2026-12-31",
+    category: "Debt", note: "Card", linked_plan_id: payment.id }]), []);
+  const partial = billSavingsReserves([payment], [{ id: "partial", amount: -80, date: "2026-12-31",
+    category: "Debt", note: "Card", linked_plan_id: payment.id, review_status: "matched", review_resolution: "snowball",
+    review_allocations: [{ type: "extra_principal", targetId: "debt", amount: 80, settlement: "partial",
+      occurrenceDate: payment.payment_date }] }]);
+  assert.equal(savedForLaterPayments(partial, "2026-12-31"), 3.32);
+});
+
+test("Zero Budget protects bill savings without spending them or assigning them twice", () => {
+  const input = dashboardSnapshotBuildInput();
+  input.extraPayments = [rolloverPayment()];
+  input.categories = ["Insurance", "Other"];
+  input.categoryBudgets = {};
+  input.getMonthlyBills = () => [{ ...bill, id: "insurance", category: "Insurance", amount: 300 }];
+  input.getBillMonthlyTotal = () => 275.56;
+  input.allTransactions.push({
+    id: "insurance-payment", amount: -275.56, date: "2026-07-10", note: "GEICO", category: "Other",
+    review_status: "matched", review_resolution: "bill", review_allocations: [{
+      type: "bill", targetId: "insurance", category: "Insurance", amount: 275.56,
+      plannedAmount: 300, occurrenceDate: "2026-07-12", settlement: "full",
+    }],
+  });
+  const plan = () => buildDashboardFinancialSnapshot(snapshotIdentity, input).value.model.categoryPlan;
+  const row = () => plan().find(r => r.category === "Insurance")!;
+  assert.equal(row().budgeted, 300);
+  assert.equal(row().snowballReserve, 24.44);
+  assert.equal(row().spent, 275.56);
+  assert.equal(row().remaining, 0);
+  assert.equal(buildZeroBudgetSummary(300, plan()).leftToAssign, 0);
+  input.getBillMonthlyTotal = () => 300;
+  assert.equal(row().budgeted, 300);
+  input.categoryBudgets = { Insurance: 310 };
+  assert.equal(row().remaining, 10);
+  assert.deepEqual(applyCategoryBudgetMove(input.categoryBudgets, plan(), "Insurance", "Other", 10.01),
+    input.categoryBudgets);
+  input.extraPayments = [];
+  assert.equal(row().remaining, 34.44);
+  assert.equal(row().snowballReserve, undefined);
+
+  const posted = rolloverPayment("2026-07-10");
+  input.extraPayments = [posted];
+  input.allTransactions.push({
+    id: "posted-extra", amount: -24.44, category: "Debt", note: "Card", date: "2026-07-10",
+    review_status: "matched", review_resolution: "snowball",
+    review_allocations: [{ type: "extra_principal", targetId: "debt", occurrenceDate: posted.payment_date,
+      amount: 24.44, settlement: "exact" }],
+  });
+  assert.equal(row().snowballReserve, undefined);
+  assert.equal(row().spent, 275.56);
+  assert.equal(plan().find(r => r.category === "Debt")?.spent, 24.44);
+  assert.equal(buildZeroBudgetSummary(310, plan()).spent, 300);
 });

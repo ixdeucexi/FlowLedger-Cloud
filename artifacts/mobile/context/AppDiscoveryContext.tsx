@@ -17,6 +17,7 @@ import { localDateInTimeZone } from "@/lib/dailyCheckingClose";
 import { buildForecastBillNotifications } from "@/lib/forecastBillNotifications";
 import { readInterfacePreferences, updateInterfacePreferences } from "@/lib/interfacePreferences";
 import {
+  billSavingsNotice,
   dismissNotification,
   EMPTY_NOTIFICATION_STATE,
   markAllNotificationsRead,
@@ -106,6 +107,8 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
   const { isAdmin } = useMembership();
   const {
     activeHousehold,
+    autoBillSavings,
+    autoMatchingTransactionIds,
     startupCoreReady,
     householdTimeZone,
     bills,
@@ -358,7 +361,19 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     const result: InAppNotification[] = [];
     const protectedOccurrences = pendingOccurrenceKeySet(pendingPlanMatches, pendingBankTransactions);
 
+    if (startupCoreReady && autoBillSavings?.length && householdId && activeHousehold?.budgetId) {
+      const payments = new Map(transactions.filter(row => row.auto_matched && row.review_resolution === "bill").map(row => [row.id, row]));
+      for (const saving of autoBillSavings) {
+        if (saving.household_id !== householdId || saving.budget_id !== activeHousehold.budgetId
+          || !validRecentTimestamp(saving.created_at, now)) continue;
+        const transaction = payments.get(saving.transaction_id);
+        const notice = transaction && billSavingsNotice(saving, transaction);
+        if (notice) result.push(notice);
+      }
+    }
+
     buildReviewQueue(transactions, todayDate).forEach(transaction => {
+      if (autoMatchingTransactionIds?.has(transaction.id)) return;
       result.push({
         id: `review:${transaction.id}`,
         type: "review",
@@ -387,7 +402,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     });
 
     return result.filter(item => !Number.isNaN(new Date(item.timestamp).getTime()));
-  }, [bills, getDailyBalances, getDebtMonthSettlements, goals, householdTimeZone, notificationsVisible, pendingBankTransactions, pendingPlanMatches, settings.safety_floor, transactions]);
+  }, [activeHousehold?.budgetId, autoBillSavings, autoMatchingTransactionIds, bills, getDailyBalances, getDebtMonthSettlements, goals, householdId, householdTimeZone, notificationsVisible, pendingBankTransactions, pendingPlanMatches, settings.safety_floor, startupCoreReady, transactionTitle, transactions]);
 
   const generatedNotifications = useMemo(
     () => accountTip ? [...financialNotifications, accountTip] : financialNotifications,
@@ -425,7 +440,9 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     }
     persistNotificationState(state => markNotificationRead(state, notification.id));
     setNotificationsVisible(false);
-    navigateTo(notification);
+    navigateTo(notification.type === "bill_savings"
+      ? { route: notification.route, params: { ...notification.params, activityAt: String(Date.now()) } }
+      : notification);
   }, [accountTipScope, navigateTo, persistNotificationState]);
 
   const currentAccountTipOverlay = visibleAccountTipOverlay(selectedAccountTip, accountTipScope);
@@ -470,6 +487,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
             notifications={notifications}
             readIds={notificationState.readIds}
             onOpen={openNotification}
+            onRead={id => persistNotificationState(state => markNotificationRead(state, id))}
             onDismiss={id => persistNotificationState(state => dismissNotification(state, id))}
             onMarkAllRead={() => persistNotificationState(state => markAllNotificationsRead(state, generatedNotifications))}
             onClose={() => setNotificationsVisible(false)}

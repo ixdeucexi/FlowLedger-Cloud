@@ -167,11 +167,13 @@ export function countReviewQueue(
   transactions: ReviewTransactionLike[],
   todayIso: string,
   focusTransactionId?: string,
+  matchingIds?: ReadonlySet<string>,
 ): number {
   const monthPrefix = todayIso.slice(0, 7);
   const rolloverDate = previousMonthEnd(todayIso);
   let count = 0;
   transactions.forEach(transaction => {
+    if (matchingIds?.size && matchingIds.has(transaction.id)) return;
     if (isReviewQueueCandidate(
       transaction,
       monthPrefix,

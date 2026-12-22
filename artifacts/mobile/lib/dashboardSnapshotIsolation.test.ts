@@ -37,7 +37,7 @@ test("snapshot pending-to-ready publication is isolated from Budget consumers", 
 
 test("the always-mounted tab layout counts review work without sorting the ledger", () => {
   const tabs = readFileSync("app/(tabs)/_layout.tsx", "utf8");
-  assert.match(tabs, /countReviewQueue\(transactions, todayIsoDate\(\)\)/);
+  assert.match(tabs, /countReviewQueue\(transactions, todayIsoDate\(\), undefined, autoMatchingTransactionIds\)/);
   assert.doesNotMatch(tabs, /buildReviewQueue\(transactions/);
 });
 
@@ -186,6 +186,6 @@ test("Dashboard snapshot waits for an exact category plan and surfaces load fail
 test("always-mounted tab chrome counts review work without sorting the queue", () => {
   const tabLayout = readFileSync("app/(tabs)/_layout.tsx", "utf8");
   assert.match(tabLayout, /import \{ countReviewQueue \} from "@\/lib\/reviewCenter"/);
-  assert.match(tabLayout, /countReviewQueue\(transactions, todayIsoDate\(\)\)/);
+  assert.match(tabLayout, /countReviewQueue\(transactions, todayIsoDate\(\), undefined, autoMatchingTransactionIds\)/);
   assert.doesNotMatch(tabLayout, /buildReviewQueue\(/);
 });

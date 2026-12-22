@@ -8,6 +8,7 @@ import { useBackDismiss } from "@/hooks/useBackDismiss";
 import { useColors } from "@/hooks/useColors";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import type { InAppNotification, InAppNotificationTone } from "@/lib/notificationCenter";
+import { MakeBillSavingsAvailable } from "@/components/MakeBillSavingsAvailable";
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
 
 type Props = {
@@ -15,6 +16,7 @@ type Props = {
   notifications: InAppNotification[];
   readIds: string[];
   onOpen: (notification: InAppNotification) => void;
+  onRead: (id: string) => void;
   onDismiss: (id: string) => void;
   onMarkAllRead: () => void;
   onClose: () => void;
@@ -22,6 +24,7 @@ type Props = {
 
 const ICONS: Record<InAppNotification["type"], React.ComponentProps<typeof Feather>["name"]> = {
   bill: "file-text",
+  bill_savings: "trending-down",
   forecast: "alert-triangle",
   goal: "target",
   debt: "credit-card",
@@ -37,7 +40,7 @@ function timestampLabel(value: string) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-export function NotificationCenterModal({ visible, notifications, readIds, onOpen, onDismiss, onMarkAllRead, onClose }: Props) {
+export function NotificationCenterModal({ visible, notifications, readIds, onOpen, onRead, onDismiss, onMarkAllRead, onClose }: Props) {
   const c = useColors();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -118,6 +121,16 @@ export function NotificationCenterModal({ visible, notifications, readIds, onOpe
                     </View>
                     <Feather name="chevron-right" size={17} color={c.mutedForeground} />
                   </Pressable>
+                  {notification.type === "bill_savings" ? (
+                    <View style={styles.savingsActions}>
+                      <Pressable accessibilityRole="button" onPress={() => onOpen(notification)} style={styles.markAllButton}>
+                        <Text style={[styles.markAllText, { color: c.primary }]}>View details</Text>
+                      </Pressable>
+                      {notification.rolloverTransactionId ? (
+                        <MakeBillSavingsAvailable transactionId={notification.rolloverTransactionId} onPress={() => onRead(notification.id)} />
+                      ) : null}
+                    </View>
+                  ) : null}
                   <AccessibleIconButton accessibilityLabel={`Dismiss ${notification.title}`} icon="x" size={16} color={c.mutedForeground} onPress={() => onDismiss(notification.id)} style={styles.dismissButton} />
                 </View>
               );
@@ -158,6 +171,7 @@ const styles = StyleSheet.create({
   unreadDot: { width: 8, height: 8, borderRadius: 4 },
   itemBody: { fontFamily: "Inter_500Medium", fontSize: 12, lineHeight: 18, marginTop: 3 },
   itemTime: { fontFamily: "Inter_700Bold", fontSize: 10, marginTop: 7 },
+  savingsActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingLeft: 12, paddingRight: 50, paddingBottom: 10 },
   dismissButton: { position: "absolute", right: 3, bottom: 3, width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   empty: { alignItems: "center", paddingHorizontal: 26, paddingVertical: 64 },
   emptyIcon: { width: 56, height: 56, borderRadius: 18, alignItems: "center", justifyContent: "center", marginBottom: 15 },

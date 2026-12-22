@@ -15,6 +15,7 @@ export interface PaycheckPlanBill {
 }
 
 export interface PaycheckPlanDay {
+  reservedForSnowball?: number;
   date: string;
   balance: number;
 }
@@ -26,6 +27,7 @@ export interface PaycheckPlanResult {
   billsDue: PaycheckPlanBill[];
   billsTotal: number;
   safeToSpend: number;
+  reservedForSnowball?: number;
   lowestBalance: number;
   lowestBalanceDate: string;
   status: "safe" | "tight" | "risk" | "empty";
@@ -77,7 +79,12 @@ export function buildPaycheckPlan(
     .filter(bill => bill.amount > 0 && bill.dueDate >= today && bill.dueDate <= windowEnd)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || b.amount - a.amount);
   const billsTotal = billsDue.reduce((sum, bill) => sum + bill.amount, 0);
-  const safeToSpend = Math.max(0, lowestBalance - safetyFloor);
+  const spendableLow = windowBalances.reduce((low, day) =>
+    Math.min(low, day.balance - (day.reservedForSnowball ?? 0)), lowestBalance);
+  const held = windowBalances[0]?.reservedForSnowball ?? 0;
+  const safeToSpend = held > 0
+    ? Math.max(0, Math.round((spendableLow - safetyFloor) * 100) / 100)
+    : Math.max(0, lowestBalance - safetyFloor);
 
   return {
     nextPaycheck,
@@ -86,6 +93,7 @@ export function buildPaycheckPlan(
     billsDue,
     billsTotal,
     safeToSpend,
+    ...(held > 0 ? { reservedForSnowball: held } : {}),
     lowestBalance,
     lowestBalanceDate,
     status: nextPaycheck ? getPaycheckPlanStatus(lowestBalance, safeToSpend, safetyFloor) : "empty",

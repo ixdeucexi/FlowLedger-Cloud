@@ -1,4 +1,6 @@
 import { moneyPrivacySearchSensitive } from "@/lib/moneyPrivacy";
+import { MakeBillSavingsAvailable } from "@/components/MakeBillSavingsAvailable";
+import { billSavingsNotice } from "@/lib/notificationCenter";
 import { usePrivacyAlerts } from "@/hooks/usePrivacyAlerts";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as TextInput, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { createTransactionNameResolver } from "@/lib/transactionNames";
@@ -427,6 +429,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     pendingBankTransactions,
     pendingPlanMatches,
     autoMatchingTransactionIds,
+    autoBillSavings,
     addTransaction,
     updateTransaction,
     deleteTransaction,
@@ -2037,6 +2040,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         )
       : undefined;
   const autoMatched = isAutoMatched(matchTx);
+  const billSaving = autoMatched && matchTx?.review_resolution === "bill"
+    ? autoBillSavings?.find(row => row.transaction_id === matchTx.id
+      && row.household_id === activeHousehold?.householdId && row.budget_id === activeHousehold?.budgetId)
+    : undefined;
+  const savingsNotice = billSaving && matchTx ? billSavingsNotice(billSaving, matchTx) : null;
+  const protectsRollover = billSaving?.status === "routed" || billSaving?.status === "pending";
   const matchedTargetName =
     matchedBillForModal?.name ||
     matchedManualAllocation?.name ||
@@ -2575,7 +2584,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   };
 
   const handleUnmatchBill = async () => {
-    if (!matchTx || savingMatch || !canEditHousehold) return;
+    if (!matchTx || savingMatch || !canEditHousehold || protectsRollover) return;
     setSavingMatch(true);
     try {
       if (
@@ -4415,7 +4424,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                         { color: c.mutedForeground },
                       ]}
                     >
-                      {autoMatched
+                      {savingsNotice ? savingsNotice.title
+                        : billSaving?.status === "pending" ? "Your bill is paid. Checking your snowball plan…"
+                        : autoMatched
                         ? canEditHousehold
                           ? "The posted payment matched your pending choice. Undo returns it to review."
                           : "The posted payment matched a pending choice. A household editor can undo it."
@@ -4423,25 +4434,35 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     </Text>
                   </View>
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Undo match to ${matchedTargetName}`}
-                  disabled={savingMatch || !canEditHousehold}
-                  onPress={() => void handleUnmatchBill()}
-                  style={[
-                    styles.unmatchButton,
-                    {
-                      borderColor: c.destructive,
-                      opacity: savingMatch || !canEditHousehold ? 0.55 : 1,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[styles.unmatchButtonText, { color: c.destructive }]}
-                  >
-                    {savingMatch ? "Updating…" : "Undo match"}
+                {savingsNotice ? (
+                  <Text accessibilityLiveRegion="polite" style={[styles.matchIntro, { color: c.foreground }]}>
+                    {savingsNotice.body}
                   </Text>
-                </Pressable>
+                ) : null}
+                {savingsNotice?.rolloverTransactionId ? (
+                  <MakeBillSavingsAvailable transactionId={savingsNotice.rolloverTransactionId} />
+                ) : null}
+                {!protectsRollover ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Undo match to ${matchedTargetName}`}
+                    disabled={savingMatch || !canEditHousehold}
+                    onPress={() => void handleUnmatchBill()}
+                    style={[
+                      styles.unmatchButton,
+                      {
+                        borderColor: c.destructive,
+                        opacity: savingMatch || !canEditHousehold ? 0.55 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.unmatchButtonText, { color: c.destructive }]}
+                    >
+                      {savingMatch ? "Updating…" : "Undo match"}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </ScrollView>
             ) : approval && matchTx && approvalType ? (
               <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={isDesktop}>
