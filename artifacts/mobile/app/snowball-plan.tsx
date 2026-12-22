@@ -12,6 +12,7 @@ import { ScrollView, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DatePickerField } from "@/components/DatePickerField";
+import { DebtPaymentBreakdown } from "@/components/DebtPaymentBreakdown";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { FloLogo } from "@/components/FloLogo";
 import { PlanFeatureGate } from "@/components/PlanFeatureGate";
@@ -507,6 +508,8 @@ function SnowballPlanScreen() {
               </Pressable>
             </View>
           ) : null}
+
+          <DebtPaymentBreakdown key={editorAccessKey} today={today} forecastEnd={readableMonth(paymentDateMaximum.slice(0, 7))} />
 
           <View style={[styles.workspace, isDesktop && styles.workspaceDesktop]}>
             <View style={[styles.primaryColumn, isDesktop && styles.primaryColumnDesktop]}>

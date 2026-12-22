@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 
-import { buildSnowballPlannerRows, buildSnowballTimeline, payoffMonthsSooner, snowballPlanHistoryStatus } from "./snowballPlanner";
-import { projectDatedSnowballMonth, remainingDatedDebtAllocations, type DatedSnowballMonthPlanResult } from "./snowball";
+import { buildDebtPaymentSchedule, buildSnowballPlannerRows, buildSnowballTimeline, payoffMonthsSooner, snowballPlanHistoryStatus } from "./snowballPlanner";
+import { MAX_PAYOFF_MONTHS, projectDatedSnowballMonth, remainingDatedDebtAllocations, type DatedSnowballMonthPlanResult } from "./snowball";
+import { createFinancialProjection } from "./financialProjection";
+import { applyDebtSourceCommitments } from "./debtPlanDomain";
 
 const plan: DatedSnowballMonthPlanResult = {
   payments: [
@@ -28,6 +30,96 @@ const plan: DatedSnowballMonthPlanResult = {
     { id: "required-concert", date: "2026-08-29", sourceBillId: "concert", sourceBillName: "Concert", targetBillId: "concert", targetBillName: "Concert", kind: "required", amount: 35, sourceAmount: 35, balanceBefore: 241, balanceAfter: 206, paidOff: false },
   ],
 };
+
+test("payment schedule follows saved installments across years, interest, same-day extras and the final smaller payment", () => {
+  const today = "2026-12-22";
+  const concert = {
+    id: "concert", name: "Concert", category: "Debt", amount: 35.41, frequency: "monthly" as const,
+    is_recurring: true, due_day: 29, is_debt: true, balance: 176.98, priority: 1, interest_rate: 0, created_at: "2026-01-01",
+  };
+  const projection = createFinancialProjection({
+    settings: { zeroBasedBudgetEnabled: false, debtPayoffEnabled: true, paymentMethod: "snowball",
+      starting_balance: 5000, starting_balance_date: today, safety_floor: 200, forecast_horizon_months: 6,
+      onboarding_completed: true },
+    bills: [concert, { ...concert, id: "car", name: "Car", due_day: 12, amount: 220.05, balance: 9245.61, interest_rate: 12 }],
+    extraPayments: [{ id: "extra", month: 11, year: 2026, amount: 0.59, payment_date: "2026-12-29",
+      allocations: [{ billId: "concert", billName: "Concert", payment: 0.59, balanceBefore: 141.57, balanceAfter: 140.98, paidOff: false }] }],
+    transactions: [], connectedBankAccounts: [], transactionAccountIdentities: [], pendingBankTransactions: [],
+    pendingPlanMatches: [], overrides: [], billDateMoves: [], deletedTransactions: [], incomes: [], goals: [], decisions: [], accounts: [],
+  }, { now: new Date(today + "T12:00:00Z"), timeZone: "UTC" });
+  const rows = buildDebtPaymentSchedule({ ...projection, today, horizonMonths: 6 });
+  assert.deepEqual(rows.slice(0, 2), [
+    { date: "2026-12-12", billId: "car", name: "Car", amount: 220.05, required: 220.05, extra: 0, rollover: 0, pending: 0, balanceBefore: 9338.07, balanceAfter: 9118.02 },
+    { date: "2026-12-29", billId: "concert", name: "Concert", amount: 36, required: 35.41, extra: 0.59, rollover: 0, pending: 0, balanceBefore: 176.98, balanceAfter: 140.98 },
+  ]);
+  assert.equal(rows[2].balanceBefore, 9209.2);
+  assert.deepEqual(rows.filter(row => row.billId === "concert").map(row => [row.date, row.amount, row.balanceAfter]), [
+    ["2026-12-29", 36, 140.98], ["2027-01-29", 35.41, 105.57], ["2027-02-28", 35.41, 70.16],
+    ["2027-03-29", 35.41, 34.75], ["2027-04-29", 34.75, 0],
+  ]);
+  assert.equal(rows.find(row => row.billId === "car" && row.date === "2027-04-29")?.rollover, 0.66);
+  assert.equal(rows.at(-1)?.date, "2027-05-12");
+});
+
+test("remaining schedule ignores settled cash, recomputes partial balances, and preserves cached plan order", () => {
+  const allocations = remainingDatedDebtAllocations(plan.allocations, [
+    { sourceType: "bill", billId: "camera", date: "2026-08-11", amount: 103 },
+    { sourceType: "extra", billId: "concert", date: "2026-08-15", amount: 9.99 },
+  ]).reverse();
+  const original = structuredClone(allocations);
+  const rows = buildDebtPaymentSchedule({
+    today: "2026-08-15", horizonMonths: 1,
+    getDebtPlanForMonth: () => plan, getRemainingDebtPlanForMonth: () => ({ ...plan, allocations }),
+    getDebtSourceCommitment: () => undefined,
+  });
+  assert.deepEqual(rows.map(row => [row.date, row.amount, row.balanceBefore, row.balanceAfter]), [
+    ["2026-08-15", 10.01, 319, 308.99], ["2026-08-29", 35, 308.99, 273.99],
+  ]);
+  assert.deepEqual(allocations, original);
+});
+
+test("long-term schedule skips months without cash, honors the projection limit and separates same-name debts", () => {
+  const sameNames = {
+    ...plan,
+    allocations: plan.allocations.map(allocation => ({ ...allocation, targetBillName: "Card" })),
+  };
+  let reads = 0;
+  const rows = buildDebtPaymentSchedule({
+    today: "2026-06-20", horizonMonths: MAX_PAYOFF_MONTHS + 1,
+    getDebtPlanForMonth: () => sameNames,
+    getRemainingDebtPlanForMonth: (month, year) => {
+      reads++;
+      return month === 7 && year === 2026 ? sameNames : { ...plan, allocations: [] };
+    },
+    getDebtSourceCommitment: () => undefined,
+  });
+  assert.equal(reads, MAX_PAYOFF_MONTHS);
+  assert.deepEqual(rows.slice(0, 2).map(row => [row.billId, row.name, row.balanceAfter]), [
+    ["camera", "Card", 0], ["concert", "Card", 261],
+  ]);
+});
+
+test("pending cash is identified once, and posted principal in a pause month affects later balances without showing twice", () => {
+  for (const state of ["pending", "posted"] as const) {
+    const date = "2026-08-11";
+    const commitment = { sourceBillId: "card", date, state, amount: 40 };
+    const full = projectDatedSnowballMonth({
+      debts: [{ id: "card", name: "Card", balance: 300, minimum: 100, apr: 0, dueDay: 11, included: true,
+        sourceSettlementsApplied: true, committedPaymentsByDate: new Map([[date, 40]]),
+        requiredPaymentsByDate: new Map([[date, 40], ["2026-08-25", 50]]) }],
+      method: "snowball", month: 7, year: 2026, paymentDatesByDebtId: new Map([["card", [date, "2026-08-25"]]]),
+    });
+    const allocations = applyDebtSourceCommitments(full.allocations, [commitment]);
+    const rows = buildDebtPaymentSchedule({
+      today: "2026-08-20", horizonMonths: 1,
+      getDebtPlanForMonth: () => full, getRemainingDebtPlanForMonth: () => ({ ...full, allocations }),
+      getDebtSourceCommitment: (_, day) => day === date ? commitment : undefined,
+    });
+    assert.deepEqual(rows.map(row => [row.date, row.amount, row.pending, row.balanceBefore, row.balanceAfter]), [
+      ...(state === "pending" ? [[date, 40, 40, 300, 260]] : []), ["2026-08-25", 50, 0, 260, 210],
+    ]);
+  }
+});
 
 test("planner rows use the canonical dated payment and rollover amounts", () => {
   const remainingPlan: DatedSnowballMonthPlanResult = {

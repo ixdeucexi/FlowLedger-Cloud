@@ -1,5 +1,5 @@
-import { orderDebts, type DatedDebtAllocation, type DatedSnowballMonthPlanResult, type DebtMethod } from "./snowball";
-import type { DebtMonthSettlement } from "./debtPlanDomain";
+import { MAX_PAYOFF_MONTHS, orderDebts, type DatedDebtAllocation, type DatedSnowballMonthPlanResult, type DebtMethod } from "./snowball";
+import { advanceDebtProjectionWithCommitments, type DebtMonthSettlement, type DebtSourceCommitment } from "./debtPlanDomain";
 import type { DebtPaymentPause } from "./debtPaymentPause";
 
 export type SnowballPlannerDebt = {
@@ -128,6 +128,83 @@ export function buildSnowballTimeline(
       total: cents(datedAllocations.reduce((sum, allocation) => sum + allocation.amount, 0)),
     }))
     .sort((left, right) => left.date.localeCompare(right.date));
+}
+
+export type DebtPaymentInstallment = {
+  date: string;
+  billId: string;
+  name: string;
+  amount: number;
+  balanceBefore: number;
+  balanceAfter: number;
+  required: number;
+  extra: number;
+  rollover: number;
+  /** Part of the total already pending at the bank. Bank cash can exceed the balance. */
+  pending: number;
+};
+
+type ReadDebtMonth = (month: number, year: number) => DatedSnowballMonthPlanResult | null;
+
+/** Group the saved plan by creditor and date, retaining earlier unpaid dates this month. */
+export function buildDebtPaymentSchedule(input: {
+  today: string;
+  horizonMonths: number;
+  getDebtPlanForMonth: ReadDebtMonth;
+  getRemainingDebtPlanForMonth: ReadDebtMonth;
+  getDebtSourceCommitment: (billId: string, date: string) => DebtSourceCommitment | undefined;
+}): DebtPaymentInstallment[] {
+  const [startYear, startMonth] = input.today.split("-").map(Number);
+  const horizon = Math.min(MAX_PAYOFF_MONTHS, Math.trunc(input.horizonMonths));
+  const rows: DebtPaymentInstallment[] = [];
+  for (let offset = 0; offset < horizon; offset++) {
+    const index = startMonth - 1 + offset;
+    const month = index % 12;
+    const year = startYear + Math.floor(index / 12);
+    const remaining = input.getRemainingDebtPlanForMonth(month, year);
+    if (!remaining?.allocations.length) continue;
+    const full = input.getDebtPlanForMonth(month, year);
+    if (!full) continue;
+
+    // Remaining allocations already reflect partial matches and pending cash, but
+    // their original before/after balances can be stale. Replay them from this
+    // month's interest-adjusted opening balances using Forecast's own projector.
+    const allocations = [...remaining.allocations];
+    const posted = new Set<DebtSourceCommitment>();
+    for (const allocation of full.allocations) {
+      if (!allocation.sourceSettlementsApplied || !allocation.sourceBillId) continue;
+      const commitment = input.getDebtSourceCommitment(allocation.sourceBillId, allocation.date);
+      // In a month with pauses, the projector needs the posted source to apply
+      // its principal before later payments. It removes that cash row itself.
+      if (commitment?.state === "posted") {
+        posted.add(commitment);
+        allocations.push(allocation);
+      }
+    }
+    allocations.sort((a, b) => a.date.localeCompare(b.date));
+    const projected = advanceDebtProjectionWithCommitments(
+      { ...full, allocations }, [], 0, [...posted], full.allocations,
+    );
+    const installments = new Map<string, DebtPaymentInstallment>();
+    for (const payment of projected.allocations) {
+      const key = `${payment.date}:${payment.targetBillId}`;
+      let row = installments.get(key);
+      if (!row) {
+        row = {
+          date: payment.date, billId: payment.targetBillId, name: payment.targetBillName,
+          amount: 0, required: 0, extra: 0, rollover: 0, pending: 0,
+          balanceBefore: payment.balanceBefore, balanceAfter: payment.balanceAfter,
+        };
+        installments.set(key, row);
+        rows.push(row);
+      }
+      row.amount = cents(row.amount + payment.amount);
+      row[payment.kind] = cents(row[payment.kind] + payment.amount);
+      row.balanceAfter = payment.balanceAfter;
+      if (payment.id.startsWith("pending-debt:")) row.pending = cents(row.pending + payment.amount);
+    }
+  }
+  return rows;
 }
 
 export function payoffMonthsSooner(
