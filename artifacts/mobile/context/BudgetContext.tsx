@@ -250,6 +250,13 @@ export interface ReconcileTransactionInput {
   plannedAmount?: number;
   settlement?: "exact" | "full" | "partial" | "split" | "extra_principal";
   extraCategory?: string;
+  earlyIncome?: {
+    bankDate: string;
+    incomeName: string;
+    skipped: boolean;
+    manualId?: string;
+    manualDate?: string;
+  };
 }
 
 export interface CreateSpendingBucketForTransactionInput {
@@ -5399,7 +5406,13 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const matchedIncome = rawInput.resolution === "income"
       ? incomes.find(income => income.id === rawInput.targetId)
       : undefined;
-    const input = matchedIncome
+    const early = rawInput.earlyIncome;
+    if (early && (!matchedIncome || rawInput.settlement !== "exact" || !rawInput.occurrenceDate
+      || rawInput.plannedAmount !== transaction.amount || transaction.date !== early.bankDate
+      || matchedIncome.name !== early.incomeName)) {
+      throw new Error("The deposit or payday changed. Refresh Review and try again.");
+    }
+    const input = matchedIncome && !early
       ? {
           ...rawInput,
           occurrenceDate: resolveIncomeMatchOccurrenceDate(
@@ -5447,6 +5460,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (demoMode) {
+      const replacement = early?.manualId ? transactions.find(row => row.id === early.manualId) : undefined;
+      if (early?.manualId && (!replacement || replacement.date !== early.manualDate || replacement.amount !== transaction.amount)) {
+        throw new Error("The manual income changed. Refresh Review and try again.");
+      }
       const eligibleManualIds = input.resolution === "manual"
         ? new Set(manualActivityMatchCandidates(transactions, transaction.date, transaction.id, bills, true, pendingPlanMatches).map(item => item.billId))
         : undefined;
@@ -5478,7 +5495,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           : input.resolution,
         targetId: input.targetId,
         source: input.resolution === "manual" ? "transaction" : undefined,
-        name: input.resolution === "snowball" ? snowballDebt?.name
+        ...(early ? { earlyIncome: true } : {}),
+        name: input.resolution === "income" ? matchedIncome?.name
+          : input.resolution === "snowball" ? snowballDebt?.name
           : input.resolution === "manual" ? manualTarget?.note || manualTarget?.category
           : undefined,
         category: input.resolution === "category" ? input.targetId : undefined,
@@ -5499,6 +5518,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         setGoals(previous => previous.map(item => item.id === reviewBucket.id
           ? { ...item, current_amount: roundMoney(item.current_amount + applied) } : item));
       }
+      if (replacement) demoManualMatchTargets.current.set(input.transactionId, replacement);
       if (manualTarget) {
         demoManualMatchTargets.current.set(input.transactionId, manualTarget);
         demoManualBankRestore.current.set(input.transactionId, {
@@ -5510,7 +5530,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         });
       }
       setTransactions(previous => previous
-        .filter(item => input.resolution !== "manual" || item.id !== input.targetId)
+        .filter(item => item.id !== replacement?.id && (input.resolution !== "manual" || item.id !== input.targetId))
         .map(item => item.id === input.transactionId ? {
         ...item,
         category: input.resolution === "category" ? input.targetId ?? item.category
@@ -5562,7 +5582,19 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
 
     const saveOperationId = markSaveStarted();
     try {
-      const result = input.resolution === "snowball"
+      const result = early
+        ? await supabase.rpc("reconcile_early_income", {
+          p_transaction_id: input.transactionId,
+          p_income_id: input.targetId,
+          p_occurrence_date: input.occurrenceDate,
+          p_planned_amount: input.plannedAmount,
+          p_bank_date: early.bankDate,
+          p_income_name: early.incomeName,
+          p_skipped: early.skipped,
+          p_manual_id: early.manualId ?? null,
+          p_manual_date: early.manualDate ?? null,
+        })
+        : input.resolution === "snowball"
         ? await supabase.rpc("reconcile_snowball_transaction", {
           p_transaction_id: input.transactionId,
           p_debt_id: input.targetId ?? null,
@@ -5590,7 +5622,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         });
       if (result.error) {
         let recovered = false;
-        if (isAlreadyReviewedError(result.error)) {
+        if (!early && isAlreadyReviewedError(result.error)) {
           // Snowball/manual RPCs can commit before a response is interrupted.
           // Verify the stored decision is exactly the requested decision; a
           // conflicting second review must still fail visibly.
@@ -5818,7 +5850,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           return restored ? { ...bill, balance: roundMoney(bill.balance + restored) } : bill;
         })));
       }
-      const restoredManualTarget = wasManualMatch ? demoManualMatchTargets.current.get(transactionId) : undefined;
+      const restoredManualTarget = demoManualMatchTargets.current.get(transactionId);
       const restoredBank = wasManualMatch ? demoManualBankRestore.current.get(transactionId) : undefined;
       setTransactions(previous => {
         const restored = restoredManualTarget && !previous.some(item => item.id === restoredManualTarget.id)
@@ -5844,7 +5876,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         user_edited_at: wasManualMatch ? restoredBank?.user_edited_at : item.user_edited_at,
         } : item);
       });
-      if (wasManualMatch) {
+      if (wasManualMatch || restoredManualTarget) {
         demoManualMatchTargets.current.delete(transactionId);
         demoManualBankRestore.current.delete(transactionId);
       }

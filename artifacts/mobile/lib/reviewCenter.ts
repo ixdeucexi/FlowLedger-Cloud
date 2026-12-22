@@ -1,5 +1,7 @@
 import { isScheduledSnowballPlanTransaction, snowballPaymentName } from "./debtPaymentPlan";
-import { getEffectiveIncomeAmount, getIncomeMatchOccurrenceDates, getIncomeOccurrenceDays, resolveIncomeMatchOccurrenceDate, type ScheduledIncome } from "./schedule";
+import type { Transaction } from "./financialProjectionTypes";
+import { remainingPlannedAmount } from "./ledgerEngine";
+import { getEffectiveIncomeAmount, isValidDateInMonth, getIncomeMatchOccurrenceDates, getIncomeOccurrenceDays, resolveIncomeMatchOccurrenceDate, type ScheduledIncome } from "./schedule";
 
 export interface ReviewAllocationLike {
   type: "bill" | "income" | "planned_expense" | "category" | "transfer" | "extra_principal";
@@ -10,6 +12,7 @@ export interface ReviewAllocationLike {
   category?: string | null;
   occurrenceDate?: string;
   plannedAmount?: number;
+  earlyIncome?: boolean;
   settlement?: "exact" | "full" | "partial" | "split" | "extra_principal" | "regular";
 }
 
@@ -67,6 +70,8 @@ export interface ReviewTarget {
   plannedAmount: number;
   occurrenceDate: string;
   isDebt?: boolean;
+  skippedPayday?: boolean;
+  partiallyReceived?: boolean;
 }
 
 export interface ReviewIncomeLike extends ScheduledIncome {
@@ -230,45 +235,80 @@ export function rankReviewTargets(transaction: Pick<ReviewTransactionLike, "amou
   }).sort((left, right) => right.score - left.score || left.daysApart - right.daysApart || left.amountDifference - right.amountDifference);
 }
 
+/** Calendar month after the bank posting, independent of today and local timezone. */
+export function nextIncomeMonth(transactionDate: string): string | null {
+  const [year, month] = transactionDate.slice(0, 7).split("-").map(Number);
+  if (month < 1 || month > 12 || !isValidDateInMonth(transactionDate.slice(0, 10), month - 1, year)) return null;
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+}
+
 export function incomeReviewTargets(
   incomes: ReviewIncomeLike[],
   transactionDate: string,
   matches: Map<string, ReviewAllocationLike>,
+  view: "nearby" | "next" = "nearby",
+  depositAmount?: number,
 ): ReviewTarget[] {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(transactionDate.slice(0, 10))) return [];
-  const date = transactionDate.slice(0, 10);
-  const [currentYear, currentMonthNumber] = date.split("-").map(Number);
-  const currentMonth = currentMonthNumber - 1;
-  const currentPrefix = date.slice(0, 7);
+  const following = nextIncomeMonth(transactionDate);
+  if (!following) return [];
+  const prefix = view === "next" ? following : transactionDate.slice(0, 7);
+  const [year, monthNumber] = prefix.split("-").map(Number);
+  const month = monthNumber - 1;
   const targets: ReviewTarget[] = [];
 
-  incomes.forEach(income => {
-    const occurrenceDates = new Set(
-      getIncomeOccurrenceDays(income, currentMonth, currentYear)
-        .map(day => `${currentPrefix}-${String(day).padStart(2, "0")}`),
-    );
-    getIncomeMatchOccurrenceDates(income, date)
-      .filter(occurrenceDate => !occurrenceDate.startsWith(currentPrefix))
-      .forEach(occurrenceDate => occurrenceDates.add(occurrenceDate));
-
-    occurrenceDates.forEach(occurrenceDate => {
-      const [year, monthNumber] = occurrenceDate.split("-").map(Number);
-      const plannedAmount = getEffectiveIncomeAmount(income, monthNumber - 1, year);
+  for (const income of incomes) {
+    const activeDays = getIncomeOccurrenceDays(income, month, year);
+    // Only explicit next-month lookup can surface a skipped date, and only
+    // if it is still a real payday under the current recurring schedule.
+    const days = view === "next" && income.excluded_dates?.length
+      ? getIncomeOccurrenceDays({ ...income, excluded_dates: [] }, month, year)
+      : activeDays;
+    const dates = new Set(days.map(day => `${prefix}-${String(day).padStart(2, "0")}`));
+    if (view === "nearby") {
+      for (const date of getIncomeMatchOccurrenceDates(income, transactionDate)) dates.add(date);
+    }
+    for (const occurrenceDate of dates) {
+      const [payYear, payMonth, day] = occurrenceDate.split("-").map(Number);
       const previous = matches.get(occurrenceKey(income.id, occurrenceDate));
-      const remaining = Math.max(0, plannedAmount - Number(previous?.amount || 0));
-      if (remaining <= 0.005) return;
+      const amount = getEffectiveIncomeAmount(income, payMonth - 1, payYear);
+      const remaining = Math.round(remainingPlannedAmount(amount, previous) * 100) / 100;
+      if (!Number.isFinite(remaining) || remaining <= 0) continue;
+      const skipped = view === "next" && !activeDays.includes(day);
+      if (skipped && (previous || remaining !== depositAmount)) continue;
       targets.push({
-        type: "income",
-        id: income.id,
-        name: income.name,
-        category: "Income",
-        plannedAmount: remaining,
-        occurrenceDate,
+        type: "income", id: income.id, name: income.name, category: "Income",
+        plannedAmount: remaining, occurrenceDate,
+        ...(skipped ? { skippedPayday: true } : {}),
+        ...(previous ? { partiallyReceived: true } : {}),
       });
-    });
-  });
-
+    }
+  }
   return targets;
+}
+
+/** Candidate only. Review also checks the resolved bank account and asks the
+ * editor to explicitly confirm the exact manual entry before replacing it. */
+export function earlyIncomeReplacements(
+  transactions: readonly Transaction[],
+  bank: Transaction,
+  target: ReviewTarget,
+): Transaction[] {
+  if (target.type !== "income" || target.partiallyReceived || bank.amount <= 0
+    || bank.amount !== target.plannedAmount || !target.name.trim()
+    || target.occurrenceDate.slice(0, 7) !== nextIncomeMonth(bank.date)) return [];
+  return transactions.filter(row =>
+    row.id !== bank.id && row.amount === bank.amount && row.date >= bank.date
+    && row.date.slice(0, 7) === bank.date.slice(0, 7)
+    && row.household_id === bank.household_id && row.budget_id === bank.budget_id
+    && (row.source == null || row.source === "manual") && row.category === "Income"
+    && row.note?.trim().toLowerCase() === target.name.trim().toLowerCase()
+    && Boolean(row.forecast_account_ref || row.account_id)
+    && !row.pending && !row.removed_at && !row.deleted_at && !row.transfer_group_id && !row.import_hash
+    && !row.plaid_account_id && !row.plaid_transaction_id && !row.linked_bill_id && !row.linked_income_id
+    && !row.linked_plan_id && !row.linked_plan_type && !row.debt_applied_bill_id && !row.debt_applied_amount
+    && row.review_status === "legacy_reviewed" && !row.review_resolution
+    && !row.reviewed_at && !row.reviewed_by && !row.review_allocations?.length
+  );
 }
 
 function normalizedMerchant(value: string) {
@@ -370,6 +410,9 @@ export function resolvedMatchedIncomeAllocation(
   incomesById: ReadonlyMap<string, ReviewIncomeLike>,
 ): ReviewAllocationLike {
   if (allocation.type !== "income" || !allocation.targetId || !allocation.occurrenceDate) return allocation;
+  // An explicitly confirmed early payday can be absent from the active
+  // schedule. Never remap it to a different week when rebuilding Forecast.
+  if (allocation.earlyIncome) return allocation;
   const income = incomesById.get(allocation.targetId);
   if (!income) return allocation;
   const occurrenceDate = resolveIncomeMatchOccurrenceDate(income, transactionDate, allocation.occurrenceDate);

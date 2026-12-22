@@ -128,6 +128,7 @@ export interface PendingBankTransaction {
 }
 
 export interface ReviewAllocation {
+  earlyIncome?: boolean;
   type:
     | "bill"
     | "income"

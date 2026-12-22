@@ -6,7 +6,7 @@ import type { Goal, PendingBankTransaction, Transaction } from "./financialProje
 import { prioritizePendingPlanTarget, type PendingPlanMatch } from "./pendingPlanMatches";
 import { reviewBucketTargets } from "./reviewBucketTargets";
 
-import { allocationLabel, allocationTotal, applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, countReviewQueue, forgottenBillSettlement, groupPlannedExpenseAllocations, groupReviewTargets, incomeReviewTargets, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, occurrenceKey, prioritizeReviewTransaction, prioritizeSavedBillTarget, rankReviewTargets, reviewAllocationsAreBalanced, reviewedBillMonthSettlement, reviewedBillOccurrenceSettlements, reviewQueueAfterSkips, reviewSettlementSummary, reviewTransactionRemaining, scheduledSnowballReviewTargets, transactionCategoryParts, transactionDisplayName } from "./reviewCenter";
+import { allocationLabel, allocationTotal, applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, countReviewQueue, earlyIncomeReplacements, forgottenBillSettlement, groupPlannedExpenseAllocations, groupReviewTargets, incomeReviewTargets, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, occurrenceKey, prioritizeReviewTransaction, prioritizeSavedBillTarget, rankReviewTargets, reviewAllocationsAreBalanced, reviewedBillMonthSettlement, reviewedBillOccurrenceSettlements, reviewQueueAfterSkips, reviewSettlementSummary, reviewTransactionRemaining, scheduledSnowballReviewTargets, transactionCategoryParts, transactionDisplayName } from "./reviewCenter";
 
 test("reviewed occurrence totals retain cent rounding after matched-index reuse", () => {
   const shared = {
@@ -757,4 +757,70 @@ test("review never promotes a mismatched provider transaction, stale link, resol
     assert.equal(review.options.length, 0);
     assert.equal(review.assignment?.id, linked.id);
   }
+});
+
+test("next month lists real paydays past the nearby window with their new-year amounts", () => {
+  const incomes = [{
+    id: "pay", name: "Paycheck", amount: 1200, frequency: "monthly" as const,
+    start_date: "2026-07-22", next_payment_date: "2027-01-22",
+    amount_history: [{ effective_from: "2027-01", amount: 1500 }],
+  }];
+  const nearby = incomeReviewTargets(incomes, "2026-12-22", new Map());
+  assert.deepEqual(nearby.map(t => [t.occurrenceDate, t.plannedAmount]), [["2026-12-22", 1200]]);
+  const next = incomeReviewTargets(incomes, "2026-12-22", new Map(), "next", 1500);
+  assert.deepEqual(next.map(t => [t.occurrenceDate, t.plannedAmount]), [["2027-01-22", 1500]]);
+  assert.equal(incomeReviewTargets(incomes, "2026-11-31", new Map(), "next").length, 0);
+  assert.equal(incomeReviewTargets([{ ...incomes[0], start_date: "2027-01-23" }], "2026-12-22", new Map(), "next").length, 0);
+});
+
+test("only explicit exact early review can select a skipped payday and the saved date stays pinned", () => {
+  const incomes = [{
+    id: "pay", name: "Paycheck", amount: 1500, frequency: "weekly" as const,
+    start_date: "2026-07-03", next_payment_date: "2027-01-04", excluded_dates: ["2027-01-04", "2027-01-05"],
+  }];
+  const offered = (amount: number) => incomeReviewTargets(incomes, "2026-12-22", new Map(), "next", amount);
+  assert.deepEqual(offered(1500).map(t => t.occurrenceDate), ["2027-01-04", "2027-01-11", "2027-01-18", "2027-01-25"]);
+  assert.equal(offered(1500)[0].skippedPayday, true);
+  assert.equal(offered(1499.99).some(t => t.skippedPayday), false);
+  assert.equal(incomeReviewTargets(incomes, "2026-12-22", new Map(), "nearby", 1500).some(t => t.skippedPayday), false);
+  const matches = matchedIncomeOccurrenceAllocations([{
+    id: "deposit", amount: 1500, note: "Deposit", date: "2026-12-22", category: "Income", review_status: "matched",
+    review_allocations: [{ type: "income", amount: 1500, plannedAmount: 1500, settlement: "exact",
+      targetId: "pay", occurrenceDate: "2027-01-04", earlyIncome: true }],
+  }], incomes);
+  assert.equal(matches.get("pay:2027-01-04")?.amount, 1500);
+  assert.equal(matches.has("pay:2026-12-21"), false);
+  assert.equal(incomeReviewTargets(incomes, "2026-12-22", matches, "next", 1500).length, 3);
+});
+
+test("fully settled short deposits stay closed, partial receipts offer just the open portion", () => {
+  const incomes = [{ id: "pay", name: "Pay", amount: 1500, frequency: "biweekly" as const, next_payment_date: "2027-01-08" }];
+  const matches = matchedIncomeOccurrenceAllocations([{
+    id: "receipt", amount: 1100, note: "Deposit", date: "2026-12-22", category: "Income", review_status: "matched",
+    review_allocations: [
+      { type: "income", targetId: "pay", occurrenceDate: "2027-01-08", amount: 600, plannedAmount: 1500, settlement: "full" },
+      { type: "income", targetId: "pay", occurrenceDate: "2027-01-22", amount: 500, plannedAmount: 1500, settlement: "partial" },
+    ],
+  }], incomes);
+  const open = incomeReviewTargets(incomes, "2026-12-22", matches, "next", 1000);
+  assert.deepEqual(open.map(t => [t.occurrenceDate, t.plannedAmount, t.partiallyReceived]), [["2027-01-22", 1000, true]]);
+});
+
+test("early replacement requires a matching untouched manual inflow in the posting month", () => {
+  const entry: Transaction = {
+    id: "entry", date: "2026-12-28", note: "Pay", category: "Income", review_status: "legacy_reviewed",
+    amount: 1500, household_id: "a", budget_id: "b", forecast_account_ref: "bank:one",
+  };
+  const bank: Transaction = { ...entry, id: "bank", date: "2026-12-22", source: "plaid", review_status: "needs_review" };
+  const target = { id: "pay", name: "Pay", category: "Income", plannedAmount: 1500, type: "income" as const, occurrenceDate: "2027-01-04" };
+  const changes: Partial<Transaction>[] = [
+    { source: "plaid" }, { date: "2026-12-21" }, { date: "2027-01-01" }, { transfer_group_id: "x" },
+    { budget_id: "c" }, { household_id: "other" }, { amount: 1499 }, { note: "Other" }, { import_hash: "abc" },
+    { review_status: "matched" }, { category: "Transfer" }, { reviewed_at: "yesterday" }, { pending: true },
+    { removed_at: "bad" }, { deleted_at: "bad" }, { forecast_account_ref: null }, { linked_income_id: "pay" },
+  ];
+  const rows = [bank, entry, ...changes.map((change, index) => ({ ...entry, id: String(index), ...change }))];
+  assert.deepEqual(earlyIncomeReplacements(rows, bank, target), [entry]);
+  assert.deepEqual(earlyIncomeReplacements(rows, bank, { ...target, partiallyReceived: true }), []);
+  assert.deepEqual(earlyIncomeReplacements(rows, bank, { ...target, occurrenceDate: "2026-12-28" }), []);
 });

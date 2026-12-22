@@ -852,7 +852,9 @@ export default function MonthlyScreen() {
     [calendarTransactions],
   );
   const billOccurrenceMatches = useMemo(() => matchedOccurrenceAllocations(txList, "bill"), [txList]);
-  const incomeOccurrenceMatches = useMemo(() => matchedIncomeOccurrenceAllocations(txList, incomes), [txList, incomes]);
+  // Early deposits can settle a payday in a different month. Only the list
+  // of actual cash entries is scoped to the month in which they posted.
+  const incomeOccurrenceMatches = useMemo(() => matchedIncomeOccurrenceAllocations(transactions, incomes), [transactions, incomes]);
   const incomesById = useMemo(() => new Map(incomes.map(income => [income.id, income])), [incomes]);
   const pendingBillOccurrenceKeys = useMemo(
     () => pendingOccurrenceKeySet(pendingPlanMatches, pendingBankTransactions),

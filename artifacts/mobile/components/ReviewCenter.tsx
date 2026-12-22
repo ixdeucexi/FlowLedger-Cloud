@@ -31,7 +31,7 @@ import { adjacentBillMatchCandidates } from "@/lib/billMatchCandidates";
 import { resolveBillOccurrencePayment } from "@/lib/billOccurrencePayment";
 import { nextPlannedDebtPayment, snowballTargetDebtId } from "@/lib/billSurplusRouting";
 import { confirmAction } from "@/lib/confirmAction";
-import { applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, forgottenBillSettlement, groupReviewTargets, incomeReviewTargets, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, occurrenceKey, prioritizeReviewTransaction, prioritizeSavedBillTarget, rankReviewTargets, reviewQueueAfterSkips, scheduledSnowballReviewTargets, type RankedReviewTarget, type ReviewTarget } from "@/lib/reviewCenter";
+import { applyMatchMemory, buildForgottenBillDefaults, buildReviewQueue, earlyIncomeReplacements, forgottenBillSettlement, groupReviewTargets, incomeReviewTargets, matchedIncomeOccurrenceAllocations, matchedOccurrenceAllocations, nextIncomeMonth, occurrenceKey, prioritizeReviewTransaction, prioritizeSavedBillTarget, rankReviewTargets, reviewQueueAfterSkips, scheduledSnowballReviewTargets, type RankedReviewTarget, type ReviewTarget } from "@/lib/reviewCenter";
 import { subscriptionLinkKeys } from "@/lib/competitiveGrowth";
 import { createForgottenBillAndReconcile } from "@/lib/atomicFinancialMutations";
 import { assertFinancialMutationOnline } from "@/lib/networkStatus";
@@ -51,16 +51,19 @@ function money(value: number) {
   return `$${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function displayDate(value: string) {
+function displayDate(value: string, includeYear = true) {
   const [year, month, day] = value.split("-").map(Number);
   const date = new Date(year, month - 1, day);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: includeYear ? "numeric" : undefined });
 }
 
 type VarianceChoice = { scope: string; transaction: Transaction; target: RankedReviewTarget; direction: "lower" | "higher" };
+type EarlyIncomeChoice = { scope: string; target: RankedReviewTarget; entries: Transaction[] };
 
 function sameReviewTarget(left: RankedReviewTarget, right: RankedReviewTarget) {
   return left.type === right.type && left.id === right.id && left.isDebt === right.isDebt
+    && (left.type !== "income" || (left.name === right.name && left.skippedPayday === right.skippedPayday
+      && left.partiallyReceived === right.partiallyReceived))
     && left.occurrenceDate === right.occurrenceDate && left.plannedAmount === right.plannedAmount;
 }
 
@@ -258,6 +261,13 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     [current, pendingPlanMatches, forecastAccounts]);
   const approvalScope = JSON.stringify([targetFilterScope, current?.amount, current?.date, current?.plaid_transaction_id,
     current?.plaid_account_id, linked?.id, linked?.updated_at, linked?.target_type, linked?.target_id, linked?.occurrence_date]);
+  const incomeScope = current && current.amount > 0
+    ? JSON.stringify([approvalScope, reviewAccountRef, reviewFilter, matchingAccountFilter, matchingPeriod?.month, matchingPeriod?.year])
+    : null;
+  const [nextMonthScope, setNextMonthScope] = useState<string | null>(null);
+  const nextMonth = incomeScope !== null && nextMonthScope === incomeScope;
+  const [earlyChoice, setEarlyChoice] = useState<EarlyIncomeChoice | null>(null);
+  useEffect(() => { setNextMonthScope(null); }, [incomeScope]);
   const changingMatch = Boolean(linked && changeScope === approvalScope);
   const assigned = changingMatch || (linked?.target_type === "bucket" && linked.id !== reviewBuckets.assignment?.id)
     ? undefined : linked;
@@ -369,7 +379,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
           candidates.push({ type: "decision", id: decision.id, name: decision.name, category: "Calendar plan", plannedAmount, occurrenceDate: occurrenceDate.slice(0, 10) });
         });
     } else {
-      candidates.push(...incomeReviewTargets(incomes, current.date, incomeMatches));
+      candidates.push(...incomeReviewTargets(incomes, current.date, incomeMatches, nextMonth ? "next" : "nearby", current.amount));
     }
     const source = resolveTransactionAccountRef(current);
     const eligibleCandidates = candidates.filter(target => {
@@ -382,7 +392,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       .find(Boolean);
     const linkedRanking = prioritizeSavedBillTarget(learnedRanking, savedBillId);
     return assigned ? prioritizePendingPlanTarget(linkedRanking, current.id, [assigned]) : linkedRanking;
-  }, [assigned, bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, getOverride, goals, incomes, reviewBuckets, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
+  }, [assigned, bills, current, decisions, extraPayments, getBillOccurrenceAmount, getBillOccurrencesInMonth, getMonthlyBills, getOverride, goals, incomes, nextMonth, reviewBuckets, subscriptionBillLinks, transactions, forecastAccounts, resolveTransactionAccountRef, showOtherAccounts]);
   const groupedTargets = useMemo(() => groupReviewTargets(targets), [targets]);
   const filteredTargets = useMemo(() => reviewTargetsForKind(targets, targetKind), [targets, targetKind]);
   const suggestion = targets[0];
@@ -420,9 +430,25 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   };
 
   // A refresh can replace the charge or settle the installment while the variance sheet is open.
-  const reviewScope = JSON.stringify([approvalScope, changingMatch, showOtherAccounts, canEditHousehold, startupCoreReady, accountForecastReady]);
-  const liveReview = useRef({ scope: reviewScope, targets });
-  liveReview.current = { scope: reviewScope, targets };
+  const reviewScope = JSON.stringify([approvalScope, changingMatch, showOtherAccounts, canEditHousehold, startupCoreReady, accountForecastReady, incomeScope, nextMonth]);
+  const replacementEntries = (target: RankedReviewTarget) => {
+    const account = current && resolveTransactionAccountRef(current);
+    if (!current || !account) return [];
+    return earlyIncomeReplacements(transactions, current, target)
+      .filter(entry => resolveTransactionAccountRef(entry) === account);
+  };
+  // A refresh must never turn a replacement into a second paycheck, or offer a stale entry.
+  const earlyPrompt = useMemo(() => {
+    if (!earlyChoice || earlyChoice.scope !== reviewScope || !targets.some(row => sameReviewTarget(row, earlyChoice.target))) return null;
+    const entries = replacementEntries(earlyChoice.target);
+    return entries.length === earlyChoice.entries.length && entries.every((entry, index) => {
+      const previous = earlyChoice.entries[index];
+      return entry.id === previous.id && entry.date === previous.date && entry.amount === previous.amount && entry.note === previous.note;
+    }) ? earlyChoice : null;
+  }, [earlyChoice, reviewScope, targets, current, transactions, resolveTransactionAccountRef]);
+  useEffect(() => { if (earlyChoice && !earlyPrompt) setEarlyChoice(null); }, [earlyChoice, earlyPrompt]);
+  const liveReview = useRef({ scope: reviewScope, targets, earlyPrompt });
+  liveReview.current = { scope: reviewScope, targets, earlyPrompt };
   const targetStillOpen = (target: RankedReviewTarget) => liveReview.current.scope === reviewScope
     && liveReview.current.targets.some(row => sameReviewTarget(row, target));
   const variance = varianceChoice?.scope === reviewScope && targets.some(row => sameReviewTarget(row, varianceChoice.target))
@@ -733,6 +759,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       setLastCompleted(action);
       setRedoAction(null);
       setCompletedThisVisit(value => value + 1);
+      setEarlyChoice(null);
       setVariance(null);
       setSplitCategory(null);
       setUnplannedChargeVisible(false);
@@ -827,7 +854,12 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     }
   };
 
-  const resolveTarget = async (target: RankedReviewTarget, settlement: ReconcileTransactionInput["settlement"], extraCategory?: string) => {
+  const resolveTarget = async (
+    target: RankedReviewTarget,
+    settlement: ReconcileTransactionInput["settlement"],
+    extraCategory?: string,
+    earlyIncome?: ReconcileTransactionInput["earlyIncome"],
+  ) => {
     if (!current) return;
     const actual = Math.abs(current.amount);
     const difference = Math.abs(actual - target.plannedAmount);
@@ -864,7 +896,20 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       plannedAmount: target.plannedAmount,
       settlement,
       extraCategory,
+      ...(earlyIncome ? { earlyIncome } : {}),
     }, notice);
+  };
+
+  const confirmEarlyIncome = (entry?: Transaction) => {
+    if (!current || !earlyPrompt || liveReview.current.earlyPrompt !== earlyPrompt || saving || reviewInFlightRef.current
+      || !accountForecastReady || !targetStillOpen(earlyPrompt.target) || (entry && !earlyPrompt.entries.includes(entry))) return;
+    const { target } = earlyPrompt;
+    void resolveTarget(target, "exact", undefined, {
+      bankDate: current.date,
+      incomeName: target.name,
+      skipped: Boolean(target.skippedPayday),
+      ...(entry ? { manualId: entry.id, manualDate: entry.date } : {}),
+    });
   };
 
   const closeBucketAfterPartialMatch = async () => {
@@ -898,6 +943,14 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       return;
     }
     if (Math.abs(actual - target.plannedAmount) < 0.005) {
+      if (target.type === "income") {
+        if (liveReview.current.earlyPrompt || liveReview.current.targets !== targets) return;
+        const entries = replacementEntries(target);
+        if (target.skippedPayday || entries.length) {
+          setEarlyChoice({ scope: reviewScope, target, entries });
+          return;
+        }
+      }
       void resolveTarget(target, "exact");
       return;
     }
@@ -1027,18 +1080,25 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
 
   const total = Math.max(initialTotal.current, completedThisVisit + queue.length);
   const position = Math.min(total, completedThisVisit + skippedIds.length + 1);
+  const followingMonth = current && current.amount > 0 ? nextIncomeMonth(current.date) : null;
+  const nextMonthLabel = followingMonth
+    ? new Date(`${followingMonth}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    : "";
   const renderTarget = (target: RankedReviewTarget, index: number) => current ? (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Match ${transactionName(current)} to ${target.name}`} key={`${target.type}-${target.id}-${target.occurrenceDate}`} disabled={saving} onPress={() => chooseTarget(target)} style={({ pressed }) => [styles.targetRow, { backgroundColor: c.muted, borderColor: index === 0 && target.score >= 48 ? c.success + "66" : c.border, opacity: saving ? 0.55 : pressed ? 0.8 : 1 }]}>
+    <Pressable accessibilityRole="button"
+      accessibilityLabel={`Match ${transactionName(current)} to ${target.name}${target.type === "income" ? ` on ${displayDate(target.occurrenceDate)}${target.skippedPayday ? ", skipped payday" : ""}` : ""}`}
+      key={`${target.type}-${target.id}-${target.occurrenceDate}`} disabled={saving} onPress={() => chooseTarget(target)} style={({ pressed }) => [styles.targetRow, { backgroundColor: c.muted, borderColor: index === 0 && target.score >= 48 ? c.success + "66" : c.border, opacity: saving ? 0.55 : pressed ? 0.8 : 1 }]}>
       <View style={[styles.targetIcon, { backgroundColor: (target.type === "income" ? c.success : target.isDebt ? c.warning : c.primary) + "18" }]}>
         <Feather name={target.type === "income" ? "trending-up" : target.type === "bill" ? "file-text" : target.type === "snowball" ? "target" : target.type === "manual" ? "edit-3" : "shopping-bag"} size={17} color={target.type === "income" ? c.success : target.isDebt ? c.warning : c.primary} />
       </View>
       <View style={{ flex: 1 }}>
-        <View style={styles.targetHeading}><Text style={[styles.targetName, { color: c.foreground }]} numberOfLines={2}>{target.name}</Text>{index === 0 && target.score >= 48 ? <Text style={[styles.suggested, { color: c.success }]}>SUGGESTED</Text> : null}</View>
+        <View style={styles.targetHeading}><Text style={[styles.targetName, { color: c.foreground }]} numberOfLines={2}>{target.name}</Text>{!nextMonth && index === 0 && target.score >= 48 ? <Text style={[styles.suggested, { color: c.success }]}>SUGGESTED</Text> : null}</View>
         <Text style={[styles.optionDescription, { color: c.mutedForeground }]}>{targetAccount(target).ref ? `${targetAccount(target).ref !== (current ? resolveTransactionAccountRef(current) : null) ? "Other account: " : ""}${accountForecastLabel(forecastAccounts.find(row => row.ref === targetAccount(target).ref) ?? { name: "Unavailable account" })}` : "Unassigned account"}</Text>
         <Text style={[styles.targetMeta, { color: c.mutedForeground }]}>
           {target.type === "income" ? "Expected income" : target.type === "bill" ? "Bill" : target.type === "snowball" ? "Snowball plan" : target.type === "manual" ? "Manual Activity" : target.type === "decision" ? "Calendar plan" : "Set-aside bucket"}: {money(target.type === "goal" ? reviewBuckets.amounts.get(target.id)?.available ?? 0 : target.plannedAmount)}{target.type === "goal" ? " available" : ""} · {displayDate(target.occurrenceDate)}
         </Text>
-        {target.reasons.length ? <Text style={[styles.targetReason, { color: c.success }]}>{target.reasons.slice(0, 2).join(" · ")}</Text> : null}
+        {target.skippedPayday ? <Text style={[styles.targetReason, { color: c.warning }]}>Skipped payday · Tap to review</Text>
+          : target.reasons.length ? <Text style={[styles.targetReason, { color: c.success }]}>{target.reasons.slice(0, 2).join(" · ")}</Text> : null}
       </View>
       <Feather name="chevron-right" size={18} color={c.mutedForeground} />
     </Pressable>
@@ -1350,7 +1410,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
               style={[styles.secondaryButton, { borderColor: c.border }]}>
               <Text style={[styles.secondaryButtonText, { color: c.foreground }]}>Back to pending match</Text>
             </Pressable>
-          ) : <>
+          ) : nextMonth || earlyPrompt ? null : <>
             {suggestion && suggestion.score >= 78 ? (
               <Pressable
                 accessibilityRole="button"
@@ -1391,8 +1451,44 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
 
           {current.amount > 0 ? <>
             <Text style={[styles.sectionTitle, { color: c.foreground }]}>Expected income</Text>
-            <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>{groupedTargets.income.length ? "Choose the income this deposit belongs to." : "No expected income was found for this month."}</Text>
-            {groupedTargets.income.map(renderTarget)}
+            <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
+              {nextMonth ? `Choose a payday in ${nextMonthLabel}.` : `Paid early? Choose Next month for ${nextMonthLabel}.`}
+            </Text>
+            <View style={[styles.paydaySwitch, { backgroundColor: c.muted }]}>
+              {([false, true] as const).map(next => (
+                <Pressable
+                  key={next ? "next" : "nearby"}
+                  accessibilityRole="button"
+                  accessibilityLabel={next ? `Next month · ${nextMonthLabel}` : "Nearby"}
+                  accessibilityState={{ selected: next === nextMonth, disabled: saving }}
+                  aria-pressed={next === nextMonth}
+                  disabled={saving}
+                  onPress={() => { setEarlyChoice(null); setNextMonthScope(next ? incomeScope : null); }}
+                  style={({ pressed }) => [styles.paydayOption, {
+                    backgroundColor: next === nextMonth ? c.primary + "20" : "transparent",
+                    borderColor: next === nextMonth ? c.primary : "transparent",
+                    opacity: saving ? 0.55 : pressed ? 0.8 : 1,
+                  }]}
+                >
+                  <Text style={[styles.filterText, { textAlign: "center", color: next === nextMonth ? c.foreground : c.mutedForeground }]}>
+                    {next ? "Next month" : "Nearby"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            {earlyPrompt ? (
+              <EarlyIncomeConfirmation
+                choice={earlyPrompt}
+                deposit={current}
+                saving={saving}
+                onConfirm={confirmEarlyIncome}
+                onCancel={() => setEarlyChoice(null)}
+              />
+            ) : groupedTargets.income.length ? groupedTargets.income.map(renderTarget) : (
+              <Text accessibilityLiveRegion="polite" style={[styles.sectionCopy, { color: c.mutedForeground }]}>
+                {nextMonth ? `No matching paydays in ${nextMonthLabel}.` : "No nearby paydays found."}
+              </Text>
+            )}
           </> : <>
             <Text style={[styles.sectionTitle, { color: c.foreground }]}>{targetKind ? matchTargetKindLabels[targetKind] : changingMatch ? "Choose a different match" : suggestion && suggestion.score >= 78 ? "Choose a type for other entries" : "Choose a match type"}</Text>
             <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
@@ -1437,6 +1533,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
             </> : null}
           </>}
 
+          {!earlyPrompt ? <>
           <View style={[styles.divider, { borderTopColor: c.border }]} />
           <Text style={[styles.sectionTitle, { color: c.foreground }]}>Other options</Text>
           <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>Finish it another way or skip it.</Text>
@@ -1468,9 +1565,10 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
             <Feather name="chevron-right" size={17} color={c.mutedForeground} />
           </Pressable>
           </> : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Skip this transaction for now" disabled={saving} onPress={skipCurrent} style={({ pressed }) => [styles.skipButton, { opacity: saving ? 0.55 : pressed ? 0.7 : 1 }]}>
+          </> : null}
+          {!earlyPrompt ? <Pressable accessibilityRole="button" accessibilityLabel="Skip this transaction for now" disabled={saving} onPress={skipCurrent} style={({ pressed }) => [styles.skipButton, { opacity: saving ? 0.55 : pressed ? 0.7 : 1 }]}>
             <Feather name="clock" size={16} color={c.mutedForeground} /><Text style={[styles.skipText, { color: c.mutedForeground }]}>Skip for now</Text>
-          </Pressable>
+          </Pressable> : null}
         </View>
       )}
 
@@ -1661,6 +1759,63 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   );
 }
 
+function EarlyIncomeConfirmation({ choice, deposit, saving, onConfirm, onCancel }: {
+  choice: EarlyIncomeChoice;
+  deposit: Transaction;
+  saving: boolean;
+  onConfirm: (entry?: Transaction) => void;
+  onCancel: () => void;
+}) {
+  const c = useColors();
+  const keepLabel = choice.entries.length === 0 ? "Match deposit"
+    : choice.entries.length === 1 ? "Keep both deposits" : "Keep all deposits";
+  return (
+    <View style={[styles.earlyPrompt, { backgroundColor: c.success + "0C", borderColor: c.success + "55" }]}>
+      <Text accessibilityLiveRegion="polite" style={[styles.sectionTitle, { color: c.foreground }]}>
+        {choice.target.name} · {money(deposit.amount)}
+      </Text>
+      <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
+        {choice.target.skippedPayday
+          ? `The ${displayDate(choice.target.occurrenceDate)} payday was skipped. `
+          : `Payday is ${displayDate(choice.target.occurrenceDate)}. `}
+        Your deposit stays on {displayDate(deposit.date)}.
+      </Text>
+      {choice.entries.length > 0 ? <>
+        <Text style={[styles.optionTitle, { color: c.foreground }]}>Is this the same paycheck?</Text>
+        <Text style={[styles.sectionCopy, { color: c.mutedForeground }]}>
+          {choice.entries.length === 1
+            ? `You entered ${money(deposit.amount)} for ${choice.target.name} on ${displayDate(choice.entries[0].date)}. Replace that entry to count it once.`
+            : `You have ${choice.entries.length} matching entries. Replace one to avoid counting the deposit twice.`}
+        </Text>
+        {choice.entries.map((entry, i) => {
+          const shortDate = displayDate(entry.date, false);
+          const duplicate = choice.entries.some(other => other !== entry && other.date === entry.date);
+          const label = `Replace ${shortDate} entry${duplicate ? ` (#${i + 1})` : ""}`;
+          return (
+            <Pressable key={entry.id} accessibilityRole="button" accessibilityLabel={label}
+              disabled={saving} onPress={() => onConfirm(entry)}
+              style={({ pressed }) => [styles.primaryButton, { backgroundColor: c.primary, opacity: saving ? 0.55 : pressed ? 0.8 : 1 }]}>
+              <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={keepLabel} disabled={saving} onPress={() => onConfirm()}
+        style={({ pressed }) => [choice.entries.length ? styles.secondaryButton : styles.primaryButton, {
+          borderColor: c.border, backgroundColor: choice.entries.length ? c.card : c.primary,
+          opacity: saving ? 0.55 : pressed ? 0.8 : 1,
+        }]}>
+        <Text style={[styles.primaryButtonText, { color: choice.entries.length ? c.foreground : c.primaryForeground }]}>
+          {keepLabel}
+        </Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Cancel" disabled={saving} onPress={onCancel} style={styles.cancelButton}>
+        <Text style={[styles.cancelText, { color: c.foreground }]}>Cancel</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function layoutBuckets(desktop: boolean, rows: React.ReactNode) {
   return desktop ? <View style={styles.bucketGrid}>{rows}</View> : rows;
 }
@@ -1675,6 +1830,9 @@ const styles = StyleSheet.create({
   filterRow: { flexDirection: "row", gap: 8, marginTop: 10 },
   filterButton: { flex: 1, minHeight: 40, borderWidth: 1, borderRadius: 13, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
   filterText: { fontSize: 12, fontFamily: "Inter_800ExtraBold" },
+  paydaySwitch: { flexDirection: "row", gap: 4, padding: 4, borderRadius: 15, marginBottom: 10 },
+  paydayOption: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 12, alignItems: "center", justifyContent: "center", paddingHorizontal: 6, paddingVertical: 6 },
+  earlyPrompt: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4, borderWidth: 1, borderRadius: 15 },
   bucketManager: { marginTop: 12, borderWidth: 1, borderRadius: 20, padding: 14 },
   bucketManagerHeader: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   bucketManagerTitle: { marginTop: 0 },

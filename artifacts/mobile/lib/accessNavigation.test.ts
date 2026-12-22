@@ -175,6 +175,69 @@ test("ordinary review retains its transaction queue and collapsed bucket manager
   assert.ok(flatten(tree).some(node => node.props.accessibilityLabel === "Show spending bucket management"));
 });
 
+function earlyDepositReview(skipped = true) {
+  const h = reviewHarness([]), calls: unknown[] = [];
+  const account = h.budget.forecastAccounts[0].ref;
+  const deposit = { ...pending, amount: 400, note: "Payroll", category: "Income" };
+  const manual = { id: "entry", note: "Oak", category: "Income", amount: 400, date: "2026-10-28",
+    forecast_account_ref: account, review_status: "legacy_reviewed" };
+  h.budget.transactions = [deposit, manual];
+  h.budget.incomes = [{ id: "salary", name: "Oak", amount: 400, frequency: "monthly", deposit_account_ref: account,
+    start_date: "2026-11-04", next_payment_date: "2026-11-04", excluded_dates: skipped ? ["2026-11-04"] : [] }];
+  h.budget.reconcileTransaction = async (input: unknown) => { calls.push(input); };
+  const button = (label: RegExp) => flatten(h.render("review")).find(node => label.test(node.props.accessibilityLabel ?? ""));
+  return { ...h, calls, deposit, manual, button };
+}
+
+test("next month shows the skipped payday only on request, with a separate choice before replacing manual income", async () => {
+  const h = earlyDepositReview();
+  const target = /to Oak on Nov 4, 2026/;
+  assert.equal(h.button(target), undefined);
+  h.button(/^Next month .*November 2026/).props.onPress();
+  h.button(target).props.onPress();
+  const cancelled = h.button(/^Replace Oct 28 entry$/);
+  h.button(/^Cancel$/).props.onPress();
+  h.button(target).props.onPress();
+  const prompt = h.render("review");
+  assert.match(text(prompt), /payday was skipped.*Oct 23, 2026.*same paycheck/);
+  assert.doesNotMatch(text(prompt), /Unplanned income|Transfer between my accounts/);
+  cancelled.props.onPress();
+  assert.equal(h.calls.length, 0);
+  const replace = h.button(/^Replace Oct 28 entry$/);
+  replace.props.onPress();
+  replace.props.onPress();
+  await Promise.resolve();
+  assert.deepEqual(h.calls, [{ transactionId: h.deposit.id, targetId: "salary", resolution: "income",
+    occurrenceDate: "2026-11-04", plannedAmount: 400, settlement: "exact", extraCategory: undefined,
+    earlyIncome: { bankDate: h.deposit.date, incomeName: "Oak", skipped: true, manualId: h.manual.id, manualDate: h.manual.date } }]);
+});
+
+test("a nearby early match also asks before replacing an entry, and keep both never sends a replacement", () => {
+  const h = earlyDepositReview(false);
+  h.button(/to Oak on Nov 4, 2026/).props.onPress();
+  assert.equal(h.calls.length, 0);
+  h.button(/^Keep both deposits$/).props.onPress();
+  assert.deepEqual(h.calls, [{ transactionId: h.deposit.id, targetId: "salary", resolution: "income",
+    occurrenceDate: "2026-11-04", plannedAmount: 400, settlement: "exact", extraCategory: undefined,
+    earlyIncome: { bankDate: h.deposit.date, incomeName: "Oak", skipped: false } }]);
+});
+
+test("income confirmation expires when the manual entry changes or the review advances", () => {
+  const h = earlyDepositReview();
+  h.button(/^Next month/).props.onPress();
+  h.button(/to Oak on Nov 4/).props.onPress();
+  const replace = h.button(/^Replace Oct 28 entry$/);
+  h.budget.transactions = [h.deposit, { ...h.manual, date: "2026-10-27" }];
+  assert.equal(h.button(/^Replace/), undefined);
+  replace.props.onPress();
+  h.button(/to Oak on Nov 4/).props.onPress();
+  const updated = h.button(/^Replace Oct 27 entry$/);
+  h.budget.transactions = [{ ...h.deposit, id: "new" }, h.manual];
+  assert.equal(h.button(/^Nearby$/).props.accessibilityState.selected, true);
+  updated.props.onPress();
+  assert.equal(h.calls.length, 0);
+});
+
 test("Review Center displays exact edited occurrence amounts after partial payments", () => {
   for (const [edited, reviewed, paid, settlement, remaining] of [
     [25, 25, 10, "partial", 15], [100, 100, 10, "partial", 90],

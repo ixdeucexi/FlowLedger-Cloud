@@ -1119,3 +1119,31 @@ test("shared engine has no React, auth, storage, network or un-injected current 
   assert.match(golden.capturedFrom, /Unmodified BudgetContext callbacks/);
   assert.match(golden.legacyCommit, /^316845d[0-9a-f]{33}$/);
 });
+
+test("an early January payday is cash only in December and leaves February intact", () => {
+  for (const skipped of [false, true]) {
+    const snapshot = structuredClone(golden.cases[0].snapshot) as unknown as FinancialProjectionSnapshot;
+    snapshot.bills = [];
+    snapshot.goals = [];
+    snapshot.decisions = [];
+    snapshot.settings.starting_balance = 0;
+    snapshot.incomes = [{ id: "pay", name: "Pay", amount: 1500, frequency: "monthly",
+      start_date: "2026-12-04", next_payment_date: "2027-01-04", excluded_dates: skipped ? ["2027-01-04"] : [] }];
+    snapshot.transactions = ["2026-12-01", "2026-12-22"].map((date, index) => ({
+      id: "deposit-" + index, date, amount: 1500, category: "Income", note: "Pay", source: "statement",
+      review_status: "matched", review_resolution: "income",
+      review_allocations: [{ type: "income", targetId: "pay", occurrenceDate: index ? "2027-01-04" : "2026-12-04",
+        amount: 1500, plannedAmount: 1500, settlement: "exact", earlyIncome: skipped && index === 1 }],
+    }));
+    const projection = createFinancialProjection(snapshot, {
+      now: new Date("2026-12-22T17:00:00Z"), timeZone: "America/Chicago",
+    });
+    assert.equal(projection.getCashFlow(11, 2026).netTransactions, 3000);
+    assert.equal(projection.getCashFlow(11, 2026).monthlyIncome, 0);
+    assert.equal(projection.getCashFlow(0, 2027).monthlyIncome, 0);
+    assert.equal(projection.getCashFlow(1, 2027).monthlyIncome, 1500);
+    assert.equal(projection.getDailyBalances(11, 2026).at(-1)?.balance, 3000);
+    assert.equal(projection.getDailyBalances(0, 2027).at(-1)?.balance, 3000);
+    assert.equal(projection.getDailyBalances(1, 2027).at(-1)?.balance, 4500);
+  }
+});
