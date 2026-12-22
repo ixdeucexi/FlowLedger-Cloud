@@ -6,7 +6,7 @@ export type InAppNotificationTone = "safe" | "watch" | "risk" | "info";
 
 export type InAppNotification = {
   id: string;
-  type: "bill" | "forecast" | "goal" | "debt" | "review" | "tip" | "bill_savings";
+  type: "bill" | "forecast" | "goal" | "debt" | "review" | "tip" | "bill_savings" | "auto_approval";
   title: string;
   body: string;
   timestamp: string;

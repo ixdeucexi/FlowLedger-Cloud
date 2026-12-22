@@ -1,6 +1,7 @@
 import { revealedPrivacyBindings, revealedPrivacyModule } from "./privacyTestHarness";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { overlayActivity } from "./overlayActivity";
 import { settingsSectionOwnsPathname } from "./settingsNavigation";
 import { readFileSync } from "node:fs";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
@@ -172,7 +173,7 @@ function settingsBucketBack(section = "buckets", initialSection?: string) {
   const end = source.indexOf("  useEffect(() => {", start);
   assert.ok(start >= 0 && end > start);
   const body = transpileModule(source.slice(start, end), { compilerOptions: { module: ModuleKind.CommonJS } }).outputText;
-  const bindings = revealedPrivacyBindings({ window, Platform: { OS: "web" }, activeSettingsSection: section, initialSection, settingsRouteActive: true, settingsSectionOwnsPathname,
+  const bindings = revealedPrivacyBindings({ window, Platform: { OS: "web" }, activeSettingsSection: section, initialSection, settingsRouteActive: true, settingsSectionOwnsPathname, overlayActivity,
     useRef: (value: any) => ({ current: value }), useCallback: (fn: any) => fn,
     useBackDismiss: (_active: boolean, fn: (event?: { state?: unknown }) => void) => { callback = fn; },
     openSettingsSection: (value: string) => navigated.push(value),
@@ -180,6 +181,17 @@ function settingsBucketBack(section = "buckets", initialSection?: string) {
   const changed = new Function(...Object.keys(bindings), `${body}; return onBucketOverlayChange;`)(...Object.values(bindings));
   return { changed, navigated, path: (value: string) => { window.location.pathname = value; }, back: (event?: { state?: unknown }) => callback(event), layer: (value: string) => { window.history.state.flowledgerLayer = value; } };
 }
+
+test("Back dismisses the auto-approval summary before leaving Review", () => {
+  const h = settingsBucketBack("review", "review");
+  const dismiss = overlayActivity.register();
+  try {
+    h.back();
+    assert.deepEqual(h.navigated, []);
+  } finally { dismiss(); }
+  h.back();
+  assert.deepEqual(h.navigated, ["overview"]);
+});
 
 test("Settings ancestor ignores bucket-owned nested disposal without replacing its section listener", () => {
   for (const section of ["buckets", "review"]) for (const closeAtNested of [false, true]) {

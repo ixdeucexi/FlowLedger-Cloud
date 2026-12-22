@@ -139,7 +139,7 @@ test("compact desktop Activity keeps its hero and feed at intrinsic height", () 
 });
 
 test("Activity shows the Auto-matched receipt only for a confirmed automatic bank payment", () => {
-  const helper = mobileActivity.match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
+  const helper = readFileSync("lib/autoApprovalReceipts.ts", "utf8").match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
   assert.ok(helper);
   const body = transpileModule(helper, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
   const isAutoMatched = new Function(body + "\nreturn isAutoMatched;")();
@@ -161,7 +161,7 @@ test("Activity shows the Auto-matched receipt only for a confirmed automatic ban
 });
 
 test("Zero Budget separates completed matches from the review count and respects the selected account and month", () => {
-  const helper = mobileActivity.match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
+  const helper = readFileSync("lib/autoApprovalReceipts.ts", "utf8").match(/function isAutoMatched\([\s\S]+?\n}/)?.[0];
   const memo = mobileActivity.match(/const inlineAutoMatches = useMemo\(([\s\S]*?\n  }), \[/)?.[1];
   assert.ok(helper && memo);
   const code = transpileModule(helper + "\nconst select = " + memo, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;

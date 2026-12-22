@@ -1,3 +1,4 @@
+import { isAutoMatched } from "@/lib/autoApprovalReceipts";
 import { moneyPrivacySearchSensitive } from "@/lib/moneyPrivacy";
 import { MakeBillSavingsAvailable } from "@/components/MakeBillSavingsAvailable";
 import { billSavingsNotice } from "@/lib/notificationCenter";
@@ -262,15 +263,6 @@ function ActivityRowMoney({
       {balanceLabel ? <Text style={[styles.txBalance, { color: mutedColor, fontSize: balanceSize }]}>{balanceLabel}</Text> : null}
     </View>
   );
-}
-
-function isAutoMatched(tx?: Transaction | null): boolean {
-  return tx?.auto_matched === true
-    && tx.source === "plaid"
-    && tx.review_status === "matched"
-    && !tx.pending && !tx.deleted_at && !tx.removed_at
-    && tx.amount < 0
-    && (tx.review_resolution === "bill" || tx.review_resolution === "manual" || tx.review_resolution === "goal");
 }
 
 function activityItemCountsInCashFlow(

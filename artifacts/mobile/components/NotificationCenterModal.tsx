@@ -25,6 +25,7 @@ type Props = {
 const ICONS: Record<InAppNotification["type"], React.ComponentProps<typeof Feather>["name"]> = {
   bill: "file-text",
   bill_savings: "trending-down",
+  auto_approval: "check-circle",
   forecast: "alert-triangle",
   goal: "target",
   debt: "credit-card",
@@ -84,9 +85,9 @@ export function NotificationCenterModal({ visible, notifications, readIds, onOpe
             { backgroundColor: c.isDark ? "#080c17" : "#ffffff", borderColor: c.border, paddingTop: compact ? Math.max(insets.top, 12) : 0, paddingBottom: compact ? Math.max(insets.bottom, 14) : 0 },
           ]}
         >
-          <View style={[styles.header, { borderBottomColor: c.border }]}>
+          <View style={[styles.header, width < 360 && styles.smallHeader, { borderBottomColor: c.border }]}>
             <View style={styles.headerCopy}>
-              <Text ref={titleRef} accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>Notifications</Text>
+              <Text ref={titleRef} accessibilityRole="header" style={[styles.title, width < 360 && styles.smallTitle, { color: c.foreground }]}>Notifications</Text>
               <Text style={[styles.subtitle, { color: c.mutedForeground }]}>{unread ? `${unread} unread for this household` : "You’re all caught up"}</Text>
             </View>
             {unread ? (
@@ -139,7 +140,7 @@ export function NotificationCenterModal({ visible, notifications, readIds, onOpe
               <View style={styles.empty}>
                 <View style={[styles.emptyIcon, { backgroundColor: c.success + "16" }]}><Feather name="check-circle" size={26} color={c.success} /></View>
                 <Text style={[styles.emptyTitle, { color: c.foreground }]}>You&apos;re all caught up</Text>
-                <Text style={[styles.emptyBody, { color: c.mutedForeground }]}>New bill reminders, forecast warnings, milestones, Review Center items, and enabled account tips will appear here.</Text>
+                <Text style={[styles.emptyBody, { color: c.mutedForeground }]}>Auto-approved transactions, bill reminders, forecast warnings, milestones, and account tips will appear here.</Text>
               </View>
             ) : null}
           </ScrollView>
@@ -151,10 +152,12 @@ export function NotificationCenterModal({ visible, notifications, readIds, onOpe
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(2,6,23,0.72)", alignItems: "flex-end", paddingTop: 72, paddingRight: 28, paddingBottom: 28 },
-  backdropCompact: { padding: 0, justifyContent: "flex-end", alignItems: "center" },
+  backdropCompact: { paddingTop: 0, paddingRight: 0, paddingBottom: 0, justifyContent: "flex-end", alignItems: "center" },
   dialog: { width: 430, maxWidth: "94%", maxHeight: "86%", borderRadius: 22, borderWidth: 1, overflow: "hidden", shadowColor: "#7c3aed", shadowOpacity: 0.25, shadowRadius: 30, shadowOffset: { width: 0, height: 16 } },
   dialogCompact: { width: "100%", maxWidth: "100%", height: "100%", maxHeight: "100%", borderRadius: 0 },
   header: { minHeight: 76, borderBottomWidth: 1, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", gap: 10 },
+  smallHeader: { paddingHorizontal: 10, gap: 4 },
+  smallTitle: { fontSize: 18 },
   headerCopy: { flex: 1, minWidth: 0 },
   title: { fontFamily: "Inter_800ExtraBold", fontSize: 21, letterSpacing: -0.3 },
   subtitle: { fontFamily: "Inter_500Medium", fontSize: 12, marginTop: 3 },

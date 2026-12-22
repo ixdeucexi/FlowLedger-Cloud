@@ -46,6 +46,7 @@ import { BudgetProvider, useBudget } from "@/context/BudgetContext";
 import { MerchantLogoProvider } from "@/context/MerchantLogoContext";
 import { MembershipProvider } from "@/context/MembershipContext";
 import { ThemeProvider, useThemeMode } from "@/context/ThemeContext";
+import { PrivateOverlayContext } from "@/context/PrivateOverlayContext";
 import { MoneyPrivacyProvider } from "@/context/MoneyPrivacyContext";
 import { MoneyPrivacyBar } from "@/components/privacy/MoneyPrivacyControls";
 import { useColors } from "@/hooks/useColors";
@@ -832,6 +833,7 @@ function RootNavigator({
             <AuthObserver restorableRouteApplyReady={restorableRouteApplyReady} />
             <GestureHandlerRootView key={navigatorPrivacyKey} style={{ flex: 1 }}>
               {session ? <MoneyPrivacyBar /> : null}
+              <PrivateOverlayContext.Provider value={workspaceRoute && readyToReveal && restorableRouteApplyReady && biometricLockReady && !biometricLocked}>
               <Stack screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="index" />
                 <Stack.Screen name="login" />
@@ -874,6 +876,7 @@ function RootNavigator({
                 />
                 <Stack.Screen name="(tabs)" />
               </Stack>
+              </PrivateOverlayContext.Provider>
               <PwaInstallPrompt />
               <PlaidOAuthResume />
               <ConfirmActionModal />

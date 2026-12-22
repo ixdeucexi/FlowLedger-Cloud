@@ -3,6 +3,8 @@ import { Platform } from "react-native";
 import { useGlobalSearchParams, useRouter } from "expo-router";
 
 import { useAuth } from "@/context/AuthContext";
+import { PrivateOverlayContext } from "@/context/PrivateOverlayContext";
+import { buildAutoApprovalReceipts } from "@/lib/autoApprovalReceipts";
 import { useBudget } from "@/context/BudgetContext";
 import { useMembership } from "@/context/MembershipContext";
 import { useWeeklyAccountTipNotification } from "@/hooks/useWeeklyAccountTipNotification";
@@ -44,6 +46,9 @@ import {
 
 type DiscoveryMode = "search" | "commands";
 
+const AutoApprovalSummary = React.lazy(() =>
+  import("@/components/AutoApprovalSummary").then(module => ({ default: module.AutoApprovalSummary })),
+);
 const UniversalSearchModal = React.lazy(() =>
   import("@/components/UniversalSearchModal").then(module => ({ default: module.UniversalSearchModal })),
 );
@@ -101,6 +106,7 @@ async function saveNotificationCenterStateWithRetry(householdId: string, state: 
 }
 
 export function AppDiscoveryProvider({ children }: { children: React.ReactNode }) {
+  const privateOverlaysReady = useContext(PrivateOverlayContext);
   const router = useRouter();
   const { accountTip: accountTipMarker } = useGlobalSearchParams<{ accountTip?: string | string[] }>();
   const { user, session, demoMode } = useAuth();
@@ -109,6 +115,8 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     activeHousehold,
     autoBillSavings,
     autoMatchingTransactionIds,
+    newAutoApprovalIds,
+    acknowledgeAutoApprovals,
     startupCoreReady,
     householdTimeZone,
     bills,
@@ -353,18 +361,26 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     [localResults, mode, remoteResults],
   );
 
+  const budgetId = activeHousehold?.budgetId;
+  const receipts = useMemo(() => userId && householdId && budgetId && startupCoreReady && !demoMode
+    ? buildAutoApprovalReceipts({ userId, householdId, budgetId }, transactions, bills, goals, autoBillSavings, new Date())
+    : [], [userId, householdId, budgetId, startupCoreReady, demoMode, transactions, bills, goals, autoBillSavings]);
+
   const financialNotifications = useMemo<InAppNotification[]>(() => {
     const now = new Date();
     const todayDate = localDateInTimeZone(now, householdTimeZone);
     const [year, monthNumber, today] = todayDate.split("-").map(Number);
     const month = monthNumber - 1;
-    const result: InAppNotification[] = [];
+    const result = receipts.map(receipt => receipt.notice);
     const protectedOccurrences = pendingOccurrenceKeySet(pendingPlanMatches, pendingBankTransactions);
 
     if (startupCoreReady && autoBillSavings?.length && householdId && activeHousehold?.budgetId) {
+      // Keep existing household savings notices for other members, but
+      // combine the approving member's savings and approval in one entry.
+      const covered = new Set(receipts.map(receipt => receipt.transaction.id));
       const payments = new Map(transactions.filter(row => row.auto_matched && row.review_resolution === "bill").map(row => [row.id, row]));
       for (const saving of autoBillSavings) {
-        if (saving.household_id !== householdId || saving.budget_id !== activeHousehold.budgetId
+        if (covered.has(saving.transaction_id) || saving.household_id !== householdId || saving.budget_id !== activeHousehold.budgetId
           || !validRecentTimestamp(saving.created_at, now)) continue;
         const transaction = payments.get(saving.transaction_id);
         const notice = transaction && billSavingsNotice(saving, transaction);
@@ -402,7 +418,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     });
 
     return result.filter(item => !Number.isNaN(new Date(item.timestamp).getTime()));
-  }, [activeHousehold?.budgetId, autoBillSavings, autoMatchingTransactionIds, bills, getDailyBalances, getDebtMonthSettlements, goals, householdId, householdTimeZone, notificationsVisible, pendingBankTransactions, pendingPlanMatches, settings.safety_floor, startupCoreReady, transactionTitle, transactions]);
+  }, [receipts, activeHousehold?.budgetId, autoBillSavings, autoMatchingTransactionIds, bills, getDailyBalances, getDebtMonthSettlements, goals, householdId, householdTimeZone, notificationsVisible, pendingBankTransactions, pendingPlanMatches, settings.safety_floor, startupCoreReady, transactionTitle, transactions]);
 
   const generatedNotifications = useMemo(
     () => accountTip ? [...financialNotifications, accountTip] : financialNotifications,
@@ -440,7 +456,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     }
     persistNotificationState(state => markNotificationRead(state, notification.id));
     setNotificationsVisible(false);
-    navigateTo(notification.type === "bill_savings"
+    navigateTo(notification.type === "bill_savings" || notification.type === "auto_approval"
       ? { route: notification.route, params: { ...notification.params, activityAt: String(Date.now()) } }
       : notification);
   }, [accountTipScope, navigateTo, persistNotificationState]);
@@ -452,6 +468,21 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     setSelectedAccountTip(null);
     if (destination) navigateTo(destination);
   }, [accountTipScope, navigateTo, selectedAccountTip]);
+
+  // A bucket may take several refreshes to finish. Keep the whole batch
+  // together, and never interrupt another sheet or a locked workspace.
+  const newReceipts = useMemo(() => {
+    if (!newAutoApprovalIds.length) return [];
+    const wanted = new Set(newAutoApprovalIds);
+    const handled = new Set([...notificationState.readIds, ...notificationState.dismissedIds]);
+    return receipts.filter(row => wanted.has(row.transaction.id) && !handled.has(row.notice.id));
+  }, [newAutoApprovalIds, receipts, notificationState]);
+  const closeSummary = useCallback(() => {
+    acknowledgeAutoApprovals(newReceipts.map(row => row.transaction.id));
+  }, [acknowledgeAutoApprovals, newReceipts]);
+  const showSummary = privateOverlaysReady && accountTipScope.ready
+    && !notificationsVisible && !searchVisible && !currentAccountTipOverlay
+    && !autoMatchingTransactionIds.size && newReceipts.length > 0;
 
   const value = useMemo<AppDiscoveryValue>(() => ({
     openSearch,
@@ -465,6 +496,18 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
   return (
     <AppDiscoveryContext.Provider value={value}>
       {children}
+      {showSummary ? (
+        <React.Suspense fallback={null}>
+          <AutoApprovalSummary
+            receipts={newReceipts}
+            onClose={closeSummary}
+            onOpen={receipt => {
+              closeSummary();
+              openNotification(receipt.notice);
+            }}
+          />
+        </React.Suspense>
+      ) : null}
       {searchVisible ? (
         <React.Suspense fallback={null}>
           <UniversalSearchModal
@@ -480,7 +523,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
           />
         </React.Suspense>
       ) : null}
-      {notificationsVisible ? (
+      {notificationsVisible && privateOverlaysReady ? (
         <React.Suspense fallback={null}>
           <NotificationCenterModal
             visible

@@ -68,6 +68,8 @@ export interface BillDateMove {
 
 export interface Transaction {
   id: string;
+  household_id?: string;
+  budget_id?: string;
   date: string;
   amount: number;
   category: string;

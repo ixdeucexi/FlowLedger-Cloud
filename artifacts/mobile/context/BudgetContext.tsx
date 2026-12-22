@@ -159,6 +159,7 @@ import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 
 import { type PendingPlanMatch } from "@/lib/pendingPlanMatches";
 import { canReleaseBillSaving, planAutoBillSaving, type AutoBillSaving } from "@/lib/autoBillSavings";
+import { confirmedApprovalIds } from "@/lib/autoApprovalReceipts";
 import { autoPendingApprovals } from "@/lib/autoPendingApproval";
 import { livePendingMatches, matchingPostedIds, submitPendingApprovals } from "@/lib/autoApprovalRunner";
 import { householdResolutionIsCurrent, loadResolvedHouseholdSelection, PWA_RESUME_STALE_MS, scopedRequestIsCurrent, shouldRefreshPlanOnResume, shouldReleaseBudgetLoading, shouldShowBudgetLoadError } from "@/lib/resumePolicy";
@@ -309,6 +310,8 @@ interface BudgetContextType {
   pendingBankTransactions: PendingBankTransaction[];
   pendingPlanMatches: PendingPlanMatch[];
   autoMatchingTransactionIds: ReadonlySet<string>;
+  newAutoApprovalIds: readonly string[];
+  acknowledgeAutoApprovals: (ids: readonly string[]) => void;
   autoBillSavings: readonly AutoBillSaving[];
   canMakeBillSavingsAvailable: (transactionId: string) => boolean;
   makeBillSavingsAvailable: (transactionId: string) => Promise<void>;
@@ -933,6 +936,12 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   const loadRequestRef = useRef(0);
   const bankRefreshRequestRef = useRef(0);
   const attemptedAutoMatches = useRef(new Set<string>());
+  const awaitingApprovalRead = useRef(new Set<string>());
+  const [newAutoApprovalIds, setNewAutoApprovalIds] = useState<readonly string[]>([]);
+  const acknowledgeAutoApprovals = useCallback((ids: readonly string[]) => {
+    const viewed = new Set(ids);
+    setNewAutoApprovalIds(previous => previous.filter(id => !viewed.has(id)));
+  }, []);
   const autoApprovalInFlight = useRef(new Set<number>());
   const approvalReloadAfter = useRef<number | null>(null);
   const dailyCheckingCloseRequestRef = useRef(0);
@@ -1019,6 +1028,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     setDeletedTransactions([]);
     setPendingBankTransactions([]);
     setPendingPlanMatches([]);
+    awaitingApprovalRead.current.clear();
+    setNewAutoApprovalIds([]);
     setSavingsRead(null);
     setIncomes([]);
     setGoals([]);
@@ -2451,6 +2462,14 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         const transactionCollections = accountAwareTransactionCollections(tData ?? [], rawConnectedAccounts);
         setTransactions(transactionCollections.active);
         setDeletedTransactions(transactionCollections.deleted);
+        // Even a lost RPC response can be a committed match. Publish only
+        // confirmed, scoped rows from the next authoritative plan read.
+        if (fetchedLivePlan && awaitingApprovalRead.current.size && scope?.householdId && scope.budgetId) {
+          const confirmed = confirmedApprovalIds(awaitingApprovalRead.current, transactionCollections.active,
+            { userId: uid, householdId: scope.householdId, budgetId: scope.budgetId });
+          awaitingApprovalRead.current.clear();
+          if (confirmed.length) setNewAutoApprovalIds(previous => [...new Set([...previous, ...confirmed])]);
+        }
         setTransactionAccountIdentities(rawConnectedAccounts);
         transactionAccountIdentitiesRef.current = rawConnectedAccounts;
         const canonicalBankAccounts = canonicalConnectedAccounts(rawConnectedAccounts);
@@ -4929,7 +4948,12 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       && loadRequest === loadRequestRef.current && knownNetworkStatus() !== false;
     autoApprovalInFlight.current.add(generation);
     void submitPendingApprovals(work, { householdId, budgetId }, attemptedAutoMatches.current, current,
-      params => supabase.rpc("auto_approve_pending_match", params))
+      params => {
+        if (params.p_eligible === true && typeof params.p_posted_transaction_id === "string") {
+          awaitingApprovalRead.current.add(params.p_posted_transaction_id);
+        }
+        return supabase.rpc("auto_approve_pending_match", params);
+      })
       .catch(() => console.warn("Automatic matching could not finish. Check Activity for payments to review."))
       .finally(() => {
         autoApprovalInFlight.current.delete(generation);
@@ -7375,7 +7399,8 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     }
   }, [dashboardDataRevision]);
   const budgetContextValue: BudgetContextType = {
-      autoMatchingTransactionIds, autoBillSavings, canMakeBillSavingsAvailable, makeBillSavingsAvailable,
+      autoMatchingTransactionIds, newAutoApprovalIds, acknowledgeAutoApprovals,
+      autoBillSavings, canMakeBillSavingsAvailable, makeBillSavingsAvailable,
       bills, overrides, billDateMoves, transactions, deletedTransactions, pendingBankTransactions, pendingPlanMatches, incomes, goals, extraPayments, categories, settings, accounts, connectedBankAccounts, transactionAccountIdentities, householdTimeZone, decisions,
       plannedAccountTransfers, plannedTransferOccurrences, plannedTransfersReady, plannedTransfersError, savePlannedAccountTransfer, convertBillToPlannedTransfer, deletePlannedAccountTransfer, savePlannedTransferOccurrence, getPlannedTransferIssues,
       forecastAccounts, accountForecastPreferences, accountForecastReady, accountForecastError, selectedForecastAccountRef, setSelectedForecastAccountRef,

@@ -78,6 +78,7 @@ import { useSetupReadiness } from "@/hooks/useSetupReadiness";
 import { useLocalDay } from "@/hooks/useLocalDay";
 import { goalFundingCushion, parseGoalContribution, goalContributionSnapshotMatches, goalContributionStepReducer } from "@/lib/goalFundingReview";
 import { isCashFlowTransaction } from "@/lib/billMatching";
+import { overlayActivity } from "@/lib/overlayActivity";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 import { localDateString } from "@/lib/dateLabels";
 import { householdActivityHeadline } from "@/lib/householdActivity";
@@ -552,6 +553,9 @@ export default function MoreScreen({
     // browser destination synchronously before writing any section params.
     if (Platform.OS === "web" && typeof window !== "undefined"
       && !settingsSectionOwnsPathname(window.location.pathname, initialSection)) return;
+    // Review owns a page-level Back entry. A visible receipt or editor
+    // above it must be dismissed before the page handles Back.
+    if (activeSettingsSection === "review" && overlayActivity.getSnapshot()) return;
     if (logoLibraryActiveRef.current) return;
     // A color draft owns the top Back entry while Appearance stays open.
     if (activeSettingsSection === "appearance" && customColorOverlayActiveRef.current) return;
@@ -562,7 +566,7 @@ export default function MoreScreen({
       if (owned.active || (typeof layer === "string" && owned.layers.has(layer))) return;
     }
     openSettingsSection("overview");
-  });
+  }, activeSettingsSection !== "review");
   useEffect(() => {
     if (activeSettingsSection === "buckets" || activeSettingsSection === "review") return;
     bucketOverlayHistoryRef.current.active = false;
