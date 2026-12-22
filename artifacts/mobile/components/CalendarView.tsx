@@ -131,9 +131,11 @@ export function CalendarView({
   for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
   while (cells.length % 7 !== 0) cells.push(null);
   const calendarRowCount = cells.length / 7;
-  const fit = isDesktop ? null : forecastMonthLayout(availableHeight, calendarRowCount, fontScale);
+  const fit = isDesktop ? null : forecastMonthLayout(availableHeight, calendarRowCount, fontScale, highContrast);
   const cellSize = fit ? { minHeight: fit.height, padding: 1 } : undefined;
   const cellContent = fit ? { ...styles.fitCell, paddingTop: fit.paddingTop } : undefined;
+  const stackSpacing = fit ? { gap: fit.labelGap, marginTop: fit.stackGap } : undefined;
+  const chipSize = fit ? { minHeight: fit.chipHeight, paddingVertical: 0 } : undefined;
   const circleSize = fit ? { minWidth: fit.dateHeight, height: fit.dateHeight, paddingHorizontal: 2, borderRadius: fit.dateHeight / 2 } : undefined;
   const desktopCellHeight = Math.max(120, Math.min(152, Math.floor((viewportHeight - 250) / calendarRowCount)));
 
@@ -257,6 +259,9 @@ export function CalendarView({
             : chips;
           const visibleChips = ordered.slice(0, expanded ? 6 : (fit?.labels ?? 3));
           const hiddenCount = ordered.length - visibleChips.length;
+          // Anchor small markers in the side margins so the date stays above
+          // its balance. On narrow days keep them in flow to protect the digits.
+          const pinMarkers = fit && textWidth >= 380 && hiddenCount < 10;
           const eventHint = visibleChips.map(chip => chip.label).join(", ") + (hiddenCount ? `, and ${hiddenCount} more` : "");
 
           return (
@@ -284,9 +289,9 @@ export function CalendarView({
                   { backgroundColor: isActive ? c.secondary : calendarTheme.cell },
                 ]}
               >
-                <View style={[styles.dayTopRow, fit && styles.fitTop, isDesktop && styles.desktopDayTopRow]}>
-                  <View style={styles.dateLine}>
-                  {fit && isLowRiskDay ? <Feather name="shield-off" size={9} color={calendarColors.risk.color} accessible={false} /> : null}
+                <View style={[styles.dayTopRow, fit && { minHeight: 0, gap: fit.balanceGap }, isDesktop && styles.desktopDayTopRow]}>
+                  <View style={[styles.dateLine, pinMarkers && styles.centeredDate]}>
+                  {fit && isLowRiskDay ? <Feather name="shield-off" size={9} style={pinMarkers ? styles.riskMarker : undefined} color={calendarColors.risk.color} accessible={false} /> : null}
                   <View style={[styles.todayCircle, circleSize, (isSelected || isToday) && { backgroundColor: calendarTheme.today }]}>
                     <Text
                       style={[
@@ -302,7 +307,7 @@ export function CalendarView({
                     </Text>
                   </View>
                   {fit && hiddenCount > 0 ? (
-                    <Text style={[styles.extraCount, { color: calendarTheme.muted }]}>+{hiddenCount}</Text>
+                    <Text style={[styles.extraCount, pinMarkers && styles.countMarker, { color: calendarTheme.muted }]}>+{hiddenCount}</Text>
                   ) : null}
                   </View>
                   {visibleBalance ? (
@@ -325,7 +330,7 @@ export function CalendarView({
                   ) : null}
                 </View>
 
-                <View style={[styles.eventStack, fit && styles.fitStack]}>
+                <View style={[styles.eventStack, stackSpacing, mobile && { paddingHorizontal: textWidth >= 410 ? 2 : 1 }]}>
                   {visibleChips.map((chip, index) => {
                     const palette = labelTones[calendarCategory(chip.kind)];
                     // Use the actual name. The day sheet keeps every name and amount.
@@ -334,7 +339,7 @@ export function CalendarView({
                     const title = mobile && chip.kind === "risk" ? name.replace(/^Overdue · /, "! ") : name;
                     return (
                       <View key={`${chip.label}-${index}`} accessibilityLabel={`${CALENDAR_CATEGORIES.find(category => category.id === calendarCategory(chip.kind))!.label}: ${chip.label}`} style={[
-                        styles.eventChip, fit && styles.fitChip, mobile && !highContrast && styles.mobileChip,
+                        styles.eventChip, chipSize, mobile && styles.mobileChipInset, mobile && !highContrast && styles.mobileChip,
                         { backgroundColor: palette.bg, borderColor: palette.border },
                       ]}>
                         <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.eventName, mobile && textWidth >= 370 && styles.mobileName, { color: palette.text }]}>{title}</Text>
@@ -379,17 +384,18 @@ const styles = StyleSheet.create({
   rowLine: { position: "absolute", top: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth },
   mobileAmount: { fontSize: 10.5, letterSpacing: -0.25, fontVariant: ["tabular-nums"] },
   mobileName: { fontSize: 9.5, letterSpacing: -0.15 },
+  mobileChipInset: { paddingHorizontal: 1.5 },
   mobileChip: { borderWidth: 0, borderLeftWidth: 2, borderRadius: 4 },
   fitContainer: { paddingVertical: 4, paddingHorizontal: 1, marginBottom: 0 },
   fitWeekdays: { paddingTop: 0, paddingBottom: 3, marginBottom: 2 },
   fitCell: { paddingBottom: 1, paddingHorizontal: 0 },
-  fitTop: { minHeight: 0, gap: 0 },
+  centeredDate: { alignSelf: "stretch" },
+  riskMarker: { position: "absolute", left: 2 },
+  countMarker: { position: "absolute", right: 2 },
   dateLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 1 },
   fitNumber: { fontSize: 14, lineHeight: 16 },
   extraCount: { fontSize: 9, lineHeight: 13, flexShrink: 1, fontFamily: "Inter_700Bold" },
   fitBalance: { minHeight: 13, paddingVertical: 0, paddingHorizontal: 0 },
-  fitStack: { gap: 1, marginTop: 1, paddingHorizontal: 1 },
-  fitChip: { minHeight: 14, paddingVertical: 0 },
   eventName: { textAlign: "center", fontSize: 9, lineHeight: 12, fontFamily: "Inter_600SemiBold" },
   fitLegend: { paddingTop: 5, paddingBottom: 2, rowGap: 2, columnGap: 9, justifyContent: "center" },
   fitKey: { minHeight: 16, gap: 3 },
