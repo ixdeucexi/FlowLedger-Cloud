@@ -25,7 +25,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Modal, Platform, ScrollView, SectionList, StyleSheet } from "react-native";
+import { Modal, Platform, ScrollView, SectionList, StyleSheet, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PlannedTransferModal } from "@/components/PlannedTransferModal";
@@ -335,6 +335,11 @@ function formatDate(dateStr: string) {
   return `${MONTH_NAMES_LONG[m - 1]} ${d}, ${y}`;
 }
 
+function formatRowDate(dateStr: string) {
+  const [, month, day] = dateStr.split("-").map(Number);
+  return `${MONTH_NAMES_LONG[month - 1]?.slice(0, 3)} ${day}`;
+}
+
 function formatDateLong(dateStr: string) {
   const [y, m, d] = dateStr.split("-").map(Number);
   return `${MONTH_NAMES_LONG[m - 1]} ${d}, ${y}`;
@@ -398,6 +403,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const pendingSurface = mixColor(c.background, PENDING_YELLOW, c.isDark ? 0.17 : 0.23);
   const onPrimary = calendarHighlightText(c.primary);
   const isDesktop = useDesktopExperience();
+  const { width, fontScale } = useWindowDimensions();
+  const narrowPhone = width < 360;
+
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
@@ -475,6 +483,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   } = useBudget();
 
   const [editModalVisible, setEditModalVisible] = useState(false);
+  const [moreActionsOpen, setMoreActionsOpen] = useState(false);
   const [plannedTransferOpen, setPlannedTransferOpen] = useState(false);
   const [transferPlansOpen, setTransferPlansOpen] = useState(false);
   const [editTx, setEditTx] = useState<Transaction | null>(null);
@@ -707,6 +716,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     setEditTx(null);
     setEditModalVisible(false);
     setPlannedTransferOpen(false);
+    setMoreActionsOpen(false);
     setTransferPlansOpen(false);
     return () => {
       if (bucketHandoff.current !== null) clearTimeout(bucketHandoff.current);
@@ -1179,7 +1189,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     sourceFilter !== "all",
     accountFilter !== null,
     categoryFilter !== "all",
-    sortOrder !== "desc",
+    !isDesktop && sortOrder !== "desc",
   ].filter(Boolean).length;
 
   const hasActiveFilters = activeFilterCount > 0 || search.trim().length > 0;
@@ -1371,6 +1381,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     [matchingOnly, pendingBankTransactions, pendingPlanMatches],
   );
   const pendingActivityCount = unmatchedPendingActivity.length;
+  const showReviewIcons = activityReviewCount === 0 || pendingActivityCount === 0 || width / fontScale >= 375;
 
   // ── Summary stats ─────────────────────────────────────────────────────────
   const monthSummaryBasis = useMemo(() => {
@@ -1566,9 +1577,20 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     setPendingMatchTx(pending);
   };
 
-  const renderAccountFilter = (compact = false) => (
-    <View style={compact ? styles.ledgerAccounts : { minWidth: 0, gap: 7 }}>
-      <View style={compact && styles.ledgerAccountPicker}>
+  const selectedAccountLabel = accountFilter === "unassigned" ? "Unassigned only"
+    : accountFilter ? accountLabel(accountFilter) : undefined;
+  const filterSummary = [
+    selectedAccountLabel,
+    typeFilter === "income" ? "Inflows" : typeFilter === "expense" ? "Outflows" : null,
+    sourceFilter !== "all" ? SOURCE_META[sourceFilter].label : null,
+    categoryFilter !== "all" ? categoryFilter : null,
+    rangeFilter !== "this_month" ? activeDateRange.label : null,
+    sortOrder === "asc" ? feedOrderLabel : null,
+  ].filter(Boolean).join(" · ");
+
+  const renderAccountFilter = () => (
+    <View style={{ minWidth: 0, gap: 7 }}>
+      <View>
         <AccountForecastPicker
           label="Account"
           value={accountFilter === "unassigned" ? null : accountFilter}
@@ -1576,8 +1598,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           includeHousehold
           nullLabel="All accounts"
           allowUnassigned={false}
-          compact={compact}
-          inline={compact}
         />
       </View>
       <Pressable
@@ -1586,83 +1606,17 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         accessibilityState={{ checked: accountFilter === "unassigned" }}
         aria-checked={accountFilter === "unassigned"}
         onPress={() => setAccountFilter(accountFilter === "unassigned" ? null : "unassigned")}
-        style={[styles.unassignedFilter, compact && styles.ledgerUnassignedFilter]}
+        style={styles.unassignedFilter}
       >
         <Feather
           name={accountFilter === "unassigned" ? "check-square" : "square"}
-          size={compact ? 17 : 15}
+          size={15}
           color={accountFilter === "unassigned" ? c.primary : c.mutedForeground}
         />
         <Text style={{ color: c.mutedForeground, fontSize: 12, flexShrink: 1 }}>Unassigned only</Text>
       </Pressable>
     </View>
   );
-
-  const quickChips = [
-    {
-      key: "all",
-      label: "All",
-      active: typeFilter === "all" && sourceFilter === "all",
-      onPress: () => {
-        setTypeFilter("all");
-        setSourceFilter("all");
-      },
-    },
-    {
-      key: "in",
-      label: "Inflows",
-      active: typeFilter === "income" && sourceFilter === "all",
-      onPress: () => {
-        setTypeFilter("income");
-        setSourceFilter("all");
-      },
-    },
-    {
-      key: "out",
-      label: "Outflows",
-      active: typeFilter === "expense" && sourceFilter === "all",
-      onPress: () => {
-        setTypeFilter("expense");
-        setSourceFilter("all");
-      },
-    },
-    {
-      key: "bills",
-      label: "Bills",
-      active: sourceFilter === "bill_payment",
-      onPress: () => {
-        setTypeFilter("all");
-        setSourceFilter("bill_payment");
-      },
-    },
-    {
-      key: "manual",
-      label: "Manual",
-      active: sourceFilter === "transaction",
-      onPress: () => {
-        setTypeFilter("all");
-        setSourceFilter("transaction");
-      },
-    },
-    {
-      key: "bank",
-      label: "Bank",
-      active: sourceFilter === "bank_transaction",
-      onPress: () => {
-        setTypeFilter("all");
-        setSourceFilter("bank_transaction");
-      },
-    },
-    {
-      key: "debt",
-      label: "Debt pay",
-      active: sourceFilter === "extra_payment",
-      onPress: () => {
-        setTypeFilter("all");
-        setSourceFilter("extra_payment");
-      },
-    },
-  ];
 
   const showTransactionDebtNotice = (
     tx: Omit<Transaction, "id"> | Transaction,
@@ -3317,7 +3271,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       <View
         style={isDesktop
           ? styles.desktopTransferActions
-          : [styles.transferActions, { backgroundColor: c.card, borderColor: c.border }]}
+          : styles.transferActions}
       >
         {canEditHousehold ? (
           <Pressable
@@ -3325,7 +3279,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             accessibilityLabel="Plan a transfer"
             accessibilityState={{ disabled: cannotPlan }}
             disabled={cannotPlan}
-            onPress={() => setPlannedTransferOpen(true)}
+            onPress={() => { setMoreActionsOpen(false); setPlannedTransferOpen(true); }}
             style={({ pressed }) => [
               styles.transferAction,
               isDesktop
@@ -3346,7 +3300,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           accessibilityLabel="Manage planned transfers"
           accessibilityState={{ disabled: unavailable }}
           disabled={unavailable}
-          onPress={() => setTransferPlansOpen(true)}
+          onPress={() => { setMoreActionsOpen(false); setTransferPlansOpen(true); }}
           style={({ pressed }) => [
             styles.transferAction,
             !isDesktop && styles.mobileTransferAction,
@@ -3377,10 +3331,12 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         <View style={styles.headerActions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Export visible activity as CSV"
-            onPress={exportVisibleActivity}
+            accessibilityLabel="More activity actions"
+            accessibilityHint="Transfers and CSV export"
+            accessibilityState={{ expanded: moreActionsOpen }}
+            onPress={() => setMoreActionsOpen(open => !open)}
             style={({ pressed }) => [
-              styles.exportButton,
+              styles.moreButton,
               {
                 backgroundColor: c.card,
                 borderColor: c.border,
@@ -3388,7 +3344,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               },
             ]}
           >
-            <Feather name="download" size={18} color={c.foreground} />
+            <Feather name={moreActionsOpen ? "x" : "more-horizontal"} size={20} color={c.foreground} />
           </Pressable>
           <CommandPlusButton
             size={46}
@@ -3400,42 +3356,55 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           />
         </View>
       </View>
+      {moreActionsOpen ? (
+        <View style={[styles.moreActions, { backgroundColor: c.card, borderColor: c.border }]}>
+          {renderTransferPlanActions()}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Export visible activity as CSV"
+            onPress={() => { setMoreActionsOpen(false); exportVisibleActivity(); }}
+            style={({ pressed }) => [
+              styles.transferAction,
+              { borderTopWidth: 1, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
+            ]}
+          >
+            <Feather name="download" size={15} color={c.foreground} />
+            <Text style={[styles.transferLabel, { color: c.foreground }]}>Export visible activity as CSV</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <DataFreshnessLabel inset compact />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${activitySummaryIsPartial ? "Loaded activity" : activitySummary.title} net flow ${activitySummary.net < 0 ? "negative " : ""}${formatActivityMoney(activitySummary.net)} dollars. Inflows ${formatActivityMoney(activitySummary.income)} dollars. Outflows ${formatActivityMoney(activitySummary.out)} dollars.`}
         accessibilityHint="Opens the weekly breakdown"
         onPress={() => setWeeklySummaryVisible(true)}
-        style={({ pressed }) => [styles.monthlySummaryCard, { opacity: pressed ? 0.88 : 1 }]}
+        style={({ pressed }) => [
+          styles.monthlySummaryCard,
+          narrowPhone && { marginTop: 0, marginBottom: 8 },
+          { opacity: pressed ? 0.88 : 1 },
+        ]}
       >
         <DashboardSummaryCard
           title="NET FLOW"
           subtitle={activitySummaryIsPartial ? "Loaded activity" : undefined}
           amount={`${activitySummary.net > 0 ? "+" : activitySummary.net < 0 ? "−" : ""}$${formatActivityMoney(activitySummary.net)}`}
-          badge={activitySummary.net > 0 ? "Positive flow" : activitySummary.net < 0 ? "Outflows higher" : "Balanced"}
-          badgeTone={activitySummary.net > 0 ? "positive" : activitySummary.net < 0 ? "attention" : "neutral"}
-          badgeIcon={activitySummary.net > 0 ? "trending-up" : activitySummary.net < 0 ? "trending-down" : "minus"}
-          metrics={[
+          badge="Weekly breakdown"
+          badgeIcon="bar-chart-2"
+          metrics={narrowPhone ? undefined : [
             { label: "Inflows", value: `$${formatActivityMoney(activitySummary.income)}`, icon: "arrow-down-left" },
             { label: "Outflows", value: `$${formatActivityMoney(activitySummary.out)}`, icon: "arrow-up-right" },
           ]}
           note={activitySummaryIsPartial ? "Totals reflect loaded activity. Load more to expand this view." : undefined}
-          footer={
-            <View style={styles.weekSummaryTrigger}>
-              <Feather name="bar-chart-2" size={18} color="#abf9eb" />
-              <Text style={styles.weekSummaryTitle}>Weekly breakdown</Text>
-              <Feather name="chevron-right" size={18} color="#ffffff" />
-            </View>
-          }
         />
       </Pressable>
 
       {activityReviewCount > 0 || pendingActivityCount > 0 ? (
-        <View style={styles.attentionStack}>
+        <View style={[styles.attentionStack, narrowPhone && { marginBottom: 8 }]}>
           {activityReviewCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${reviewAttentionTitle}. ${reviewAttentionBody}`}
+              accessibilityLabel={`Review posted activity. ${reviewAttentionTitle}. ${reviewAttentionBody}`}
               accessibilityHint="Opens Review Center"
               onPress={() =>
                 router.push({
@@ -3448,35 +3417,18 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 { backgroundColor: c.card, borderColor: c.border, opacity: pressed ? 0.75 : 1 },
               ]}
             >
-              <View
-                style={[
-                  styles.attentionIcon,
-                  { backgroundColor: c.warning + "1F" },
-                ]}
-              >
-                <Feather name="alert-circle" size={18} color={c.warning} />
+              {showReviewIcons && <Feather name="check-square" size={16} color={mint} />}
+              <Text style={[styles.attentionTitle, { color: c.foreground }]}>Review posted</Text>
+              <View style={[styles.attentionCount, { backgroundColor: mint + "24" }]}>
+                <Text style={[styles.attentionCountText, { color: mint }]}>{activityReviewCount}</Text>
               </View>
-              <View style={styles.attentionCopy}>
-                <Text style={[styles.attentionEyebrow, { color: c.warning }]}>
-                  REVIEW POSTED ACTIVITY
-                </Text>
-                <Text style={[styles.attentionTitle, { color: c.foreground }]}>
-                  {reviewAttentionTitle}
-                </Text>
-                <Text
-                  style={[styles.attentionBody, { color: c.mutedForeground }]}
-                >
-                  {reviewAttentionBody}
-                </Text>
-              </View>
-              <Feather name="chevron-right" size={17} color={c.mutedForeground} />
             </Pressable>
           ) : null}
 
           {pendingActivityCount > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${pendingAttentionTitle}. ${pendingAttentionBody} ${PENDING_MATCH_HELP}`}
+              accessibilityLabel={`Match pending. ${pendingAttentionTitle}. ${pendingAttentionBody} ${PENDING_MATCH_HELP}`}
               accessibilityHint="Opens pending match options"
               onPress={openFirstUnmatchedPending}
               style={({ pressed }) => [
@@ -3488,70 +3440,19 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 },
               ]}
             >
-              <View style={[styles.attentionIcon, { backgroundColor: PENDING_YELLOW }]}>
-                <Feather name="clock" size={20} color={calendarHighlightText(PENDING_YELLOW)} />
-              </View>
-              <View style={styles.attentionCopy}>
-                <Text style={[styles.attentionEyebrow, { color: pendingAccent }]}>
-                  MATCH PENDING
-                </Text>
-                <Text style={[styles.attentionTitle, { color: c.foreground }]}>
-                  {pendingAttentionTitle}
-                </Text>
-                <Text style={[styles.attentionBody, { color: mixColor(c.foreground, pendingSurface, 0.22) }]}>
-                  {pendingAttentionBody}
+              {showReviewIcons && <Feather name="clock" size={16} color={pendingAccent} />}
+              <Text style={[styles.attentionTitle, { color: pendingAccent }]}>Match pending</Text>
+              <View style={[styles.attentionCount, { backgroundColor: PENDING_YELLOW }]}>
+                <Text style={[styles.attentionCountText, { color: calendarHighlightText(PENDING_YELLOW) }]}>
+                  {pendingActivityCount}
                 </Text>
               </View>
-              <Feather name="chevron-right" size={19} color={pendingAccent} />
             </Pressable>
           ) : null}
         </View>
       ) : null}
 
-      {renderTransferPlanActions()}
-
-      <View style={styles.recentActivityHeader}>
-        <Text style={[styles.recentActivityTitle, { color: c.foreground }]}>Recent Activity</Text>
-        <Text style={[styles.recentActivitySubtitle, { color: c.mutedForeground }]}>
-          {filtered.length} {historyHasMore ? "loaded" : "shown"} · {feedOrderLabel}
-        </Text>
-      </View>
-      <View
-        style={[styles.quickFilterRow, { backgroundColor: c.card, borderColor: c.border }]}
-        accessibilityRole="tablist"
-      >
-        {quickChips.slice(0, 3).map((chip) => (
-          <Pressable
-            key={chip.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: chip.active }}
-            aria-selected={chip.active}
-            accessibilityLabel={`Show ${chip.label.toLowerCase()} activity`}
-            onPress={chip.onPress}
-            style={({ pressed }) => [
-              styles.quickFilterChip,
-              {
-                backgroundColor: chip.active ? c.primary : "transparent",
-                opacity: pressed ? 0.78 : 1,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.quickFilterText,
-                {
-                  color: chip.active ? onPrimary : c.mutedForeground,
-                },
-              ]}
-            >
-              {chip.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {renderAccountFilter(true)}
-      <View style={[styles.searchWrap, { marginBottom: 8 }]}>
+      <View style={styles.searchWrap}>
         <View
           style={[
             styles.searchBox,
@@ -3608,6 +3509,19 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           )}
         </Pressable>
       </View>
+      {filterSummary ? (
+        <View style={styles.activeFilters}>
+          <Text style={[styles.filterSummary, { color: c.mutedForeground }]}>{filterSummary}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear activity filters"
+            onPress={clearFilterSelections}
+            style={styles.clearFiltersButton}
+          >
+            <Text style={[styles.filterText, { color: mint }]}>Clear</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </>
   );
 
@@ -3733,7 +3647,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             ),
             accountName: activityAccountLabel(item),
           }))}
-          accountFilterSlot={renderAccountFilter(true)}
+          selectedAccountLabel={selectedAccountLabel}
+          activeFilterCount={activeFilterCount}
           transferActions={renderTransferPlanActions()}
           includesPlan={usesCompletePlannedSummary}
           attentionActions={<>
@@ -3773,23 +3688,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           onDateRangePress={() => setFilterModalVisible(true)}
           search={search}
           onSearchChange={setSearch}
-          categoryFilter={categoryFilter}
-          onCategoryPress={() => {
-            const values = ["all", ...categoryOptions];
-            setCategoryFilter(
-              values[(values.indexOf(categoryFilter) + 1) % values.length],
-            );
-          }}
-          typeFilter={typeFilter}
-          onTypePress={() =>
-            setTypeFilter(
-              typeFilter === "all"
-                ? "income"
-                : typeFilter === "income"
-                  ? "expense"
-                  : "all",
-            )
-          }
           hasActiveFilters={hasActiveFilters}
           onResetFilters={clearFilters}
           hasMore={historyHasMore}
@@ -3838,12 +3736,23 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               }
             />
           }
-          renderSectionHeader={({ section: { title } }) => (
+          renderSectionHeader={({ section: { title, data } }) => (
             <View
-              style={[styles.sectionHeader, { backgroundColor: c.background }]}
+              style={[
+                styles.sectionHeader,
+                narrowPhone && { paddingTop: 8, paddingBottom: 6 },
+                { backgroundColor: c.background },
+              ]}
             >
-              <Text style={[styles.sectionTitle, { color: c.foreground }]}>
+              <Text
+                accessibilityRole="header"
+                accessibilityLabel={`Recent Activity, ${title}, ${feedOrderLabel}`}
+                style={[styles.sectionTitle, { color: c.foreground }]}
+              >
                 {title}
+              </Text>
+              <Text style={[styles.sectionCount, { color: c.mutedForeground }]}>
+                {data.length} {data.length === 1 ? "entry" : "entries"}
               </Text>
             </View>
           )}
@@ -3890,6 +3799,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 onPress={() => openItem(item)}
                 style={({ pressed }) => [
                   styles.txRow,
+                  narrowPhone && { paddingVertical: 9 },
                   {
                     backgroundColor: c.card,
                     borderColor: c.border,
@@ -3917,7 +3827,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   />
                   <View style={styles.txMid}>
                     <View style={styles.txPrimary}>
-                      <Text style={[styles.txNote, { color: c.foreground }]}>{item.label}</Text>
+                      <Text numberOfLines={2} style={[styles.txNote, { color: c.foreground }]}>
+                        {item.label}
+                      </Text>
                       <ActivityRowMoney
                         amountLabel={`${isExpense ? "−" : "+"}$${formatActivityMoney(item.amount)}`}
                         balanceLabel={balanceLabel}
@@ -3926,18 +3838,10 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                       />
                     </View>
                     <View style={styles.txMetadata}>
-                      <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
-                        {sourceMeta.label} · {item.category}
+                      <Text numberOfLines={2} style={[styles.txMetaLine, { color: c.mutedForeground }]}>
+                        {formatRowDate(item.date)} · {activityAccountLabel(item)}
+                        {item.source === "transfer" ? " · Transfer" : ""}
                       </Text>
-                      <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>
-                        {formatDate(item.date)}
-                      </Text>
-                    </View>
-                    <View style={styles.txTags}>
-                      <View style={styles.txAccount}>
-                        <Feather name="credit-card" size={12} color={c.mutedForeground} />
-                        <Text style={[styles.txMetaLine, { color: c.mutedForeground }]}>{activityAccountLabel(item)}</Text>
-                      </View>
                       {statusLabel ? (
                         <View style={[styles.txStatus, { backgroundColor: statusColor + "18" }]}>
                           <Text style={[styles.txStatusText, { color: statusColor }]}>{statusLabel}</Text>
@@ -4902,59 +4806,17 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               showsVerticalScrollIndicator={isDesktop}
               style={styles.filterSheetScroll}
             >
-              <View style={{ marginBottom: 12 }}>{renderAccountFilter()}</View>
-              <Text
-                style={[
-                  styles.filterGroupLabel,
-                  { color: c.mutedForeground, marginTop: 2 },
-                ]}
-              >
-                QUICK FILTERS
-              </Text>
-              <View style={styles.filterOptionGrid}>
-                {quickChips.map((chip) => (
-                  <Pressable
-                    key={chip.key}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: chip.active }}
-                    aria-checked={chip.active}
-                    accessibilityLabel={`${chip.label} quick filter`}
-                    onPress={chip.onPress}
-                    style={({ pressed }) => [
-                      styles.filterChip,
-                      {
-                        backgroundColor: chip.active ? c.primary : c.card,
-                        borderColor: chip.active ? c.primary : c.border,
-                        opacity: pressed ? 0.82 : 1,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.filterText,
-                        {
-                          color: chip.active
-                            ? c.primaryForeground
-                            : c.foreground,
-                        },
-                      ]}
-                    >
-                      {chip.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-
+              {renderAccountFilter()}
               <Text
                 style={[styles.filterGroupLabel, { color: c.mutedForeground }]}
               >
-                AMOUNT
+                CASH FLOW
               </Text>
               <View style={styles.filterOptionGrid}>
                 {[
-                  { id: "all" as TypeFilter, label: "All amounts" },
-                  { id: "expense" as TypeFilter, label: "Expenses" },
-                  { id: "income" as TypeFilter, label: "Income" },
+                  { id: "all" as TypeFilter, label: "All" },
+                  { id: "income" as TypeFilter, label: "Inflows" },
+                  { id: "expense" as TypeFilter, label: "Outflows" },
                 ].map((option) => (
                   <Pressable
                     key={option.id}
@@ -4998,6 +4860,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 {[
                   { id: "all" as SourceFilter, label: "All sources" },
                   { id: "transaction" as SourceFilter, label: "Manual" },
+                  { id: "bank_transaction" as SourceFilter, label: "Bank" },
+                  { id: "transfer" as SourceFilter, label: "Transfers" },
                   { id: "bill_payment" as SourceFilter, label: "Bills" },
                   { id: "income" as SourceFilter, label: "Scheduled income" },
                   {
@@ -5186,65 +5050,70 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 </>
               )}
 
-              <Text
-                style={[styles.filterGroupLabel, { color: c.mutedForeground }]}
-              >
-                SORT
-              </Text>
-              <View style={styles.filterOptionGrid}>
-                {[
-                  {
-                    id: "desc" as SortOrder,
-                    label: "Newest first",
-                    icon: "arrow-down" as const,
-                  },
-                  {
-                    id: "asc" as SortOrder,
-                    label: "Oldest first",
-                    icon: "arrow-up" as const,
-                  },
-                ].map((option) => (
-                  <Pressable
-                    key={option.id}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: sortOrder === option.id }}
-                    aria-checked={sortOrder === option.id}
-                    onPress={() => setSortOrder(option.id)}
-                    style={[
-                      styles.filterChip,
-                      {
-                        backgroundColor:
-                          sortOrder === option.id ? c.primary : c.card,
-                        borderColor:
-                          sortOrder === option.id ? c.primary : c.border,
-                      },
-                    ]}
+              {/* On desktop, the table headers control sorting. */}
+              {!isDesktop && (
+                <>
+                  <Text
+                    style={[styles.filterGroupLabel, { color: c.mutedForeground }]}
                   >
-                    <Feather
-                      name={option.icon}
-                      size={13}
-                      color={
-                        sortOrder === option.id
-                          ? c.primaryForeground
-                          : c.foreground
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.filterText,
-                        {
-                          color:
+                    SORT
+                  </Text>
+                  <View style={styles.filterOptionGrid}>
+                    {[
+                      {
+                        id: "desc" as SortOrder,
+                        label: "Newest first",
+                        icon: "arrow-down" as const,
+                      },
+                      {
+                        id: "asc" as SortOrder,
+                        label: "Oldest first",
+                        icon: "arrow-up" as const,
+                      },
+                    ].map((option) => (
+                      <Pressable
+                        key={option.id}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: sortOrder === option.id }}
+                        aria-checked={sortOrder === option.id}
+                        onPress={() => setSortOrder(option.id)}
+                        style={[
+                          styles.filterChip,
+                          {
+                            backgroundColor:
+                              sortOrder === option.id ? c.primary : c.card,
+                            borderColor:
+                              sortOrder === option.id ? c.primary : c.border,
+                          },
+                        ]}
+                      >
+                        <Feather
+                          name={option.icon}
+                          size={13}
+                          color={
                             sortOrder === option.id
                               ? c.primaryForeground
-                              : c.foreground,
-                        },
-                      ]}
-                    >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+                              : c.foreground
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.filterText,
+                            {
+                              color:
+                                sortOrder === option.id
+                                  ? c.primaryForeground
+                                  : c.foreground,
+                            },
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
             </ScrollView>
 
             <View style={styles.filterActions}>
@@ -5277,7 +5146,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                     { color: c.primaryForeground },
                   ]}
                 >
-                  Show {filtered.length} results
+                  {isDesktop ? "Apply filters" : `Show ${filtered.length} ${filtered.length === 1 ? "result" : "results"}`}
                 </Text>
               </Pressable>
             </View>
@@ -5383,7 +5252,7 @@ const styles = StyleSheet.create({
   },
   headerCopy: { flex: 1, minWidth: 0, paddingRight: 8 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  exportButton: {
+  moreButton: {
     width: 46,
     height: 46,
     borderRadius: 15,
@@ -5403,44 +5272,28 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   attentionStack: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     marginHorizontal: 16,
     marginBottom: 12,
-    gap: 10,
+    gap: 8,
   },
   attentionCard: {
+    flexGrow: 1,
+    flexBasis: 138,
+    minHeight: 48,
     borderWidth: 1,
-    borderRadius: 19,
-    paddingHorizontal: 13,
+    borderRadius: 14,
+    paddingHorizontal: 6,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 12,
-    gap: 10,
-  },
-  attentionIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    alignItems: "center",
     justifyContent: "center",
+    gap: 5,
   },
-  attentionCopy: { flex: 1, minWidth: 0 },
-  attentionEyebrow: {
-    fontSize: 10,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: 0.6,
-    marginBottom: 3,
-  },
-  attentionTitle: {
-    fontSize: 14,
-    fontFamily: "Inter_700Bold",
-    lineHeight: 19,
-  },
-  attentionBody: {
-    fontSize: 12,
-    fontFamily: "Inter_400Regular",
-    lineHeight: 17,
-    marginTop: 2,
-  },
+  attentionTitle: { flexShrink: 1, fontSize: 13, fontFamily: "Inter_600SemiBold", textAlign: "center" },
+  attentionCount: { minWidth: 22, paddingHorizontal: 5, paddingVertical: 3, borderRadius: 11, alignItems: "center" },
+  attentionCountText: { fontSize: 12, lineHeight: 16, fontFamily: "Inter_700Bold" },
   desktopAttentionAction: {
     flexDirection: "row", alignItems: "center", gap: 8, minHeight: 38,
     paddingHorizontal: 13, borderRadius: 10, borderWidth: 1,
@@ -5448,14 +5301,8 @@ const styles = StyleSheet.create({
   desktopAttentionLabel: { fontSize: 13, fontFamily: "Inter_700Bold" },
   desktopTransferActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 },
   desktopPlanAction: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12 },
-  transferActions: {
-    marginHorizontal: 16,
-    marginBottom: 18,
-    borderWidth: 1,
-    borderRadius: 15,
-    flexDirection: "row",
-    alignItems: "center",
-  },
+  moreActions: { marginHorizontal: 16, marginBottom: 10, borderWidth: 1, borderRadius: 15 },
+  transferActions: { flexDirection: "row", alignItems: "center" },
   transferAction: {
     minHeight: 44,
     flexDirection: "row",
@@ -5474,63 +5321,12 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
   },
   monthlySummaryCard: { marginHorizontal: 16, marginTop: 4, marginBottom: 14, borderRadius: 22 },
-  weekSummaryTrigger: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
+  activeFilters: {
+    marginHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 10,
   },
-  weekSummaryTitle: { flex: 1, color: "#ffffff", fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  recentActivityHeader: {
-    paddingHorizontal: 16,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    columnGap: 8,
-    rowGap: 3,
-    marginBottom: 11,
-  },
-  recentActivityTitle: {
-    fontSize: 19,
-    fontFamily: "Inter_700Bold",
-    letterSpacing: -0.45,
-  },
-  recentActivitySubtitle: {
-    fontSize: 12,
-    fontFamily: "Inter_500Medium",
-    lineHeight: 17,
-  },
-  quickFilterRow: {
-    flexDirection: "row",
-    marginHorizontal: 16,
-    marginBottom: 10,
-    padding: 4,
-    borderWidth: 1,
-    borderRadius: 18,
-    gap: 4,
-  },
-  quickFilterChip: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
-    paddingHorizontal: 5,
-    paddingVertical: 5,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  quickFilterText: { fontSize: 13, fontFamily: "Inter_600SemiBold", textAlign: "center" },
-  ledgerAccounts: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    marginHorizontal: 16,
-    marginBottom: 10,
-    columnGap: 10,
-  },
-  ledgerAccountPicker: { flexBasis: 144, flexGrow: 1, minWidth: 0 },
-  unassignedFilter: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32, alignSelf: "flex-start" },
-  ledgerUnassignedFilter: { minHeight: 44, maxWidth: "100%" },
+  filterSummary: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium" },
+  clearFiltersButton: { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
+  unassignedFilter: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, alignSelf: "flex-start" },
 
   summaryOverlay: {
     flex: 1,
@@ -5901,17 +5697,22 @@ const styles = StyleSheet.create({
   editImportedText: { fontSize: 13, fontFamily: "Inter_700Bold" },
 
   list: {},
-  sectionHeader: { paddingHorizontal: 16, paddingTop: 11, paddingBottom: 9 },
+  sectionHeader: {
+    paddingHorizontal: 16, paddingTop: 16, paddingBottom: 9,
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 5,
+  },
+  sectionCount: { fontSize: 12, fontFamily: "Inter_500Medium" },
   sectionTitle: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
     letterSpacing: -0.2,
   },
   txRow: {
-    minHeight: 78,
+    minHeight: 66,
+    justifyContent: "center",
     marginHorizontal: 16,
     paddingHorizontal: 12,
-    paddingVertical: 13,
+    paddingVertical: 11,
     borderWidth: 1,
   },
   txHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
@@ -5922,12 +5723,9 @@ const styles = StyleSheet.create({
     fontSize: 15, lineHeight: 20, fontFamily: "Inter_700Bold",
   },
   txMetadata: {
-    flexDirection: "row", justifyContent: "space-between",
-    flexWrap: "wrap", columnGap: 6, rowGap: 1,
+    flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 3,
   },
-  txMetaLine: { flexShrink: 1, fontSize: 11, fontFamily: "Inter_500Medium", lineHeight: 16 },
-  txTags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4 },
-  txAccount: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
+  txMetaLine: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_500Medium", lineHeight: 16 },
   txStatus: { maxWidth: "100%", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7 },
   txStatusText: { fontSize: 10, lineHeight: 14, fontFamily: "Inter_600SemiBold" },
   txRight: {

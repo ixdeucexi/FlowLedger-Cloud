@@ -99,6 +99,22 @@ function sourceLabel(source: DesktopActivityRow["source"]) {
   return source.charAt(0).toUpperCase() + source.slice(1);
 }
 
+function ActivityType({ row }: { row: DesktopActivityRow }) {
+  const status = row.pending ? "Pending"
+    : row.autoMatching ? "Matching…"
+    : row.awaitingApproval ? "To approve"
+    : row.autoMatched ? "Auto-matched"
+    : null;
+
+  if (!status) return <Text style={table.cellText}>{sourceLabel(row.source)}</Text>;
+  return (
+    <StatusBadge
+      label={status}
+      tone={row.pending || row.awaitingApproval ? "amber" : row.autoMatched ? "green" : "blue"}
+    />
+  );
+}
+
 function exportRows(rows: DesktopActivityRow[]) {
   exportActivityCsv(
     rows.map((row) => ({
@@ -125,14 +141,11 @@ export function DesktopActivityPage({
   onDateRangePress,
   search: controlledSearch,
   onSearchChange,
-  accountFilterSlot,
+  selectedAccountLabel,
+  activeFilterCount,
   transferActions,
   attentionActions,
   includesPlan,
-  categoryFilter,
-  onCategoryPress,
-  typeFilter,
-  onTypePress,
   hasActiveFilters,
   onResetFilters,
   hasMore,
@@ -149,14 +162,11 @@ export function DesktopActivityPage({
   onDateRangePress: () => void;
   search: string;
   onSearchChange: (value: string) => void;
-  accountFilterSlot?: React.ReactNode;
+  selectedAccountLabel?: string;
+  activeFilterCount: number;
   transferActions?: React.ReactNode;
   attentionActions?: React.ReactNode;
   includesPlan: boolean;
-  categoryFilter: string;
-  onCategoryPress: () => void;
-  typeFilter: string;
-  onTypePress: () => void;
   hasActiveFilters: boolean;
   onResetFilters: () => void;
   hasMore: boolean;
@@ -168,43 +178,23 @@ export function DesktopActivityPage({
   const stackInsights = width < 1340;
   const stackHero = width < 1110;
   const [tab, setTab] = useState<ActivityTab>("All Activity");
-  const [account, setAccount] = useState("All Accounts");
   const [sortBy, setSortBy] = useState<
     "date" | "description" | "category" | "account" | "amount" | "type"
   >("date");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
 
-  const accounts = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          rows
-            .map((row) => row.accountName)
-            .filter((value): value is string => Boolean(value)),
-        ),
-      ).sort(),
-    [rows],
-  );
-  const cycle = (
-    current: string,
-    values: string[],
-    update: (value: string) => void,
-  ) => update(values[(values.indexOf(current) + 1) % values.length]);
+  // ActivityScreen applies the shared sheet filters before passing rows here.
   const filtered = useMemo(
     () =>
       rows
-        .filter((row) => {
-          const tabMatch =
+        .filter(
+          (row) =>
             tab === "All Activity" ||
             (tab === "Transactions" &&
               !["transfer", "extra_payment"].includes(row.source)) ||
             (tab === "Transfers" && row.source === "transfer") ||
-            (tab === "Adjustments" && row.source === "extra_payment");
-          return (
-            tabMatch &&
-            (accountFilterSlot !== undefined || account === "All Accounts" || row.accountName === account)
-          );
-        })
+            (tab === "Adjustments" && row.source === "extra_payment"),
+        )
         .sort((left, right) => {
           const direction = sortDirection === "asc" ? 1 : -1;
           const leftValue =
@@ -235,14 +225,13 @@ export function DesktopActivityPage({
             ? (leftValue - rightValue) * direction
             : String(leftValue).localeCompare(String(rightValue)) * direction;
         }),
-    [account, accountFilterSlot, rows, sortBy, sortDirection, tab],
+    [rows, sortBy, sortDirection, tab],
   );
   const groupedActivity = useMemo(
     () => groupDisplayedActivityByDate(filtered, sortBy === "date"),
     [filtered, sortBy],
   );
-  const hasLocalDisplayFilters =
-    tab !== "All Activity" || (accountFilterSlot === undefined && account !== "All Accounts");
+  const hasLocalDisplayFilters = tab !== "All Activity";
 
   const visibleSummary = useMemo(
     () =>
@@ -481,14 +470,13 @@ export function DesktopActivityPage({
               stackInsights ? styles.activityCardStack : styles.activityCard,
             ])}
           >
-            <View style={styles.ledgerHead}>
+            <View nativeID="guided-tour-transactions" style={styles.filters}>
               <View style={styles.ledgerTitle}>
-                <Text style={styles.ledgerTitleText}>Recent Activity</Text>
+                <Text style={styles.ledgerTitleText}>
+                  {selectedAccountLabel ?? "Recent Activity"}
+                </Text>
                 <StatusBadge label={`${filtered.length} shown`} tone="gray" />
               </View>
-              {transferActions}
-            </View>
-            <View nativeID="guided-tour-transactions" style={styles.filters}>
               <View style={styles.activitySearch}>
                 <DesktopSearch
                   value={controlledSearch}
@@ -497,34 +485,9 @@ export function DesktopActivityPage({
                 />
               </View>
               <FilterButton
-                label={dateRangeLabel}
+                label={`Filters${activeFilterCount ? ` (${activeFilterCount})` : ""} · ${dateRangeLabel}`}
                 onPress={onDateRangePress}
-                active={dateRangeLabel !== "This Month"}
-              />
-              {accountFilterSlot === undefined ? <FilterButton
-                label={account}
-                onPress={() =>
-                  cycle(account, ["All Accounts", ...accounts], setAccount)
-                }
-                active={account !== "All Accounts"}
-              /> : null}
-              <FilterButton
-                label={
-                  categoryFilter === "all" ? "All Categories" : categoryFilter
-                }
-                onPress={onCategoryPress}
-                active={categoryFilter !== "all"}
-              />
-              <FilterButton
-                label={
-                  typeFilter === "all"
-                    ? "All Types"
-                    : typeFilter === "income"
-                      ? "Inflows"
-                      : "Outflows"
-                }
-                onPress={onTypePress}
-                active={typeFilter !== "all"}
+                active={activeFilterCount > 0}
               />
               {hasActiveFilters ? (
                 <SecondaryButton
@@ -534,7 +497,9 @@ export function DesktopActivityPage({
                 />
               ) : null}
             </View>
-            {accountFilterSlot ? <View style={styles.accountRow}>{accountFilterSlot}</View> : null}
+            {tab === "Transfers" && transferActions ? (
+              <View style={styles.transferActions}>{transferActions}</View>
+            ) : null}
             {hasMore ? (
               <View style={styles.loadedScopeNotice}>
                 <Feather name="info" size={13} color={palette.blue} />
@@ -655,9 +620,9 @@ export function DesktopActivityPage({
                           ) : null}
                         </View>
                       </View>
-                      <View style={styles.colCategory}>
-                        <StatusBadge label={row.category} tone="gray" truncate />
-                      </View>
+                      <Text style={[table.cellText, styles.colCategory]}>
+                        {row.category}
+                      </Text>
                       <Text style={[table.cellText, styles.colAccount]}>
                         {row.accountName ?? "—"}
                       </Text>
@@ -680,23 +645,7 @@ export function DesktopActivityPage({
                         ) : null}
                       </View>
                       <View style={styles.colType}>
-                        <StatusBadge
-                          label={
-                            row.pending ? "Pending" : row.autoMatching ? "Matching…" : row.awaitingApproval ? "To approve"
-                              : row.autoMatched ? "Auto-matched" : sourceLabel(row.source)
-                          }
-                          tone={
-                            row.pending || row.awaitingApproval
-                              ? "amber"
-                              : row.autoMatched
-                                ? "green"
-                              : row.source === "transfer"
-                                ? "blue"
-                                : row.amount >= 0
-                                  ? "green"
-                                  : "red"
-                          }
-                        />
+                        <ActivityType row={row} />
                       </View>
                       <View style={styles.colAction}>
                         <Feather
@@ -937,12 +886,11 @@ const styles = StyleSheet.create({
   tabActive: { borderBottomColor: palette.purple },
   tabText: { color: palette.muted, fontSize: 13, fontFamily: "Inter_600SemiBold" },
   tabTextActive: { color: palette.purpleDark, fontFamily: "Inter_700Bold" },
-  ledgerHead: {
-    flexDirection: "row", flexWrap: "wrap", alignItems: "center",
-    justifyContent: "space-between", paddingHorizontal: 16, paddingTop: 12, gap: 10,
+  ledgerTitle: {
+    flexDirection: "row", alignItems: "center", flexGrow: 1, flexWrap: "wrap",
+    maxWidth: "100%", gap: 10,
   },
-  ledgerTitle: { flexDirection: "row", alignItems: "center", gap: 10 },
-  ledgerTitleText: { color: palette.text, fontSize: 17, fontFamily: "Inter_700Bold" },
+  ledgerTitleText: { color: palette.text, fontSize: 17, fontFamily: "Inter_700Bold", flexShrink: 1 },
   mainRow: { flexDirection: "row", alignItems: "flex-start", gap: 16 },
   mainRowStack: { flexDirection: "column" },
   activityCardBase: {
@@ -966,7 +914,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   filters: {
-    minHeight: 58,
+    minHeight: 66,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
@@ -975,7 +923,7 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   activitySearch: { flexDirection: "row", flexGrow: 1, flexBasis: 200, maxWidth: 330 },
-  accountRow: { width: "100%", maxWidth: 490 },
+  transferActions: { paddingHorizontal: 16, paddingBottom: 10, alignItems: "flex-end" },
   loadedScopeNotice: {
     minHeight: 36,
     flexDirection: "row",

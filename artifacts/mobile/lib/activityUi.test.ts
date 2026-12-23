@@ -82,8 +82,8 @@ test("review and pending attention remain separate actionable destinations", () 
     mobileActivity,
     /const openFirstUnmatchedPending = \(\) => \{[\s\S]*?setPendingMatchTx\(pending\);/,
   );
-  assert.match(mobileActivity, /REVIEW POSTED ACTIVITY/);
-  assert.match(mobileActivity, /MATCH PENDING/);
+  assert.match(mobileActivity, /Review posted activity\. \$\{reviewAttentionTitle\}/);
+  assert.match(mobileActivity, /Match pending\. \$\{pendingAttentionTitle\}/);
   assert.match(mobileActivity, /accessibilityHint="Opens Review Center"/);
   assert.match(mobileActivity, /"Opens pending match options"/);
   assert.match(mobileActivity, /onPress=\{openFirstUnmatchedPending\}/);
@@ -94,6 +94,21 @@ test("review and pending attention remain separate actionable destinations", () 
   assert.match(mobileActivity, /\? "Match pending"/);
   assert.match(mobileActivity, /: "Deposit pending"/);
   assert.doesNotMatch(mobileActivity, /activityAttentionCount/);
+});
+
+test("Activity keeps everyday controls visible and moves secondary tools out of the feed", () => {
+  const header = mobileActivity.slice(
+    mobileActivity.indexOf("const renderListHeader"),
+    mobileActivity.indexOf("<View style={!matchingOnly"),
+  );
+  assert.match(header, /accessibilityLabel="Search activity by name or category"/);
+  assert.match(header, /accessibilityLabel="Filter activity"/);
+  assert.match(header, /accessibilityLabel="Clear activity filters"\s+onPress=\{clearFilterSelections\}/);
+  assert.doesNotMatch(header, /renderAccountFilter\(|quickChips/);
+  assert.match(header, /moreActionsOpen \? \([\s\S]*?renderTransferPlanActions\(\)[\s\S]*?Export visible activity as CSV/);
+  assert.match(mobileActivity, /styles\.filterSheetScroll[\s\S]*?renderAccountFilter\(\)[\s\S]*?"bank_transaction" as SourceFilter/);
+  assert.match(desktopActivity, /tab === "Transfers" && transferActions/);
+  assert.match(desktopActivity, /<FilterButton[\s\S]*?onPress=\{onDateRangePress\}/);
 });
 
 test("pending charges can create one prefilled replacement-safe Activity transaction", () => {
