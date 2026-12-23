@@ -330,8 +330,18 @@ export function createFinancialProjection(
     );
   };
 
-  const getPaidAmount = (billId: string, month: number, year: number): number =>
-    overridesByBillMonth.get(`${billId}:${year}-${month}`)?.paid_amount ?? 0;
+  const getPaidAmount = (billId: string, month: number, year: number): number => {
+    const paid = overridesByBillMonth.get(`${billId}:${year}-${month}`)?.paid_amount ?? 0;
+    if (!paid || debtIds.has(billId)) return paid;
+    // Older Mark paid taps wrote the estimate to the override even when
+    // the only bank match for this month was still partial.
+    const reviewed = reviewedBillSettlements.get(`${billId}:${year}-${String(month + 1).padStart(2, "0")}`);
+    if (reviewed?.status === "partial" && reviewed.occurrenceCount === 1 && paid > reviewed.actualAmount) {
+      const bill = bills.find(item => item.id === billId);
+      if (bill && getBillOccurrencesInMonth(bill, month, year).length === 1) return reviewed.actualAmount;
+    }
+    return paid;
+  };
 
   const getCustomDueDay = (
     billId: string,

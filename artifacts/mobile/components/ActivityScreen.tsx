@@ -451,8 +451,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     getBillEffectiveMonthlyTotal,
     getDailyBalances,
     getPaidAmount,
-    finalizeBillPayment,
-    setCustomAmount,
+    closeMatchedBillPayment,
     getRemainingDebtPlanForMonth,
     matchTransactionToBill,
     unmatchTransactionFromBill,
@@ -2455,28 +2454,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     fullPaymentConfirmingRef.current = operationKey;
     setSavingMatch(true);
     try {
-      // The transaction was already reconciled as a partial bill match when
-      // this prompt opened. Generic reconciliation intentionally rejects a
-      // second review, so finalize the occurrence through the override path
-      // instead of trying to review the same bank row again.
-      if (prompt.bill.is_debt) {
-        throw new Error("Debt payments should be recorded in Activity so the payment and debt balance stay together.");
-      }
-      await finalizeBillPayment(
-        prompt.bill.id,
-        prompt.month,
-        prompt.year,
-        prompt.actual,
-        prompt.transaction.date,
-      );
-      if (prompt.bill.frequency !== "weekly") {
-        await setCustomAmount(
-          prompt.bill.id,
-          prompt.month,
-          prompt.year,
-          Math.abs(prompt.actual - prompt.bill.amount) < 0.005 ? undefined : prompt.actual,
-        );
-      }
+      // Finish the reviewed occurrence, including when its bank posting date differs.
+      await closeMatchedBillPayment(prompt.bill.id, prompt.occurrenceDate, prompt.actual, prompt.budgeted);
       // The user just confirmed this was the complete payment. Keep any
       // difference available instead of immediately opening another Snowball
       // overlay; they can choose debt payoff later from the planner.
@@ -4827,6 +4806,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       />
 
       <FullPaymentPromptModal
+        keepAvailable
         visible={!!fullPaymentPrompt}
         saving={savingMatch}
         prompt={

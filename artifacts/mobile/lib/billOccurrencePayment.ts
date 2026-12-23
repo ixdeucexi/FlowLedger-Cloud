@@ -1,3 +1,5 @@
+import type { Transaction } from "./financialProjectionTypes";
+
 export interface BillOccurrenceMatchLike {
   amount?: number;
   plannedAmount?: number;
@@ -57,4 +59,24 @@ export function resolveBillOccurrencePayment(input: BillOccurrencePaymentInput):
     isPaid,
     isPartial: paidAmount > 0.005 && !isPaid,
   };
+}
+
+/** A partial bank match must be closed on its original allocation. Never guess
+ * which posting to edit from a monthly total or from a split payment. */
+export function singlePartialBillMatch(
+  transactions: readonly Transaction[],
+  billId: string,
+  occurrenceDate: string,
+): Transaction | undefined {
+  const matches = transactions.filter(tx => !tx.deleted_at && !tx.removed_at && !tx.pending
+    && tx.review_status === "matched" && tx.review_allocations?.some(allocation =>
+      allocation.type === "bill" && allocation.targetId === billId && allocation.occurrenceDate === occurrenceDate));
+  if (matches.length !== 1) return;
+  const [tx] = matches;
+  if (tx.source !== "plaid" || tx.review_resolution !== "bill" || tx.linked_bill_id !== billId
+    || tx.matched_occurrence_date !== occurrenceDate || tx.review_allocations?.length !== 1) return;
+  const [allocation] = tx.review_allocations;
+  if (allocation.settlement !== "partial" || tx.amount >= 0 || currency(-tx.amount) !== currency(allocation.amount)
+    || currency(allocation.plannedAmount) <= currency(allocation.amount)) return;
+  return tx;
 }

@@ -146,6 +146,7 @@ import {
 } from "@/lib/households";
 import { canEditHouseholdPlan, canManageHouseholdMembers } from "@/lib/householdPermissions";
 import { isActiveTransaction, isConfirmedBillMatch, manualActivityMatchCandidates } from "@/lib/billMatching";
+import { singlePartialBillMatch } from "@/lib/billOccurrencePayment";
 import { countReviewQueue } from "@/lib/reviewCenter";
 import { normalizePlanningTools } from "@/lib/planningMode";
 import { canonicalDebtPaymentMethod } from "@/lib/debtOrder";
@@ -405,7 +406,8 @@ interface BudgetContextType {
   getOverride: (billId: string, month: number, year: number) => MonthlyOverride | undefined;
   getAmount: (bill: Bill, month: number, year: number) => number;
   getPaidAmount: (billId: string, month: number, year: number) => number;
-  setPaidAmount: (billId: string, month: number, year: number, amount: number) => Promise<void>;
+  setPaidAmount: (billId: string, month: number, year: number, amount: number, paidDate?: string) => Promise<void>;
+  closeMatchedBillPayment: (billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number) => Promise<void>;
   setCustomAmount: (billId: string, month: number, year: number, amount: number | undefined) => Promise<void>;
   setPlannedDebtAmount: (billId: string, month: number, year: number, amount: number | undefined) => Promise<void>;
   getCustomDueDay: (billId: string, month: number, year: number) => number | undefined;
@@ -433,7 +435,7 @@ interface BudgetContextType {
   applyDebtSnowballPayment: (preview: SnowballProjectionResult, sources?: SnowballFundingSource[], existingPaymentId?: string) => Promise<void>;
   saveExtraPayment: (month: number, year: number, amount: number, allocations: SnowballAllocation[], paymentDate?: string, sources?: SnowballFundingSource[]) => Promise<void>;
   removeDebtSnowballPayment: (month: number, year: number) => Promise<void>;
-  finalizeBillPayment: (billId: string, month: number, year: number, actualAmount: number, paidDate: string) => Promise<{ budgeted: number; actual: number; surplus: number }>;
+  finalizeBillPayment: (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount?: boolean) => Promise<{ budgeted: number; actual: number; surplus: number }>;
   getExtraPayment: (month: number, year: number) => ExtraPayment | undefined;
   deleteExtraPayment: (id: string) => Promise<void>;
 
@@ -4130,12 +4132,12 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setPaidAmount = useCallback(
-    async (billId: string, month: number, year: number, amount: number) => {
+    async (billId: string, month: number, year: number, amount: number, paidDate?: string) => {
       const prevPaid = overridesRef.current.find(o => o.bill_id === billId && o.month === month && o.year === year)?.paid_amount ?? 0;
       const cleanAmount = Math.max(0, amount);
       const patch = cleanAmount <= 0.005
         ? { paid_amount: 0, actual_amount: undefined, paid_date: undefined }
-        : { paid_amount: cleanAmount };
+        : { paid_amount: cleanAmount, ...(paidDate ? { paid_date: paidDate, actual_amount: undefined } : {}) };
       const delta = cleanAmount - prevPaid;
       const bill = bills.find(b => b.id === billId);
       const nextBalance = bill?.is_debt ? Math.max(0, bill.balance - delta) : undefined;
@@ -4654,7 +4656,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     });
   }, [user, extraPayments, applyDebtSnowballPayment, demoMode]);
 
-  const finalizeBillPayment = useCallback(async (billId: string, month: number, year: number, actualAmount: number, paidDate: string) => {
+  const finalizeBillPayment = useCallback(async (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount = false) => {
     assertCanEditHousehold("finalize a bill payment");
     const bill = bills.find(b => b.id === billId);
     if (!bill) throw new Error("Bill not found");
@@ -4668,6 +4670,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       actual_amount: actual,
       paid_amount: actual,
       paid_date: paidDate,
+      ...(adjustPlannedAmount && !bill.is_debt && bill.frequency !== "weekly" && bill.frequency !== "biweekly"
+        && getBillOccurrencesInMonth(bill, month, year).length === 1
+        ? { custom_amount: Math.abs(actual - bill.amount) < 0.005 ? undefined : actual } : {}),
       ...(requiredDebtAmount !== undefined ? { required_debt_amount: requiredDebtAmount } : {}),
     });
     return { budgeted, actual, surplus: Math.max(0, budgeted - actual) };
@@ -5935,6 +5940,66 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       settlement,
     });
   }, [user, transactions, bills, reconcileTransaction, assertCanEditHousehold]);
+
+  const closeMatchedBillPayment = useCallback(async (
+    billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number,
+  ) => {
+    assertCanEditHousehold("close a matched bill");
+    const bill = bills.find(item => item.id === billId);
+    const tx = singlePartialBillMatch(transactions, billId, occurrenceDate);
+    const allocation = tx?.review_allocations?.[0];
+    const [year, monthNumber] = occurrenceDate.split("-").map(Number);
+    const month = monthNumber - 1;
+    if (!user || !bill || bill.is_debt || !tx || !allocation
+      || allocation.amount !== expectedAmount || allocation.plannedAmount !== expectedPlanned) {
+      throw new Error("This payment changed. Review the match in Activity before marking it paid.");
+    }
+    if (demoMode) {
+      await finalizeBillPayment(billId, month, year, expectedAmount, occurrenceDate, true);
+      setTransactions(previous => previous.map(item => item.id === tx.id
+        ? { ...item, review_allocations: [{ ...allocation, settlement: "full" }] } : item));
+      return;
+    }
+    const scope = householdScopeRef.current;
+    const generation = financialScopeGenerationRef.current;
+    const checkScope = () => {
+      if (!scope?.budgetId || generation !== financialScopeGenerationRef.current || user.id !== userScopeIdRef.current
+        || tx.household_id !== scope.householdId || tx.budget_id !== scope.budgetId) {
+        throw new Error("Your household changed. Reopen the bill and try again.");
+      }
+    };
+    // Serialize with both kinds of edits. The server validates the original
+    // match and commits its settlement and the override in one transaction.
+    const key = `${billId}:${year}-${month}`;
+    const persist = (): Promise<void> => runTrackedFinancialMutation(() =>
+      enqueueMutationByKey(transactionWriteQueuesRef.current, tx.id, () =>
+        enqueueMutationByKey(monthlyOverrideWriteQueuesRef.current, key, async () => {
+          checkScope();
+          const { data, error } = await supabase.rpc("close_matched_bill_payment", {
+            p_transaction_id: tx.id, p_bill_id: billId, p_occurrence_date: occurrenceDate,
+            p_expected_amount: expectedAmount, p_expected_planned: expectedPlanned,
+          });
+          checkScope();
+          if (error) throw new Error(error.message);
+          const saved = data?.transaction;
+          const row = data?.override;
+          if (!saved || saved.id !== tx.id || saved.household_id !== scope?.householdId || saved.budget_id !== scope?.budgetId
+            || saved.review_allocations?.[0]?.settlement !== "full" || saved.review_allocations[0].targetId !== billId
+            || saved.review_allocations[0].occurrenceDate !== occurrenceDate || Number(saved.amount) !== tx.amount
+            || !row || row.bill_id !== billId || row.month !== month || row.year !== year
+            || row.household_id !== scope?.householdId || row.budget_id !== scope?.budgetId) {
+            throw new Error("Could not verify the saved payment. Refresh Activity before trying again.");
+          }
+          const updated = normalizeMonthlyOverrideRow(row);
+          const next = overridesRef.current.filter(o => !(o.bill_id === billId && o.month === month && o.year === year));
+          overridesRef.current = [...next, updated];
+          monthlyOverrideStableIdsRef.current.set(key, updated.id);
+          setOverrides(overridesRef.current);
+          const updatedTx = normalizeTransactionRow(saved);
+          setTransactions(previous => previous.map(item => item.id === tx.id ? updatedTx : item));
+        })), persist);
+    await persist();
+  }, [assertCanEditHousehold, bills, demoMode, finalizeBillPayment, runTrackedFinancialMutation, transactions, user]);
 
   const unmatchTransactionFromBill = useCallback(async (transactionId: string) => {
     if (!user) throw new Error("Sign in to unmatch a bill");
@@ -7445,7 +7510,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
       saveStatus, saveError, retryLastSave, clearSaveError,
       dashboardFilter, setDashboardFilter,
       addBill, updateBill, pauseDebtPayments, resumeDebtPayments, editDebtPaymentPause, stopFutureBill, deleteBill, deleteBillMistake, getBillById,
-      getOverride, getAmount, getPaidAmount, setPaidAmount, setCustomAmount, setPlannedDebtAmount, getCustomDueDay, setCustomDueDay,
+      getOverride, getAmount, getPaidAmount, setPaidAmount, closeMatchedBillPayment, setCustomAmount, setPlannedDebtAmount, getCustomDueDay, setCustomDueDay,
       setBillOccurrenceAmount, skipBillOccurrence, endBillSeriesBeforeOccurrence,
       moveBillOccurrence, removeBillOccurrenceMove, getBillDateMoveForOccurrence, getBillDateMovesForMonth,
       getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getBillMonthlyTotal, getBillEffectiveMonthlyTotal, getDebtMonthSettlements, getDebtSourceCommitment, getDebtPlanForMonth, getDebtPayoffMonths, getRemainingDebtPlanForMonth,

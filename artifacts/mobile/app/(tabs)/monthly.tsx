@@ -55,7 +55,7 @@ import { safeLocalDateInTimeZone } from "@/lib/financialProjection";
 import { summarizeMonthlyBills } from "@/lib/monthlySummary";
 import { buildOverdueBillOccurrences } from "@/lib/overdueBills";
 import { pendingMatchStatusLabel, pendingOccurrenceKeySet, pendingPlanMatchForOccurrence } from "@/lib/pendingPlanMatches";
-import { resolveBillOccurrencePayment } from "@/lib/billOccurrencePayment";
+import { resolveBillOccurrencePayment, singlePartialBillMatch } from "@/lib/billOccurrencePayment";
 import type { SnowballProjectionResult } from "@/lib/snowball";
 import { isValidDateInMonth } from "@/lib/schedule";
 import { isForecastCalendarMonth } from "@/lib/financialProjectionCache";
@@ -90,6 +90,7 @@ type FullPaymentPromptState = {
   paidDate: string;
   paidKey: string;
   editValue: string;
+  matched?: boolean;
 };
 
 function formatShortDate(date: string) {
@@ -453,7 +454,7 @@ export default function MonthlyScreen() {
   const routeParams = useLocalSearchParams<{ openDate?: string | string[]; openDateAt?: string | string[] }>();
   const { user } = useAuth();
   const {
-    bills, incomes, overrides, billDateMoves, transactions, transactionAccountIdentities, pendingBankTransactions, pendingPlanMatches, extraPayments, goals, decisions, getAmount, getPaidAmount, setPaidAmount, setCustomAmount,
+    bills, incomes, overrides, billDateMoves, transactions, transactionAccountIdentities, pendingBankTransactions, pendingPlanMatches, extraPayments, goals, decisions, getAmount, getPaidAmount, setPaidAmount, closeMatchedBillPayment, setCustomAmount,
     setBillOccurrenceAmount, skipBillOccurrence, endBillSeriesBeforeOccurrence,
     getCustomDueDay, setCustomDueDay,
     moveBillOccurrence, removeBillOccurrenceMove, getBillDateMoveForOccurrence,
@@ -611,6 +612,12 @@ export default function MonthlyScreen() {
   const [snowballModalVisible, setSnowballModalVisible] = useState(false);
   const [snowballPreview, setSnowballPreview] = useState<SnowballProjectionResult | null>(null);
   const [fullPaymentPrompt, setFullPaymentPrompt] = useState<FullPaymentPromptState | null>(null);
+  useEffect(() => {
+    paidPromptPendingRef.current.clear();
+    paidSaveSnapshotRef.current = {};
+    setFullPaymentPrompt(null);
+    setEditingPaid({});
+  }, [user?.id, activeHousehold?.householdId, activeHousehold?.budgetId, canEditHousehold, month, selectedYear]);
   const [surplusPrompt, setSurplusPrompt] = useState<{ bill: Bill; budgeted: number; actual: number; paidDate: string; matchAmountToActual?: boolean } | null>(null);
   const [surplusPaymentDate, setSurplusPaymentDate] = useState("");
   const [surplusRouteMode, setSurplusRouteMode] = useState<"next" | "date">("next");
@@ -696,6 +703,7 @@ export default function MonthlyScreen() {
         return true;
       }
       if (fullPaymentPrompt) {
+        if (paidSaveInFlightRef.current.has(fullPaymentPrompt.paidKey)) return true;
         paidPromptPendingRef.current.delete(fullPaymentPrompt.paidKey);
         setFullPaymentPrompt(null);
         return true;
@@ -851,7 +859,7 @@ export default function MonthlyScreen() {
     ),
     [calendarTransactions],
   );
-  const billOccurrenceMatches = useMemo(() => matchedOccurrenceAllocations(txList, "bill"), [txList]);
+  const billOccurrenceMatches = useMemo(() => matchedOccurrenceAllocations(transactions, "bill"), [transactions]);
   // Early deposits can settle a payday in a different month. Only the list
   // of actual cash entries is scoped to the month in which they posted.
   const incomeOccurrenceMatches = useMemo(() => matchedIncomeOccurrenceAllocations(transactions, incomes), [transactions, incomes]);
@@ -1124,7 +1132,7 @@ export default function MonthlyScreen() {
 
   const askToTreatPaidAsFullPayment = useCallback((prompt: { bill: Bill; budgeted: number; actual: number; paidDate: string }) => {
     const { bill, budgeted, actual, paidDate } = prompt;
-    if (bill.frequency === "weekly" || Math.abs(budgeted - actual) < 0.005) return;
+    if (bill.frequency === "weekly" || bill.frequency === "biweekly" || Math.abs(budgeted - actual) < 0.005) return;
     const currentMonthLabel = `${MONTH_FULL[month]} ${selectedYear}`;
     const showPrompt = () => privacyAlert(
       "Was this the full payment?",
@@ -1136,8 +1144,7 @@ export default function MonthlyScreen() {
           onPress: async () => {
             try {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              await finalizeBillPayment(bill.id, month, selectedYear, actual, paidDate);
-              await setCustomAmount(bill.id, month, selectedYear, Math.abs(actual - bill.amount) < 0.005 ? undefined : actual);
+              await finalizeBillPayment(bill.id, month, selectedYear, actual, paidDate, true);
             } catch (error) {
               privacyAlert("Could not update amount", error instanceof Error ? error.message : "Please try again.");
             }
@@ -1146,7 +1153,7 @@ export default function MonthlyScreen() {
       ],
     );
     setTimeout(showPrompt, Platform.OS === "web" ? 0 : 250);
-  }, [finalizeBillPayment, month, selectedYear, setCustomAmount]);
+  }, [finalizeBillPayment, month, selectedYear]);
 
   const parsePaidInput = useCallback((value: string) => parseMoneyInput(value.trim().replace(/^\$/, "")), []);
 
@@ -1181,9 +1188,36 @@ export default function MonthlyScreen() {
     );
   }, [openDebtPaymentActivity]);
 
+  // Match dates belong to the scheduled occurrence even when the bank posted
+  // in another month. A month override cannot safely replace linked Activity.
+  const paymentContext = useCallback((bill: Bill, selected?: string) => {
+    const dates = getBillOccurrencesInMonth(bill, month, selectedYear)
+      .map(day => isoDateForMonthDay(selectedYear, month, day));
+    const single = dates.length === 1 && bill.frequency !== "weekly" && bill.frequency !== "biweekly";
+    const paidDate = selected ?? (dates.length === 1 ? dates[0] : undefined);
+    const match = paidDate && billOccurrenceMatches.get(occurrenceKey(bill.id, paidDate));
+    const linked = dates.some(date => billOccurrenceMatches.has(occurrenceKey(bill.id, date)));
+    const pending = dates.some(date => pendingBillOccurrenceKeys.has(occurrenceKey(bill.id, date)));
+    const previous = !single && overrides.find(o => o.bill_id === bill.id && o.month === month && o.year === selectedYear);
+    const otherDatePaid = previous && previous.paid_amount > 0 && paidDate && previous.paid_date !== paidDate;
+    return { single, paidDate, match, linked, blocked: pending || otherDatePaid || !dates.length || (selected && !dates.includes(selected)) };
+  }, [billOccurrenceMatches, getBillOccurrencesInMonth, month, overrides, pendingBillOccurrenceKeys, selectedYear]);
+
+  const explainLinkedPayment = useCallback(() => {
+    privacyAlert("Review this payment in Activity", "Use Activity to change a matched payment or review separate charges for this bill.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Open Activity", onPress: openDebtPaymentActivity },
+    ]);
+  }, [openDebtPaymentActivity]);
+
   const keepPromptAsPartialPayment = useCallback(async () => {
     if (!fullPaymentPrompt) return;
-    const { bill, actual, paidKey, editValue } = fullPaymentPrompt;
+    const { bill, actual, paidDate, paidKey, editValue, matched } = fullPaymentPrompt;
+    if (paidSaveInFlightRef.current.has(paidKey)) return;
+    if (matched) {
+      closeFullPaymentPrompt();
+      return;
+    }
     if (bill.is_debt) {
       closeFullPaymentPrompt();
       explainDebtPaymentRoute();
@@ -1193,7 +1227,7 @@ export default function MonthlyScreen() {
     setSavingPaidKey(paidKey);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      await setPaidAmount(bill.id, month, selectedYear, actual);
+      await setPaidAmount(bill.id, month, selectedYear, actual, paidDate);
       paidSaveSnapshotRef.current = { ...paidSaveSnapshotRef.current, [paidKey]: { value: editValue, at: Date.now() } };
       clearPaidEditForKey(paidKey);
       paidPromptPendingRef.current.delete(paidKey);
@@ -1208,7 +1242,7 @@ export default function MonthlyScreen() {
 
   const confirmPromptAsFullPayment = useCallback(async () => {
     if (!fullPaymentPrompt) return;
-    const { bill, actual, paidDate, paidKey, editValue } = fullPaymentPrompt;
+    const { bill, actual, paidDate, paidKey, editValue, matched, budgeted } = fullPaymentPrompt;
     if (bill.is_debt) {
       closeFullPaymentPrompt();
       explainDebtPaymentRoute();
@@ -1219,20 +1253,12 @@ export default function MonthlyScreen() {
     setSavingPaidKey(paidKey);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      // The user confirmed the lower amount was the complete payment. Save
-      // that occurrence directly and keep the difference available; opening a
-      // second Snowball overlay here made the flow feel like a duplicate action.
-      await finalizeBillPayment(bill.id, month, selectedYear, actual, paidDate);
-      if (bill.frequency !== "weekly") {
-        await setCustomAmount(
-          bill.id,
-          month,
-          selectedYear,
-          Math.abs(actual - bill.amount) < 0.005 ? undefined : actual,
-        );
+      if (matched) {
+        await closeMatchedBillPayment(bill.id, paidDate, actual, budgeted);
+      } else {
+        await finalizeBillPayment(bill.id, month, selectedYear, actual, paidDate, true);
       }
       setSurplusPrompt(null);
-      selectCalendarDate(null);
       paidSaveSnapshotRef.current = { ...paidSaveSnapshotRef.current, [paidKey]: { value: editValue, at: Date.now() } };
       clearPaidEditForKey(paidKey);
       paidPromptPendingRef.current.delete(paidKey);
@@ -1243,9 +1269,9 @@ export default function MonthlyScreen() {
       paidSaveInFlightRef.current.delete(paidKey);
       setSavingPaidKey(current => current === paidKey ? null : current);
     }
-  }, [clearPaidEditForKey, explainDebtPaymentRoute, finalizeBillPayment, fullPaymentPrompt, month, selectedYear, setCustomAmount]);
+  }, [clearPaidEditForKey, closeFullPaymentPrompt, closeMatchedBillPayment, explainDebtPaymentRoute, finalizeBillPayment, fullPaymentPrompt, month, selectedYear]);
 
-  const handlePaidBlur = useCallback(async (billId: string, key: string, submittedValue?: string) => {
+  const handlePaidBlur = useCallback(async (billId: string, key: string, occurrenceDate?: string) => {
     if (savingPaidKey === key || paidSaveInFlightRef.current.has(key) || paidPromptPendingRef.current.has(key)) return;
     const bill = bills.find(item => item.id === billId);
     if (bill?.is_debt) {
@@ -1253,24 +1279,15 @@ export default function MonthlyScreen() {
       explainDebtPaymentRoute();
       return;
     }
-    const hasActiveEdit = Object.prototype.hasOwnProperty.call(editingPaidRef.current, key)
-      || Object.prototype.hasOwnProperty.call(editingPaid, key);
-    const submittedTrimmed = submittedValue?.trim();
-    const recentSave = paidSaveSnapshotRef.current[key];
-    if (
-      !hasActiveEdit
-      && (submittedValue === undefined || submittedTrimmed === "")
-      && recentSave
-      && Date.now() - recentSave.at < 2000
-    ) {
+    const draft = editingPaidRef.current[key];
+    if (!canEditHousehold || draft === undefined || !bill) return;
+    const { single, paidDate, linked, blocked } = paymentContext(bill, occurrenceDate);
+    if (linked || blocked) {
+      clearPaidEditForKey(key);
+      explainLinkedPayment();
       return;
     }
-    if (!hasActiveEdit && (submittedValue === undefined || submittedTrimmed === "")) return;
-    const candidates = [submittedValue, editingPaidRef.current[key], editingPaid[key]]
-      .filter((candidate): candidate is string => candidate !== undefined);
-    const val = candidates.find(candidate => candidate.trim().length > 0) ?? candidates[0];
-    if (val === undefined) return;
-    const trimmed = val.trim();
+    const trimmed = draft.trim();
     const clearPaidEdit = () => clearPaidEditForKey(key);
     paidSaveInFlightRef.current.add(key);
     setSavingPaidKey(key);
@@ -1283,14 +1300,20 @@ export default function MonthlyScreen() {
       }
       const parsed = parsePaidInput(trimmed);
       if (parsed === null) { privacyFormError("Check paid amount", "Enter a nonnegative amount with up to two decimal places."); return; }
-      const budgeted = bill ? getBillMonthlyTotal(bill, month, selectedYear) : 0;
-      const day = bill ? Math.min(new Date(selectedYear, month + 1, 0).getDate(), getCustomDueDay(bill.id, month, selectedYear) ?? bill.due_day) : 1;
-      const paidDate = `${selectedYear}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      // Never collapse a weekly, biweekly or moved multi-date schedule by
+      // finalizing an entire month at the amount of a single payment.
+      if (!single || !paidDate) {
+        await setPaidAmount(billId, month, selectedYear, parsed, paidDate);
+        paidSaveSnapshotRef.current[key] = { value: trimmed, at: Date.now() };
+        clearPaidEdit();
+        return;
+      }
+      const budgeted = getBillMonthlyTotal(bill, month, selectedYear);
       const existing = getExtraPayment(month, selectedYear);
       const previousSource = existing?.sources?.find(source => source.type === "bill_surplus" && source.billId === billId);
       const newSurplus = Math.max(0, budgeted - parsed);
 
-      if (bill && previousSource && newSurplus <= previousSource.amount + 0.005) {
+      if (previousSource && newSurplus <= previousSource.amount + 0.005) {
         const sources = (existing?.sources ?? [])
           .filter(source => !(source.type === "bill_surplus" && source.billId === billId));
         if (newSurplus > 0.005) sources.push({ ...previousSource, amount: newSurplus });
@@ -1304,23 +1327,24 @@ export default function MonthlyScreen() {
         askToTreatPaidAsFullPayment({ bill, budgeted, actual: parsed, paidDate });
         return;
       }
-      if (bill && parsed >= 0 && parsed < budgeted) {
+      if (parsed >= 0 && parsed < budgeted) {
         Keyboard.dismiss();
         paidPromptPendingRef.current.add(key);
         setFullPaymentPrompt({ bill, budgeted, actual: parsed, paidDate, paidKey: key, editValue: trimmed });
         return;
       }
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      if (bill) await finalizeBillPayment(billId, month, selectedYear, parsed, paidDate);
-      else await setPaidAmount(billId, month, selectedYear, parsed);
+      await finalizeBillPayment(billId, month, selectedYear, parsed, paidDate);
       paidSaveSnapshotRef.current = { ...paidSaveSnapshotRef.current, [key]: { value: trimmed, at: Date.now() } };
       clearPaidEdit();
-      if (bill) askToTreatPaidAsFullPayment({ bill, budgeted, actual: parsed, paidDate });
+      askToTreatPaidAsFullPayment({ bill, budgeted, actual: parsed, paidDate });
+    } catch (error) {
+      privacyAlert("Could not save payment", error instanceof Error ? error.message : "Please try again.");
     } finally {
       paidSaveInFlightRef.current.delete(key);
       setSavingPaidKey(current => current === key ? null : current);
     }
-  }, [clearPaidEditForKey, editingPaid, savingPaidKey, setPaidAmount, bills, overrides, getBillMonthlyTotal, getCustomDueDay, getExtraPayment, previewDebtSnowball, finalizeBillPayment, applyDebtSnowballPayment, removeDebtSnowballPayment, askToTreatPaidAsFullPayment, parsePaidInput, month, selectedYear, explainDebtPaymentRoute]);
+  }, [canEditHousehold, clearPaidEditForKey, paymentContext, explainLinkedPayment, savingPaidKey, setPaidAmount, bills, getBillMonthlyTotal, getExtraPayment, previewDebtSnowball, finalizeBillPayment, applyDebtSnowballPayment, removeDebtSnowballPayment, askToTreatPaidAsFullPayment, parsePaidInput, month, selectedYear, explainDebtPaymentRoute]);
 
   const finalizeBillAtActualForMonth = useCallback(async (prompt: { bill: Bill; actual: number; paidDate: string }) => {
     if (prompt.bill.is_debt) {
@@ -1450,16 +1474,47 @@ export default function MonthlyScreen() {
   }, [savingIncomeDate, updateIncome]);
 
 
-  const handleQuickPaid = useCallback(async (billId: string, amount: number, isPaid: boolean) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const handleQuickPaid = useCallback(async (billId: string, amount: number, isPaid: boolean, paidKey: string, occurrenceDate?: string) => {
     const bill = bills.find(item => item.id === billId);
     if (bill?.is_debt) {
       explainDebtPaymentRoute();
       return;
     }
-    if (isPaid) await removeDebtSurplusTransaction(billId);
-    await setPaidAmount(billId, month, selectedYear, isPaid ? 0 : amount);
-  }, [setPaidAmount, removeDebtSurplusTransaction, bills, explainDebtPaymentRoute]);
+    if (!canEditHousehold || !bill || paidSaveInFlightRef.current.has(paidKey) || paidPromptPendingRef.current.has(paidKey)) return;
+    // A tap on Mark paid can blur the Paid input before or after onPress.
+    // The draft wins in either order. Do not submit the original plan as well.
+    if (editingPaidRef.current[paidKey] !== undefined) {
+      await handlePaidBlur(billId, paidKey, occurrenceDate);
+      return;
+    }
+    const saved = paidSaveSnapshotRef.current[paidKey];
+    if (saved && Date.now() - saved.at < 400) return;
+    const { single, paidDate, match, linked, blocked } = paymentContext(bill, occurrenceDate);
+    if (blocked) return explainLinkedPayment();
+    if (linked) {
+      if (!single || !paidDate || !match || match.settlement !== "partial" || !match.plannedAmount
+        || match.amount <= 0 || match.amount + 0.005 >= match.plannedAmount) return explainLinkedPayment();
+      if (!singlePartialBillMatch(transactions, billId, paidDate)) return explainLinkedPayment();
+      paidPromptPendingRef.current.add(paidKey);
+      setFullPaymentPrompt({
+        bill, paidKey, paidDate, budgeted: match.plannedAmount, actual: match.amount,
+        editValue: match.amount.toFixed(2), matched: true,
+      });
+      return;
+    }
+    paidSaveInFlightRef.current.add(paidKey);
+    setSavingPaidKey(paidKey);
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      if (isPaid) await removeDebtSurplusTransaction(billId);
+      await setPaidAmount(billId, month, selectedYear, isPaid ? 0 : amount, paidDate);
+    } catch (error) {
+      privacyAlert("Could not save payment", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      paidSaveInFlightRef.current.delete(paidKey);
+      setSavingPaidKey(current => current === paidKey ? null : current);
+    }
+  }, [bills, canEditHousehold, explainDebtPaymentRoute, explainLinkedPayment, handlePaidBlur, month, paymentContext, removeDebtSurplusTransaction, selectedYear, setPaidAmount, transactions]);
 
   const showTransactionDebtNotice = useCallback((tx: Omit<Transaction, "id"> | Transaction) => {
     const linkedDebtId = tx.linked_bill_id ?? tx.debt_applied_bill_id;
@@ -2198,6 +2253,7 @@ export default function MonthlyScreen() {
               const editableAmt = isWeekly ? perOccurrence : amount;
               const showAmt = editingAmounts[amtKey] !== undefined ? editingAmounts[amtKey] : editableAmt.toFixed(2);
               const showPaid = editingPaid[paidKey] !== undefined ? editingPaid[paidKey] : paid > 0 ? paid.toFixed(2) : "";
+              const payment = paymentContext(bill);
               const remaining = requiredRemaining;
               const customDay = getCustomDueDay(bill.id, month, selectedYear);
               const effectiveDueDay = customDay ?? bill.due_day;
@@ -2219,7 +2275,8 @@ export default function MonthlyScreen() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={bill.is_debt ? `Record ${bill.name} payment in Activity` : isPaid ? `Mark ${bill.name} unpaid` : `Mark ${bill.name} paid`}
-                        onPress={bill.is_debt ? openDebtPaymentActivity : () => handleQuickPaid(bill.id, amount, isPaid)}
+                        disabled={!bill.is_debt && (!canEditHousehold || savingPaidKey === paidKey)}
+                        onPress={bill.is_debt ? openDebtPaymentActivity : () => handleQuickPaid(bill.id, amount, isPaid, paidKey)}
                         style={({ pressed }) => [styles.quickPaidBtn, { backgroundColor: bill.is_debt ? c.primary + "18" : isPaid ? c.muted : c.success + "20", opacity: pressed ? 0.7 : 1, borderRadius: 8, marginTop: 6 }]}
                       >
                         <Feather name={bill.is_debt ? "activity" : isPaid ? "x" : "check"} size={12} color={bill.is_debt ? c.primary : isPaid ? c.mutedForeground : c.success} />
@@ -2290,17 +2347,13 @@ export default function MonthlyScreen() {
                       ) : (
                         <TextInput sensitive
                           style={[styles.fieldInput, { backgroundColor: isPaid ? c.success + "20" : c.muted, color: isPaid ? c.success : c.foreground }]}
-                          value={showPaid}
+                          value={payment.linked ? paid.toFixed(2) : showPaid}
+                          editable={canEditHousehold && !payment.linked && !payment.blocked}
                           onChangeText={v => {
                             editingPaidRef.current = { ...editingPaidRef.current, [paidKey]: v };
                             setEditingPaid(p => ({ ...p, [paidKey]: v }));
                           }}
-                          onFocus={() => {
-                            const focusValue = paid > 0 ? paid.toFixed(2) : "";
-                            editingPaidRef.current = { ...editingPaidRef.current, [paidKey]: focusValue };
-                            setEditingPaid(p => ({ ...p, [paidKey]: focusValue }));
-                          }}
-                          onBlur={() => handlePaidBlur(bill.id, paidKey, editingPaidRef.current[paidKey] ?? showPaid)}
+                          onBlur={() => handlePaidBlur(bill.id, paidKey)}
                           keyboardType="decimal-pad"
                           placeholder="0.00"
                           placeholderTextColor={c.mutedForeground}
@@ -2401,7 +2454,7 @@ export default function MonthlyScreen() {
               />
             </View>
 
-            <Modal
+            {!fullPaymentPrompt && <Modal
               visible={selectedDate !== null}
               animationType="fade"
               transparent
@@ -2649,16 +2702,13 @@ export default function MonthlyScreen() {
                                     <View style={styles.dayBillPaidInputRow}>
                                       <Text style={[styles.dayBillPaidDollar, { color: showPaid ? c.success : c.mutedForeground }]}>$</Text>
                                       <TextInput sensitive
-                                        value={showPaid}
+                                        value={exactMatch ? paid.toFixed(2) : showPaid}
+                                        editable={canEditHousehold && !exactMatch && !pendingMatch}
                                         onChangeText={text => {
                                           editingPaidRef.current = { ...editingPaidRef.current, [paidKey]: text };
                                           setEditingPaid(current => ({ ...current, [paidKey]: text }));
                                         }}
-                                        onFocus={() => {
-                                          editingPaidRef.current = { ...editingPaidRef.current, [paidKey]: showPaid || "" };
-                                          setEditingPaid(current => ({ ...current, [paidKey]: showPaid || "" }));
-                                        }}
-                                        onBlur={() => handlePaidBlur(bill.id, paidKey, editingPaidRef.current[paidKey] ?? showPaid)}
+                                        onBlur={() => handlePaidBlur(bill.id, paidKey, occurrenceDate)}
                                         keyboardType="decimal-pad"
                                         returnKeyType="done"
                                         blurOnSubmit
@@ -2670,7 +2720,7 @@ export default function MonthlyScreen() {
                                       {paidEditing ? (
                                         <Pressable
                                           disabled={savingPaidKey === paidKey}
-                                          onPress={() => handlePaidBlur(bill.id, paidKey, editingPaidRef.current[paidKey] ?? showPaid)}
+                                          onPress={() => handlePaidBlur(bill.id, paidKey, occurrenceDate)}
                                           hitSlop={8}
                                           style={[styles.dayBillPaidSave, { backgroundColor: c.primary + "22", opacity: savingPaidKey === paidKey ? 0.5 : 1 }]}
                                         >
@@ -2692,7 +2742,8 @@ export default function MonthlyScreen() {
                                 <Pressable
                                   accessibilityRole="button"
                                   accessibilityLabel={bill.is_debt ? `Record ${bill.name} payment in Activity` : isPaid ? `Mark ${bill.name} unpaid` : `Mark ${bill.name} paid`}
-                                  onPress={bill.is_debt ? openDebtPaymentActivity : () => handleQuickPaid(bill.id, amount, isPaid)}
+                                  disabled={!bill.is_debt && (!canEditHousehold || savingPaidKey === paidKey)}
+                                  onPress={bill.is_debt ? openDebtPaymentActivity : () => handleQuickPaid(bill.id, amount, isPaid, paidKey, occurrenceDate)}
                                   style={({ pressed }) => [styles.dayBillAction, { backgroundColor: bill.is_debt ? c.primary + "16" : isPaid ? c.background : c.success + "20", borderColor: bill.is_debt ? c.primary + "35" : isPaid ? c.border : c.success + "35", opacity: pressed ? 0.74 : 1 }]}
                                 >
                                   <Feather name={bill.is_debt ? "activity" : isPaid ? "x" : "check"} size={13} color={bill.is_debt ? c.primary : isPaid ? c.mutedForeground : c.success} />
@@ -3149,7 +3200,7 @@ export default function MonthlyScreen() {
                   </View>
                 </Pressable>
               </Pressable>
-            </Modal>
+            </Modal>}
 
             <ConfirmActionOverlay request={dayConfirmation} onClose={() => setDayConfirmation(null)} />
 
@@ -3512,6 +3563,7 @@ export default function MonthlyScreen() {
         onRemove={() => void removeSavedSnowballPayment()}
       />
       <FullPaymentPromptModal
+        keepAvailable
         visible={!!fullPaymentPrompt}
         saving={Boolean(savingPaidKey)}
         prompt={fullPaymentPrompt ? {

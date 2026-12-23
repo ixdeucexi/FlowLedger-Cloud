@@ -1,6 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
 import React from "react";
-import { Modal, StyleSheet } from "react-native";
+import { Modal, ScrollView, StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 
 import { FloLogo } from "@/components/FloLogo";
@@ -17,12 +17,13 @@ interface Props {
   visible: boolean;
   prompt: FullPaymentPromptDetails | null;
   saving?: boolean;
+  keepAvailable?: boolean;
   onClose: () => void;
   onKeepPartial: () => void;
   onFullPayment: () => void;
 }
 
-export function FullPaymentPromptModal({ visible, prompt, saving = false, onClose, onKeepPartial, onFullPayment }: Props) {
+export function FullPaymentPromptModal({ visible, prompt, saving = false, keepAvailable = false, onClose, onKeepPartial, onFullPayment }: Props) {
   const c = useColors();
   useBackDismiss(visible, saving ? () => undefined : onClose);
   const difference = prompt ? Math.max(0, prompt.budgeted - prompt.actual) : 0;
@@ -30,6 +31,7 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, onClos
 
   return (
     <Modal visible={visible} transparent animationType="fade" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={saving ? undefined : onClose}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} keyboardShouldPersistTaps="handled">
       <Pressable style={styles.backdrop} onPress={saving ? undefined : onClose}>
         <Pressable
           accessibilityRole="summary"
@@ -37,14 +39,16 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, onClos
           style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}
         >
           <View style={styles.floWrap}>
-            <FloLogo size={74} />
+            <FloLogo size={keepAvailable ? 44 : 74} />
           </View>
           <Text style={[styles.eyebrow, { color: c.primary }]}>Flo can help</Text>
           <Text style={[styles.message, { color: c.foreground }]}>
             Was {fmt(prompt?.actual ?? 0)} the full payment for {prompt?.billName ?? "this bill"}?
           </Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            I see it was planned for {fmt(prompt?.budgeted ?? 0)}. If this was the full amount, I can help route the {fmt(difference)} left over.
+            {keepAvailable
+              ? `If yes, ${fmt(difference)} stays available. Future bills won’t change.`
+              : `I see it was planned for ${fmt(prompt?.budgeted ?? 0)}. If this was the full amount, I can help route the ${fmt(difference)} left over.`}
           </Text>
 
           <View style={[styles.amountBox, { backgroundColor: c.background + "88", borderColor: c.border }]}>
@@ -61,7 +65,7 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, onClos
             style={({ pressed }) => [styles.primaryButton, { backgroundColor: c.primary, opacity: saving ? 0.55 : pressed ? 0.82 : 1 }]}
           >
             <Feather name="check-circle" size={18} color={c.primaryForeground} />
-            <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>Yes</Text>
+            <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{keepAvailable ? "Yes, mark paid" : "Yes"}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -74,6 +78,7 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, onClos
           </Pressable>
         </Pressable>
       </Pressable>
+      </ScrollView>
     </Modal>
   );
 }

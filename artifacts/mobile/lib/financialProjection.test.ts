@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import golden from "./financialProjection.golden.json";
 import { createFinancialProjection } from "./financialProjection";
+import { singlePartialBillMatch } from "./billOccurrencePayment";
 import { previewCanonicalDebtSnowball } from "./debtSnowballPreview";
 import { createFinancialProjectionReader } from "./financialProjectionReader";
 import type { FinancialProjectionSnapshot } from "./financialProjectionTypes";
@@ -1146,4 +1147,42 @@ test("an early January payday is cash only in December and leaves February intac
     assert.equal(projection.getDailyBalances(0, 2027).at(-1)?.balance, 3000);
     assert.equal(projection.getDailyBalances(1, 2027).at(-1)?.balance, 4500);
   }
+});
+
+test("a quarterly first payment stays partial until its posted amount closes this occurrence only", () => {
+  const snapshot = bankObligationFixture("2026-12-23");
+  const date = "2026-12-22";
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { name: "Phone", frequency: "quarterly", amount: 55, due_day: 22, next_payment_date: date, start_date: date });
+  const clock = { now: new Date("2026-12-23T12:00:00Z"), timeZone: "America/Chicago" };
+  snapshot.transactions = [{
+    id: "posting", date, amount: -37.93, category: "Other", note: "Phone", source: "plaid",
+    linked_bill_id: bill.id, matched_occurrence_date: date, review_status: "matched", review_resolution: "bill",
+    review_allocations: [{ type: "bill", targetId: bill.id, occurrenceDate: date, amount: 37.93, plannedAmount: 55, settlement: "partial" }],
+  }];
+  const tx = snapshot.transactions[0];
+  const allocation = tx.review_allocations![0];
+  assert.equal(singlePartialBillMatch([tx], bill.id, date), tx);
+  assert.equal(singlePartialBillMatch([tx], bill.id, "2027-03-22"), undefined);
+  assert.equal(singlePartialBillMatch([tx, { ...tx, id: "another" }], bill.id, date), undefined);
+  for (const patch of [{ pending: true }, { removed_at: date }, { deleted_at: date }, { amount: -55 }, { review_allocations: [allocation, allocation] }]) {
+    assert.equal(singlePartialBillMatch([{ ...tx, ...patch }], bill.id, date), undefined);
+  }
+  // A legacy quick tap may have written the estimate without closing the posting.
+  snapshot.overrides = [{ id: "override", bill_id: bill.id, month: 11, year: 2026,
+    actual_amount: 37.93, paid_amount: 55, paid_date: date }];
+  const partial = createFinancialProjection(structuredClone(snapshot), clock);
+  assert.equal(partial.getPaidAmount(bill.id, 11, 2026), 37.93);
+  assert.equal(partial.getDailyBalances(11, 2026).at(-1)?.balance, 982.93);
+
+  allocation.settlement = "full";
+  Object.assign(snapshot.overrides[0], { paid_amount: 37.93, custom_amount: 37.93 });
+  assert.equal(singlePartialBillMatch([tx], bill.id, date), undefined);
+  const closed = createFinancialProjection(snapshot, clock);
+  assert.equal(closed.getPaidAmount(bill.id, 11, 2026), 37.93);
+  assert.equal(closed.getBillMonthlyTotal(bill, 11, 2026), 37.93);
+  assert.equal(closed.getDailyBalances(11, 2026).at(-1)?.balance, 1000);
+  assert.deepEqual([0, 1, 2].map(month => closed.getBillOccurrencesInMonth(bill, month, 2027)), [[], [], [22]]);
+  assert.equal(closed.getBillMonthlyTotal(bill, 2, 2027), 55);
+  assert.equal(closed.getDailyBalances(2, 2027).at(-1)?.balance, 945);
 });
