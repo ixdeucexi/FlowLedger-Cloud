@@ -31,7 +31,11 @@ export function DashboardUtilityWidgets({ layout, decisions, reviewCount, compac
   const visible = useMemo(() => visibleDashboardWidgets(layout).filter(id =>
     (id === "today_decisions" || id === "review_center" || id === "reports_insights") && (!widgetId || id === widgetId),
   ), [layout, widgetId]);
-  const compactDecisionLimit = 2;
+  // Only collapse optional suggestions, never a warning or an imminent bill.
+  const compactDecisionLimit = decisions.reduce((limit, decision, index) =>
+    decision.tone === "watch" || decision.tone === "risk" ? Math.max(limit, index + 1) : limit, 2);
+  const reviewInNextUp = !layout.hidden.includes("today_decisions")
+    && decisions.some(decision => decision.id === "review-center");
   const visibleDecisions = compact && !expanded ? decisions.slice(0, compactDecisionLimit) : decisions;
 
   const toneColor = (tone: TodayDecisionTone) => {
@@ -55,37 +59,33 @@ export function DashboardUtilityWidgets({ layout, decisions, reviewCount, compac
                 { backgroundColor: c.card, borderColor: c.border },
               ]}
             >
-              <View style={styles.cardHeader}>
-                <View style={[styles.cardIcon, { backgroundColor: c.primary + "18" }]}>
-                  <Feather name="sun" size={18} color={c.primary} />
-                </View>
-                <View style={styles.headerCopy}>
-                  <Text accessibilityRole="header" style={[styles.cardTitle, { color: c.foreground }]}>Next up</Text>
-                  <Text style={[styles.cardSubtitle, { color: c.mutedForeground }]}>The few things worth your attention</Text>
-                </View>
-              </View>
-              <View style={styles.decisionList}>
+              <Text accessibilityRole="header" style={[styles.cardTitle, { color: c.foreground }]}>Next up</Text>
+              <View style={[styles.decisionList, !stack && styles.decisionColumns]}>
                 {visibleDecisions.map((decision, index) => {
                   const color = toneColor(decision.tone);
                   return (
-                    <View key={decision.id} style={[styles.decisionRow, index > 0 && { borderTopColor: c.border, borderTopWidth: 1 }]}>
+                    <Pressable
+                      key={decision.id}
+                      accessibilityRole="link"
+                      accessibilityLabel={`${decision.actionLabel}: ${decision.title}. ${decision.reason}`}
+                      onPress={() => onNavigate(decision.route, decision.params)}
+                      style={({ pressed }) => [
+                        styles.decisionRow, !stack && styles.decisionColumn,
+                        index > 0 && (stack
+                          ? { borderTopColor: c.border, borderTopWidth: 1 }
+                          : { borderLeftColor: c.border, borderLeftWidth: 1, paddingLeft: 16 }),
+                        { opacity: pressed ? 0.65 : 1 },
+                      ]}
+                    >
                       <View style={[styles.decisionIcon, { backgroundColor: color + "17", borderColor: color + "30" }]}>
                         <Feather name={TONE_ICON[decision.tone]} size={16} color={color} />
                       </View>
                       <View style={styles.decisionCopy}>
                         <Text style={[styles.decisionTitle, { color: c.foreground }]}>{decision.title}</Text>
                         <Text style={[styles.decisionReason, { color: c.mutedForeground }]}>{decision.reason}</Text>
-                        <Pressable
-                          accessibilityRole="link"
-                          accessibilityLabel={`${decision.actionLabel}: ${decision.title}`}
-                          onPress={() => onNavigate(decision.route, decision.params)}
-                          style={({ pressed }) => [styles.decisionAction, { opacity: pressed ? 0.65 : 1 }]}
-                        >
-                          <Text style={[styles.decisionActionText, { color }]}>{decision.actionLabel}</Text>
-                          <Feather name="arrow-right" size={13} color={color} />
-                        </Pressable>
                       </View>
-                    </View>
+                      <Feather name="chevron-right" size={17} color={c.mutedForeground} />
+                    </Pressable>
                   );
                 })}
               </View>
@@ -93,6 +93,7 @@ export function DashboardUtilityWidgets({ layout, decisions, reviewCount, compac
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ expanded }}
+                  aria-expanded={expanded}
                   onPress={() => setExpanded(value => !value)}
                   style={[styles.expandButton, { borderTopColor: c.border }]}
                 >
@@ -107,9 +108,11 @@ export function DashboardUtilityWidgets({ layout, decisions, reviewCount, compac
         const review = widgetId === "review_center";
         const title = review ? "Review Center" : "Reports & Insights";
         const subtitle = review
-          ? reviewCount > 0
-            ? `${reviewCount} ${reviewCount === 1 ? "item needs" : "items need"} your attention`
-            : "Your posted activity is reviewed"
+          ? reviewCount === 0
+            ? "Your posted activity is reviewed"
+            : reviewInNextUp
+              ? "See posted activity and plan items"
+              : `${reviewCount} ${reviewCount === 1 ? "item needs" : "items need"} your attention`
           : "Explore trends, categories, and next steps";
         const icon = review ? "check-square" : "bar-chart-2";
         const color = review ? c.primary : c.accent;
@@ -151,19 +154,15 @@ const styles = StyleSheet.create({
   decisionsCardWide: { flex: 2.1, minWidth: 0 },
   shortcutCard: { minHeight: 88, flexDirection: "row", alignItems: "center", gap: 13, padding: 16 },
   shortcutCardWide: { flex: 1, minWidth: 0 },
-  cardHeader: { flexDirection: "row", alignItems: "center", gap: 11 },
-  cardIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  headerCopy: { flex: 1, minWidth: 0 },
   cardTitle: { fontFamily: "Inter_800ExtraBold", fontSize: 17, letterSpacing: -0.2 },
-  cardSubtitle: { fontFamily: "Inter_500Medium", fontSize: 12, marginTop: 2 },
-  decisionList: { marginTop: 8 },
-  decisionRow: { flexDirection: "row", alignItems: "flex-start", gap: 11, paddingVertical: 12 },
+  decisionList: { marginTop: 6 },
+  decisionColumns: { flexDirection: "row", gap: 16 },
+  decisionColumn: { flex: 1, minWidth: 0 },
+  decisionRow: { flexDirection: "row", alignItems: "center", gap: 11, minHeight: 48, paddingVertical: 11 },
   decisionIcon: { width: 34, height: 34, borderRadius: 11, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   decisionCopy: { flex: 1, minWidth: 0 },
   decisionTitle: { fontFamily: "Inter_700Bold", fontSize: 14, lineHeight: 19 },
-  decisionReason: { fontFamily: "Inter_500Medium", fontSize: 12, lineHeight: 18, marginTop: 2 },
-  decisionAction: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginTop: 7, minHeight: 32, paddingHorizontal: 10, borderRadius: 10 },
-  decisionActionText: { fontFamily: "Inter_700Bold", fontSize: 12 },
+  decisionReason: { fontFamily: "Inter_500Medium", fontSize: 13, lineHeight: 18, marginTop: 2 },
   expandButton: { minHeight: 42, borderTopWidth: 1, marginHorizontal: -17, marginBottom: -17, paddingHorizontal: 17, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   expandText: { fontFamily: "Inter_700Bold", fontSize: 13 },
   shortcutIcon: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },

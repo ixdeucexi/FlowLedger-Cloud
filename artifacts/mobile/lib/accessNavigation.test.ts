@@ -64,6 +64,7 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     if (name === "react") return hooks;
     if (name === "react-native") return { ...Object.fromEntries(["View", "Text", "Pressable", "Modal", "ScrollView"].map(value => [value, value])), Alert: { alert() {} }, StyleSheet: { create: (value: any) => value, hairlineWidth: 1 } };
     const leaf = name.split("/").at(-1)!;
+    if (leaf === "FloDialogHeader") return { FloDialogHeader: leaf, floDialogStyles: { card: {}, title: {}, body: {} } };
     if (leaf === "BucketVisual") return { BucketThumbnail: "BucketThumbnail" };
     if (leaf === "AccountForecastPicker") return { AccountForecastPicker: "AccountForecastPicker", accountForecastLabel: (account: any) => `${account.name}${account.mask ? ` · ••${account.mask}` : ""}` };
     if (leaf === "PostedApprovalCard") {

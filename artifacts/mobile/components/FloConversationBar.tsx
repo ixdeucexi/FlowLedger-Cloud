@@ -3,6 +3,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { useDeferredValue, useEffect, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Switch } from "react-native";
 
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useColors } from "@/hooks/useColors";
 import { searchFloHistory } from "@/lib/floExperience";
 import type { FloConversation } from "@/lib/floChat";
@@ -215,7 +216,22 @@ function SettingRow({ label, detail, value, onValueChange, disabled }: { label: 
 }
 
 function ConfirmDialog({ visible, title, body, error, c, onClose, children }: { visible: boolean; title: string; body?: string; error: string; c: ReturnType<typeof useColors>; onClose: () => void; children: React.ReactNode }) {
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}><Pressable style={styles.dialogOverlay} onPress={onClose}><Pressable style={[styles.dialog, { backgroundColor: c.background, borderColor: c.border }]} onPress={event => event.stopPropagation()}><Text style={[styles.dialogTitle, { color: c.foreground }]}>{title}</Text>{body ? <Text style={[styles.dialogBody, { color: c.mutedForeground }]}>{body}</Text> : null}{error ? <Text style={[styles.dialogError, { color: c.destructive }]}>{error}</Text> : null}{children}</Pressable></Pressable></Modal>;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.dialogOverlay} onPress={onClose}>
+        <Pressable accessibilityViewIsModal style={[styles.dialog, { backgroundColor: c.card, borderColor: c.border }]}
+          onPress={event => event.stopPropagation()}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dialogContent}>
+            <FloDialogHeader topic="Chat history" />
+            <Text style={[styles.dialogTitle, { color: c.foreground }]}>{title}</Text>
+            {body ? <Text style={[styles.dialogBody, { color: c.mutedForeground }]}>{body}</Text> : null}
+            {error ? <Text style={[styles.dialogError, { color: c.destructive }]}>{error}</Text> : null}
+            {children}
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
 }
 
 function DialogButton({ label, primary, destructive, disabled, onPress }: { label: string; primary?: boolean; destructive?: boolean; disabled?: boolean; onPress: () => void }) {
@@ -267,12 +283,13 @@ const styles = StyleSheet.create({
   drawerOverlay: { flex: 1, backgroundColor: "rgba(2,6,23,0.68)", justifyContent: "flex-end" },
   drawer: { height: "82%", borderTopLeftRadius: 26, borderTopRightRadius: 26, overflow: "hidden" },
   dialogOverlay: { flex: 1, backgroundColor: "rgba(2,6,23,0.68)", alignItems: "center", justifyContent: "center", padding: 22 },
-  dialog: { width: "100%", maxWidth: 420, borderWidth: 1, borderRadius: 20, padding: 18 },
-  dialogTitle: { fontSize: 18, fontFamily: "Inter_800ExtraBold" },
-  dialogBody: { fontSize: 12, lineHeight: 18, marginTop: 7, fontFamily: "Inter_500Medium" },
+  dialog: { width: "100%", maxWidth: 420, maxHeight: "100%", borderWidth: 1, borderRadius: 26, overflow: "hidden" },
+  dialogContent: { padding: 18 },
+  dialogTitle: { ...floDialogStyles.title, marginTop: 15 },
+  dialogBody: { ...floDialogStyles.body, marginTop: 7 },
   dialogError: { fontSize: 11, marginTop: 8, fontFamily: "Inter_700Bold" },
   dialogInput: { minHeight: 48, borderWidth: 1, borderRadius: 13, marginTop: 14, paddingHorizontal: 12, fontSize: 14, fontFamily: "Inter_600SemiBold" },
-  dialogActions: { flexDirection: "row", justifyContent: "flex-end", gap: 9, marginTop: 14 },
+  dialogActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 9, marginTop: 14 },
   dialogButton: { minHeight: 44, borderRadius: 12, justifyContent: "center", paddingHorizontal: 16 },
   dialogButtonText: { fontSize: 12, fontFamily: "Inter_800ExtraBold" },
 });

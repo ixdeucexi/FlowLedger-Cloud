@@ -4,6 +4,7 @@ import test from "node:test";
 import React from "react";
 import ts from "typescript";
 import * as layouts from "./dashboardCustomization";
+import { buildTodaysDecisions } from "./todaysDecisions";
 import * as persistence from "./dashboardLayoutPersistence";
 
 function deferred<T>() {
@@ -125,11 +126,13 @@ function hookHarness() {
   return { state, render, flush, get current() { return current; } };
 }
 
-function sectionsHarness() {
-  const mod = sourceModule("components/DashboardSections.tsx", {
-    react: React,
-    "react-native": { View: "View", StyleSheet: { create: (styles: unknown) => styles } },
-    "@/components/privacy/PrivacyPrimitives": { PrivacyPressable: "Pressable" },
+function sectionsHarness(component = "DashboardSections") {
+  let expanded = false;
+  const mod = sourceModule(`components/${component}.tsx`, {
+    react: { ...React, useMemo: (create: () => unknown) => create(), useState: () => [expanded, (change: (value: boolean) => boolean) => { expanded = change(expanded); }] },
+    "@expo/vector-icons/Feather": "Icon",
+    "react-native": { View: "View", useWindowDimensions: () => ({ width: 1280 }), StyleSheet: { create: (styles: unknown) => styles } },
+    "@/components/privacy/PrivacyPrimitives": { PrivacyPressable: "Pressable", PrivacyText: "Text", PrivacyView: "View" },
     "@/components/AppText": { AppText: "Text" },
     "@/hooks/useColors": { useColors: () => ({ card: "#111", border: "#222", foreground: "#fff", mutedForeground: "#aaa", primary: "#a855f7", primaryForeground: "#fff" }) },
     "@/lib/dashboardCustomization": layouts,
@@ -142,7 +145,7 @@ function sectionsHarness() {
     if (typeof node.type === "function") return expand(node.type(node.props));
     return [{ type: String(node.type), props: node.props ?? {}, children: expand(node.props?.children) }];
   };
-  return (props: Record<string, unknown>) => expand(mod.DashboardSections(props));
+  return (props: Record<string, unknown>) => expand(mod[component](props));
 }
 
 test("the real preference hook cannot save defaults before an unknown read or after a failed read", async () => {
@@ -247,4 +250,64 @@ test("real DashboardSections mounts no financial body before readiness and keeps
   const visible = render({ ...props, ready: true, layout: { ...allHidden, hidden: allHidden.hidden.filter(id => id !== "accounts") } });
   assert.match(JSON.stringify(visible), /Dashboard section: Accounts/);
   assert.equal(mounts, 1);
+});
+
+for (const desktop of [false, true]) test(`dashboard details preserve priority and custom choices (${desktop ? "desktop" : "mobile"})`, () => {
+  const render = sectionsHarness();
+  const layout = structuredClone(layouts.DEFAULT_DASHBOARD_LAYOUT);
+  const sections = {
+    breathing_room: "OUTLOOK",
+    overview: "BALANCE", accounts: "ACCOUNTS", today_decisions: "REVIEW NEEDED",
+    monthly_plan: "MONTHLY", debt_planner: "PAYOFF", quick_actions: "SHORTCUTS",
+  };
+  const props = { layout, desktop, sections };
+  const content = (nodes: ReturnType<typeof render>): string => nodes.map(node =>
+    typeof node === "string" ? node : content(node.children)).join(" ");
+  const visible = () => content(render(props));
+  const press = (label: string) => {
+    const walk = (nodes: any[]): any[] => nodes.flatMap(node => typeof node === "string" ? [] : [node, ...walk(node.children)]);
+    const toggle = walk(render(props)).find(node => node.props.accessibilityLabel === label);
+    assert.ok(toggle);
+    toggle.props.onPress();
+  };
+
+  assert.match(visible(), /BALANCE.*ACCOUNTS.*REVIEW NEEDED.*SHORTCUTS.*More details/);
+  assert.doesNotMatch(visible(), /MONTHLY|PAYOFF/);
+  assert.match(content(render({ ...props, showMonthlyPlan: true })), /MONTHLY.*More details/);
+  assert.doesNotMatch(visible(), /OUTLOOK/);
+  assert.match(content(render({ ...props, showBreathingRoom: true })), /OUTLOOK.*More details/);
+  press("More details");
+  assert.match(visible(), /Fewer details.*MONTHLY.*PAYOFF/);
+  press("Fewer details");
+  assert.doesNotMatch(visible(), /MONTHLY|PAYOFF/);
+  assert.deepEqual(layout, layouts.DEFAULT_DASHBOARD_LAYOUT);
+  layout.order.reverse();
+  assert.match(visible(), /SHORTCUTS.*PAYOFF.*MONTHLY.*BALANCE/);
+  layout.order.reverse();
+  layout.hidden.push("monthly_plan");
+  assert.match(visible(), /PAYOFF/);
+  assert.doesNotMatch(visible(), /MONTHLY|More details/);
+});
+
+test("urgent dashboard decisions stay in view with one review count across custom layouts", () => {
+  const render = sectionsHarness("DashboardUtilityWidgets");
+  const decisions = buildTodaysDecisions({
+    reviewCount: 4, lowestBalance: 100, safetyFloor: 500, safeToSpend: 0,
+    nextBill: { id: "electric", name: "Electric", amount: 120, dateLabel: "tomorrow", daysAway: 1 },
+  });
+  const layout = structuredClone(layouts.DEFAULT_DASHBOARD_LAYOUT);
+  layout.order.reverse();
+  const content = (nodes: ReturnType<typeof render>): string => nodes.map(node =>
+    typeof node === "string" ? node : content(node.children)).join(" ");
+  const visible = (compact: boolean) => content(render({ decisions, layout, reviewCount: 4, compact }));
+  for (const compact of [true, false]) {
+    const full = visible(compact);
+    assert.match(full, /Review Center.*Next up.*Protect your forecast.*4 items need review.*Electric is coming up/);
+    assert.equal(full.match(/4 items need/g)?.length, 1);
+    layout.hidden = ["today_decisions"];
+    assert.match(visible(compact), /4 items need your attention/);
+    layout.hidden = ["review_center"];
+    assert.match(visible(compact), /4 items need review/);
+    layout.hidden = [];
+  }
 });

@@ -9,7 +9,8 @@ import Feather from "@expo/vector-icons/Feather";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Image, Keyboard, Linking, Modal, PanResponder, Platform, ScrollView, StyleSheet, useWindowDimensions, type StyleProp, type TextStyle } from "react-native";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
+import { Animated, Keyboard, Linking, Modal, PanResponder, Platform, ScrollView, StyleSheet, useWindowDimensions, type StyleProp, type TextStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from "react-native-svg";
 
@@ -78,7 +79,6 @@ const CAT_COLORS: Record<string, string> = {
   Health: "#ef4444", Education: "#3b82f6", Savings: "#22c55e", Debt: "#e11d48", Other: "#94a3b8",
 };
 
-const FLO_LOGO = require("@/assets/brand/flo-logo.jpg");
 const DesktopDashboard = React.lazy(() =>
   import("@/components/desktop/DesktopDashboard").then((module) => ({
     default: module.DesktopDashboard,
@@ -281,7 +281,7 @@ function MobileDashboardContent({
   const now = new Date();
   const { firstName } = mobileProfile(user);
   const todayLabel = new Date(dashboardModel.todayIso + "T12:00:00").toLocaleDateString("en-US", {
-    weekday: "long", month: "long", day: "numeric", year: "numeric",
+    weekday: "short", month: "short", day: "numeric", year: "numeric",
   });
   const { readiness: setupReadiness } = useSetupReadiness();
   const categoryBudgetScope = useMemo(() => ({
@@ -765,7 +765,6 @@ function MobileDashboardContent({
 
     const requestKey = `${pendingInsightKey}:${pendingInsightSignature}`;
     if (checkedPendingSignatureRef.current === requestKey) return;
-    checkedPendingSignatureRef.current = requestKey;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -780,9 +779,16 @@ function MobileDashboardContent({
       }
       const seen = new Set(seenIds);
       const unseenCharge = unplannedCheckingPending.find(charge => !seen.has(charge.plaid_transaction_id));
-      if (!unseenCharge) return;
+      // A refreshed balance can cancel the timer during startup. Only mark the
+      // group checked once we know it is already seen or we show the prompt.
+      if (!unseenCharge) {
+        checkedPendingSignatureRef.current = requestKey;
+        return;
+      }
       timer = setTimeout(() => {
-        if (!cancelled) setPendingFloCharge(unseenCharge);
+        if (cancelled) return;
+        checkedPendingSignatureRef.current = requestKey;
+        setPendingFloCharge(unseenCharge);
       }, 1500);
     }).catch(() => undefined);
 
@@ -881,7 +887,7 @@ function MobileDashboardContent({
             accessibilityRole="header"
             numberOfLines={2}
             adjustsFontSizeToFit
-            style={[styles.greeting, { color: c.foreground, fontSize: viewportWidth < 360 ? 19 : 23 }]}
+            style={[styles.greeting, { color: c.foreground, fontSize: viewportWidth < 360 ? 18 : viewportWidth < 420 ? 20 : 23 }]}
           >{firstName ? `${timeGreeting}, ${firstName}` : timeGreeting}</Text>
           <AppText style={[styles.subtitle, { color: c.mutedForeground }]}>{todayLabel}</AppText>
         </View>
@@ -909,22 +915,13 @@ function MobileDashboardContent({
         animationType="fade"
         onRequestClose={dismissPendingFlo}
       >
-        <View style={styles.pendingFloBackdrop}>
-          <View style={[styles.pendingFloCard, { backgroundColor: c.card, borderColor: colors.brand.blue + "65" }]}>
-            <View style={styles.pendingFloHandle} />
-            <View style={styles.pendingFloHeader}>
-              <View style={[styles.pendingFloAvatarWrap, { borderColor: c.primary + "55" }]}>
-                <Image source={FLO_LOGO} style={styles.pendingFloAvatar} resizeMode="cover" />
-              </View>
-              <View style={{ flex: 1 }}>
-                <AppText tone="label" style={[styles.pendingFloEyebrow, { color: c.primary }]}>Flo noticed this</AppText>
-                <AppText tone="title" style={[styles.pendingFloTitle, { color: c.foreground }]}>A charge is pending</AppText>
-              </View>
-              <Pressable accessibilityLabel="Dismiss pending charge message" onPress={dismissPendingFlo} hitSlop={10}>
-                <Feather name="x" size={21} color={c.mutedForeground} />
+        <ScrollView contentContainerStyle={styles.pendingFloBackdrop} keyboardShouldPersistTaps="handled">
+          <View accessibilityViewIsModal style={[styles.pendingFloCard, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+            <FloDialogHeader topic="Pending charge" accessory={
+              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss pending charge message" onPress={dismissPendingFlo} style={floDialogStyles.close}>
+                <Feather name="x" size={21} color="#ffffff" />
               </Pressable>
-            </View>
-
+            } />
             <AppText style={[styles.pendingFloMessage, { color: c.foreground }]}>
               {pendingFloCharge?.merchant_name || pendingFloCharge?.name || "This charge"} is pending for {formatDashboardCurrency(Math.abs(pendingFloCharge?.amount ?? 0))}. I don&apos;t see it in your plan yet.
             </AppText>
@@ -950,7 +947,7 @@ function MobileDashboardContent({
               </View>
             </View>
 
-            <AppText style={[styles.pendingFloNote, { color: c.mutedForeground }]}>Pending amounts can change. FlowLedger will replace this preview when the final charge posts.</AppText>
+            <AppText style={[styles.pendingFloNote, { color: c.mutedForeground }]}>The amount can change. I’ll update it when the charge posts.</AppText>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Plan this pending charge"
@@ -969,7 +966,7 @@ function MobileDashboardContent({
               <AppText tone="title" style={[styles.pendingFloSecondaryText, { color: c.foreground }]}>Wait until it posts</AppText>
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </Modal> : null}
 
       {flowmentumVisible ? <FlowmentumHandoffModal
@@ -989,7 +986,15 @@ function MobileDashboardContent({
       /> : null}
 
       {!customizerOpen ? <DashboardLayoutStatus {...dashboardPreferences} /> : null}
-      <DashboardSections layout={dashboardLayout} ready={dashboardPreferences.ready} loading={dashboardPreferences.loading} onCustomize={() => setCustomizerOpen(true)} onReset={resetDashboardLayout} sections={{
+      <DashboardSections
+        layout={dashboardLayout}
+        showMonthlyPlan={dashboardPlanIsShort}
+        showBreathingRoom={Boolean(firstYearNegEntry) || algorithmSuite.safeCushion.lowestBalance < settings.safety_floor}
+        ready={dashboardPreferences.ready}
+        loading={dashboardPreferences.loading}
+        onCustomize={() => setCustomizerOpen(true)}
+        onReset={resetDashboardLayout}
+        sections={{
 setup: (!settings.onboarding_completed && (
         <View style={[styles.setupCard, { backgroundColor: c.card, borderColor: c.border }]}>
           <View style={styles.setupHeader}>
@@ -1393,7 +1398,7 @@ snapshot: (!inlineSnapshot && (
           </View>
         </View>
       )),
-today_decisions: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="today_decisions" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
+today_decisions: todayDecisions.length > 0 && (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="today_decisions" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 review_center: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="review_center" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 reports_insights: (<DashboardUtilityWidgets layout={dashboardLayout} widgetId="reports_insights" decisions={todayDecisions} reviewCount={reviewCenterCount} compact onNavigate={(pathname, params) => router.push({ pathname: pathname as any, params } as any)} />),
 monthly_plan: (<Pressable
@@ -2077,7 +2082,7 @@ const styles = StyleSheet.create({
   screen:  { flex: 1 },
   content: { paddingHorizontal: 14, position: "relative", width: "100%", maxWidth: 810, alignSelf: "center" },
   contentCompact: { paddingHorizontal: 10 },
-  dashboardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 18 },
+  dashboardHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 14 },
   greetingCopy: { flex: 1, minWidth: 0, gap: 2 },
   greeting: { fontWeight: "700", letterSpacing: -0.85 },
   dashboardHeaderActions: { flexDirection: "row", alignItems: "center", gap: 7 },
@@ -2116,21 +2121,15 @@ const styles = StyleSheet.create({
   dashboardQuickCopy: { flex: 1, minWidth: 0 },
   dashboardQuickLabel: { fontSize: 13, fontFamily: "Inter_700Bold" },
   dashboardQuickMeta: { fontSize: 11, lineHeight: 15, fontFamily: "Inter_500Medium", marginTop: 2 },
-  pendingFloBackdrop: { flex: 1, backgroundColor: "rgba(2,6,23,0.78)", alignItems: "center", justifyContent: "center", padding: 20 },
+  pendingFloBackdrop: { flexGrow: 1, backgroundColor: "rgba(2,6,23,0.78)", alignItems: "center", justifyContent: "center", padding: 20 },
   pendingFloCard: { width: "100%", maxWidth: 480, borderRadius: 28, borderWidth: 1, padding: 18, shadowColor: "#000", shadowOffset: { width: 0, height: 22 }, shadowOpacity: 0.42, shadowRadius: 34, elevation: 18 },
-  pendingFloHandle: { alignSelf: "center", width: 42, height: 4, borderRadius: 999, backgroundColor: "rgba(148,163,184,0.42)", marginBottom: 15 },
-  pendingFloHeader: { flexDirection: "row", alignItems: "center", gap: 11 },
-  pendingFloAvatarWrap: { width: 52, height: 52, borderRadius: 18, overflow: "hidden", borderWidth: 1, backgroundColor: "#020617" },
-  pendingFloAvatar: { width: "100%", height: "100%" },
-  pendingFloEyebrow: { fontSize: 9, letterSpacing: 1.4, textTransform: "uppercase" },
-  pendingFloTitle: { fontSize: 21, lineHeight: 25, letterSpacing: -0.5 },
-  pendingFloMessage: { fontSize: 17, lineHeight: 24, fontFamily: "Inter_700Bold", marginTop: 17 },
+  pendingFloMessage: { ...floDialogStyles.title, marginTop: 16 },
   pendingFloSecondary: { fontSize: 12, lineHeight: 17, fontFamily: "Inter_500Medium", marginTop: 6 },
   pendingFloBalanceBox: { flexWrap: "wrap", borderWidth: 1, borderRadius: 17, paddingHorizontal: 13, paddingVertical: 11, marginTop: 15, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   pendingFloAvailableColumn: { alignItems: "flex-end" },
   pendingFloBalanceLabel: { fontSize: 9, letterSpacing: 0.8, textTransform: "uppercase" },
   pendingFloBalanceValue: { fontSize: 18, lineHeight: 22, letterSpacing: -0.4 },
-  pendingFloNote: { fontSize: 11, lineHeight: 16, fontFamily: "Inter_500Medium", marginTop: 11 },
+  pendingFloNote: { fontSize: 13, lineHeight: 19, fontFamily: "Inter_500Medium", marginTop: 11 },
   pendingFloPrimaryButton: { minHeight: 50, borderRadius: 16, marginTop: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   pendingFloPrimaryText: { fontSize: 14 },
   pendingFloSecondaryButton: { minHeight: 46, borderRadius: 16, borderWidth: 1, marginTop: 8, alignItems: "center", justifyContent: "center" },

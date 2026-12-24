@@ -1,10 +1,12 @@
 import { PrivacyPressable as Pressable, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Modal, StyleSheet } from "react-native";
+import { Animated, Easing, Modal, ScrollView, StyleSheet } from "react-native";
 
 import { AppText } from "@/components/AppText";
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
+import { useColors } from "@/hooks/useColors";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { FLOWMENTUM_PROTECTED_DAYS } from "@/lib/flowmentumHandoff";
 
 interface FlowmentumHandoffModalProps {
@@ -29,15 +31,17 @@ export function FlowmentumHandoffModal({
   onDismiss,
   onExplore,
 }: FlowmentumHandoffModalProps) {
+  const c = useColors();
+  const reduceMotion = useReducedMotion();
   const celebration = useRef(new Animated.Value(0)).current;
   const floEntrance = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || reduceMotion) {
       celebration.stopAnimation();
       floEntrance.stopAnimation();
       celebration.setValue(0);
-      floEntrance.setValue(0);
+      floEntrance.setValue(visible ? 1 : 0);
       return;
     }
 
@@ -60,12 +64,12 @@ export function FlowmentumHandoffModal({
         }),
       ]),
     ]).start();
-  }, [celebration, floEntrance, visible]);
+  }, [celebration, floEntrance, reduceMotion, visible]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={onDismiss}>
-      <View style={styles.backdrop}>
-        <View style={styles.card}>
+      <ScrollView contentContainerStyle={styles.backdrop}>
+        <View accessibilityViewIsModal style={[floDialogStyles.card, styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
           <View pointerEvents="none" style={styles.fireworks}>
             {CELEBRATION_PARTICLES.map((particle, index) => (
               <Animated.View
@@ -89,52 +93,34 @@ export function FlowmentumHandoffModal({
               />
             ))}
           </View>
-          <View style={styles.handle} />
-          <View style={styles.header}>
-            <Animated.View
-              style={[
-                styles.floIcon,
-                {
-                  opacity: floEntrance,
-                  transform: [
-                    { scale: floEntrance.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }) },
-                    { rotate: floEntrance.interpolate({ inputRange: [0, 1], outputRange: ["-12deg", "0deg"] }) },
-                  ],
-                },
-              ]}
-            >
-              <FloLogo size={58} />
-              <View style={styles.floSpark}>
-                <Feather name="star" size={11} color="#422006" />
-              </View>
+          <FloDialogHeader
+            topic={isAdminPreview ? "Admin preview" : "Savings milestone"}
+            accessory={
+              <Pressable accessibilityRole="button" accessibilityLabel="Close milestone introduction" onPress={onDismiss} style={floDialogStyles.close}>
+                <Feather name="x" size={21} color="#fff" />
+              </Pressable>
+            }
+          />
+          <AppText accessibilityRole="header" tone="title" style={[floDialogStyles.title, styles.title, { color: c.foreground }]}>
+            You’ve covered six months of bills!
+          </AppText>
+          <View style={[styles.milestone, { backgroundColor: c.success + "10", borderColor: c.success + "40" }]}>
+            <Animated.View style={{ opacity: floEntrance, transform: [{ scale: floEntrance.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }] }}>
+              <AppText tone="number" style={[styles.milestoneNumber, { color: c.success }]}>{FLOWMENTUM_PROTECTED_DAYS}</AppText>
             </Animated.View>
-            <View style={styles.headerCopy}>
-              <AppText tone="label" style={styles.eyebrow}>
-                {isAdminPreview ? "ADMIN PREVIEW · FLO'S CELEBRATION" : "FLO IS CELEBRATING WITH YOU"}
-              </AppText>
-              <AppText tone="title" style={styles.title}>You did it!</AppText>
-              <AppText style={styles.floMessage}>Your foundation is protected.</AppText>
-            </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close milestone introduction" onPress={onDismiss} hitSlop={10}>
-              <Feather name="x" size={21} color="#94a3b8" />
-            </Pressable>
-          </View>
-
-          <View style={styles.milestone}>
-            <AppText tone="number" style={styles.milestoneNumber}>{FLOWMENTUM_PROTECTED_DAYS}</AppText>
             <View style={styles.milestoneCopy}>
-              <AppText tone="title" style={styles.milestoneTitle}>protected days</AppText>
-              <AppText style={styles.milestoneText}>Six months of Must Pay expenses are backed up.</AppText>
+              <AppText tone="title" style={[styles.milestoneTitle, { color: c.foreground }]}>protected days</AppText>
+              <AppText style={[styles.milestoneText, { color: c.mutedForeground }]}>Based on your Must Pay expenses.</AppText>
             </View>
           </View>
 
-          <AppText style={styles.body}>
-            You can now explore Flowmentum, FlowLedger&apos;s sister platform for disciplined market research.
+          <AppText style={[floDialogStyles.body, styles.body, { color: c.foreground }]}>
+            If you’re curious about market research, I can show you Flowmentum, FlowLedger’s sister site.
           </AppText>
 
-          <View style={styles.protectionNote}>
-            <Feather name="shield" size={17} color="#fbbf24" />
-            <AppText style={styles.protectionText}>
+          <View style={[styles.protectionNote, { backgroundColor: c.warning + "10", borderColor: c.warning + "45" }]}>
+            <Feather name="shield" size={17} color={c.warning} />
+            <AppText style={[styles.protectionText, { color: c.foreground }]}>
               Keep your FlowLedger backup protected. Never use bill money or your safety floor.
             </AppText>
           </View>
@@ -143,50 +129,43 @@ export function FlowmentumHandoffModal({
             <Pressable
               accessibilityRole="button"
               onPress={onDismiss}
-              style={({ pressed }) => [styles.secondaryButton, { opacity: pressed ? 0.72 : 1 }]}
+              style={({ pressed }) => [styles.secondaryButton, { borderColor: c.border, opacity: pressed ? 0.72 : 1 }]}
             >
-              <AppText style={styles.secondaryText}>Not now</AppText>
+              <AppText style={[styles.secondaryText, { color: c.foreground }]}>Not now</AppText>
             </Pressable>
             <Pressable
               accessibilityRole="link"
               accessibilityLabel="Explore Flowmentum website"
               onPress={onExplore}
-              style={({ pressed }) => [styles.primaryButton, { opacity: pressed ? 0.78 : 1 }]}
+              style={({ pressed }) => [floDialogStyles.primary, styles.primaryButton, { backgroundColor: c.primary, opacity: pressed ? 0.78 : 1 }]}
             >
-              <AppText style={styles.primaryText}>Explore Flowmentum</AppText>
-              <Feather name="external-link" size={15} color="#f8fafc" />
+              <AppText style={[styles.primaryText, { color: c.primaryForeground }]}>Explore Flowmentum</AppText>
+              <Feather name="external-link" size={15} color={c.primaryForeground} />
             </Pressable>
           </View>
         </View>
-      </View>
+      </ScrollView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(2,6,23,0.78)", alignItems: "center", justifyContent: "center", padding: 20 },
-  card: { width: "100%", maxWidth: 500, borderRadius: 28, borderWidth: 1, borderColor: "rgba(34,211,238,0.38)", backgroundColor: "rgba(15,23,42,0.98)", padding: 18, overflow: "hidden", shadowColor: "#8b5cf6", shadowOffset: { width: 0, height: 20 }, shadowOpacity: 0.32, shadowRadius: 34, elevation: 16 },
-  fireworks: { position: "absolute", left: "50%", top: 98, zIndex: 0 },
+  backdrop: { flexGrow: 1, backgroundColor: "rgba(2,6,23,0.72)", alignItems: "center", justifyContent: "center", padding: 18 },
+  card: { width: "100%", maxWidth: 500, overflow: "hidden" },
+  fireworks: { position: "absolute", left: "50%", top: 50, zIndex: 1 },
   particle: { position: "absolute", width: 8, height: 14, borderRadius: 3 },
-  handle: { alignSelf: "center", width: 44, height: 4, borderRadius: 999, backgroundColor: "rgba(148,163,184,0.42)", marginBottom: 16 },
-  header: { flexDirection: "row", alignItems: "center", gap: 13, zIndex: 1 },
-  floIcon: { width: 66, height: 66, borderRadius: 33, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(2,6,23,0.88)", shadowColor: "#22d3ee", shadowOpacity: 0.55, shadowRadius: 16, shadowOffset: { width: 0, height: 5 }, elevation: 8 },
-  floSpark: { position: "absolute", right: -1, top: -2, width: 23, height: 23, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#fde047", borderWidth: 2, borderColor: "#0f172a" },
-  headerCopy: { flex: 1 },
-  eyebrow: { color: "#67e8f9", fontSize: 8, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.9 },
-  title: { color: "#f8fafc", fontSize: 25, lineHeight: 29, fontFamily: "Inter_800ExtraBold", marginTop: 3 },
-  floMessage: { color: "#c4b5fd", fontSize: 13, lineHeight: 18, fontFamily: "Inter_700Bold", marginTop: 2 },
-  milestone: { flexDirection: "row", alignItems: "center", gap: 13, borderRadius: 18, borderWidth: 1, borderColor: "rgba(52,211,153,0.25)", backgroundColor: "rgba(16,185,129,0.10)", padding: 14, marginTop: 17 },
-  milestoneNumber: { color: "#6ee7b7", fontSize: 34, lineHeight: 38, fontFamily: "Inter_800ExtraBold", letterSpacing: -1 },
-  milestoneCopy: { flex: 1 },
-  milestoneTitle: { color: "#ecfdf5", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  milestoneText: { color: "#94a3b8", fontSize: 11, lineHeight: 16, fontFamily: "Inter_500Medium", marginTop: 2 },
-  body: { color: "#cbd5e1", fontSize: 13, lineHeight: 19, fontFamily: "Inter_500Medium", marginTop: 15 },
-  protectionNote: { flexDirection: "row", alignItems: "flex-start", gap: 9, borderRadius: 16, borderWidth: 1, borderColor: "rgba(251,191,36,0.24)", backgroundColor: "rgba(245,158,11,0.09)", padding: 12, marginTop: 14 },
-  protectionText: { flex: 1, color: "#fde68a", fontSize: 11, lineHeight: 16, fontFamily: "Inter_600SemiBold" },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 17 },
-  secondaryButton: { flex: 1, minWidth: 110, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: "rgba(148,163,184,0.24)", backgroundColor: "rgba(148,163,184,0.10)", alignItems: "center", justifyContent: "center", paddingHorizontal: 13 },
-  secondaryText: { color: "#cbd5e1", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
-  primaryButton: { flex: 1.5, minWidth: 190, minHeight: 46, borderRadius: 14, backgroundColor: "#4f46e5", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 14 },
-  primaryText: { color: "#f8fafc", fontSize: 12, fontFamily: "Inter_800ExtraBold" },
+  title: { marginTop: 16 },
+  milestone: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, borderRadius: 16, borderWidth: 1, padding: 14, marginTop: 14 },
+  milestoneNumber: { fontSize: 34, lineHeight: 38, fontFamily: "Inter_800ExtraBold", letterSpacing: -1 },
+  milestoneCopy: { flexGrow: 1, flexBasis: 120 },
+  milestoneTitle: { fontSize: 15, fontFamily: "Inter_700Bold" },
+  milestoneText: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_500Medium", marginTop: 2 },
+  body: { marginTop: 15 },
+  protectionNote: { flexDirection: "row", alignItems: "flex-start", gap: 9, borderRadius: 16, borderWidth: 1, padding: 12, marginTop: 14 },
+  protectionText: { flex: 1, fontSize: 13, lineHeight: 19, fontFamily: "Inter_600SemiBold" },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 17 },
+  secondaryButton: { flexGrow: 1, flexBasis: 100, minHeight: 46, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center", padding: 12 },
+  secondaryText: { fontSize: 14, fontFamily: "Inter_700Bold", textAlign: "center" },
+  primaryButton: { flexGrow: 2, flexBasis: 202, flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, padding: 12 },
+  primaryText: { flexShrink: 1, fontSize: 15, fontFamily: "Inter_700Bold", textAlign: "center" },
 });

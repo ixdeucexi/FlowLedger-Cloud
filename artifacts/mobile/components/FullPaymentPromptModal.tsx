@@ -3,7 +3,7 @@ import React from "react";
 import { Modal, ScrollView, StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useColors } from "@/hooks/useColors";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 
@@ -38,17 +38,14 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, autoMa
           accessibilityRole="summary"
           onPress={(event) => event.stopPropagation()}
           accessibilityViewIsModal
-          style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}
+          style={[styles.card, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]}
         >
-          <View style={styles.floWrap}>
-            <FloLogo size={44} />
-          </View>
-          <Text style={[styles.eyebrow, { color: c.primary }]}>{autoMatched ? "Auto-matched payment" : "Flo can help"}</Text>
+          <FloDialogHeader topic={autoMatched ? "Auto-matched payment" : "Payment check"} />
           <Text style={[styles.message, { color: c.foreground }]}>
             Was {fmt(prompt?.actual ?? 0)} the full payment for {prompt?.billName ?? "this bill"}?
           </Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            {`Mark paid to choose what happens to the ${fmt(difference)} difference. Keep it partial if you still owe that amount.`}
+            {`If you still owe ${fmt(difference)}, keep this payment partial. If you’re paid up, I’ll help you decide what to do with the difference.`}
           </Text>
 
           <View style={[styles.amountBox, { backgroundColor: c.background + "88", borderColor: c.border }]}>
@@ -92,27 +89,20 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 430,
     alignSelf: "center",
-    borderRadius: 28,
-    borderWidth: 1,
-    padding: 20,
-    paddingTop: 24,
-    paddingBottom: 22,
-    shadowColor: "#2563eb",
+    shadowColor: "#062e38",
     shadowOpacity: 0.28,
     shadowRadius: 26,
     shadowOffset: { width: 0, height: 14 },
     elevation: 12,
   },
-  floWrap: { alignItems: "center" },
-  eyebrow: { fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.1, textTransform: "uppercase", textAlign: "center", marginTop: 12 },
-  message: { fontSize: 21, fontFamily: "Inter_800ExtraBold", lineHeight: 28, textAlign: "center", marginTop: 10 },
-  sub: { fontSize: 14, lineHeight: 20, textAlign: "center", marginTop: 7 },
+  message: { ...floDialogStyles.title, marginTop: 16 },
+  sub: { ...floDialogStyles.body, marginTop: 8 },
   amountBox: { width: "100%", borderWidth: 1, borderRadius: 16, padding: 14, gap: 9, marginTop: 18, marginBottom: 18 },
-  amountRow: { flexDirection: "row", justifyContent: "space-between" },
+  amountRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "space-between" },
   amountLabel: { fontSize: 13 },
-  amountValue: { fontSize: 13, fontFamily: "Inter_700Bold" },
-  primaryButton: { width: "100%", minHeight: 50, borderRadius: 12, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7 },
+  amountValue: { fontSize: 14, flexShrink: 1, fontFamily: "Inter_700Bold" },
+  primaryButton: { width: "100%", ...floDialogStyles.primary, padding: 10, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 7 },
   primaryButtonText: { fontSize: 14, fontFamily: "Inter_700Bold" },
-  secondaryButton: { width: "100%", minHeight: 48, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 },
+  secondaryButton: { width: "100%", minHeight: 48, borderRadius: 16, padding: 10, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 },
   secondaryButtonText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
 });

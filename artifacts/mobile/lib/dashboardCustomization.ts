@@ -79,7 +79,7 @@ export const DASHBOARD_WIDGETS: Record<
     description: "Bills left, safe to spend and next payday.",
   },
   today_decisions: {
-    label: "Today’s Decisions",
+    label: "Next up",
     description: "The most useful next actions from your current plan.",
   },
   review_center: {

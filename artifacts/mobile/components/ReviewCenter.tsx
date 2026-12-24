@@ -19,6 +19,7 @@ import { Modal, ScrollView, StyleSheet } from "react-native";
 
 import { AddBillModal, type AddBillInitialValues } from "@/components/AddBillModal";
 import { BillSurplusModal } from "@/components/BillSurplusModal";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { FloLogo } from "@/components/FloLogo";
 import { GoalModal } from "@/components/GoalModal";
 import { UnplannedChargeModal } from "@/components/UnplannedChargeModal";
@@ -495,9 +496,9 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     const preview = previewDebtSnowball(month, year, total, surplus - previousSource, dateValid ? selectedPaymentDate : undefined);
     const safetyDate = lowestForecastDate(getDailyBalances, month, year, settings.forecast_horizon_months);
     const snowballReason = dateValid && preview.selectedExtra + 0.005 < total
-      ? `Flo says this money is safer kept available. Sending the full ${money(surplus)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
+      ? `Sending the full ${money(surplus)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
       : !dateValid
-        ? `Flo can't place this on a dated Snowball payment yet. I'm keeping ${money(surplus)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
+        ? `I can’t add this to a scheduled Snowball payment yet. I'm keeping ${money(surplus)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
         : undefined;
     return {
       month,
@@ -542,9 +543,9 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     const preview = previewDebtSnowball(month, year, total, remainder, dateValid ? selectedPaymentDate : undefined, existing?.id);
     const safetyDate = lowestForecastDate(getDailyBalances, month, year, settings.forecast_horizon_months);
     const snowballReason = dateValid && preview.selectedExtra + 0.005 < total
-      ? `Flo says this money is safer kept available. Sending the full ${money(remainder)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
+      ? `Sending the full ${money(remainder)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
       : !dateValid
-        ? `Flo can't place this on a dated Snowball payment yet. I'm keeping ${money(remainder)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
+        ? `I can’t add this to a scheduled Snowball payment yet. I'm keeping ${money(remainder)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
         : undefined;
     return {
       month,
@@ -1708,10 +1709,9 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
 
       <Modal visible={!!variance} transparent animationType="fade" onRequestClose={() => { setVariance(null); setSplitCategory(null); }}>
         <Pressable style={styles.overlay} onPress={() => { setVariance(null); setSplitCategory(null); }}>
-          <Pressable style={[styles.modalCard, { backgroundColor: c.card, borderColor: c.border }]} onPress={() => {}}>
+          <Pressable style={[styles.modalCard, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]} onPress={() => {}}>
             {variance ? <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator>
-              <View style={styles.floModalLogo}><FloLogo size={74} /></View>
-              <Text style={[styles.modalEyebrow, { color: c.primary }]}>FLO CAN HELP</Text>
+              <FloDialogHeader topic={variance.target.type === "income" ? "Deposit check" : "Payment check"} />
               <Text style={[styles.modalTitle, { color: c.foreground }]}>
                 {variance.direction === "lower"
                   ? variance.target.type === "goal" || variance.target.type === "decision"
@@ -1883,10 +1883,8 @@ const styles = StyleSheet.create({
   skipText: { fontSize: 12, fontFamily: "Inter_700Bold" },
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", alignItems: "center", justifyContent: "center", padding: 20 },
   modalCard: { width: "100%", maxWidth: 500, maxHeight: "88%", borderWidth: 1, borderRadius: 24, padding: 20, alignItems: "stretch" },
-  floModalLogo: { alignItems: "center" },
-  modalEyebrow: { fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1, textAlign: "center", marginTop: 9 },
-  modalTitle: { fontSize: 22, lineHeight: 29, fontFamily: "Inter_700Bold", textAlign: "center", marginTop: 8 },
-  modalDescription: { fontSize: 13, lineHeight: 19, fontFamily: "Inter_400Regular", textAlign: "center", marginTop: 8 },
+  modalTitle: { ...floDialogStyles.title, marginTop: 15 },
+  modalDescription: { ...floDialogStyles.body, marginTop: 7 },
   amountBox: { borderRadius: 16, padding: 14, marginTop: 16, marginBottom: 12, gap: 9 },
   amountLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }, amountLabel: { flexGrow: 1, flexBasis: 120, minWidth: 0, fontSize: 13, fontFamily: "Inter_500Medium" }, amountValue: { flexShrink: 0, maxWidth: "100%", marginLeft: "auto", fontSize: 14, fontFamily: "Inter_800ExtraBold" },
   primaryButton: { minHeight: 52, borderRadius: 15, alignItems: "center", justifyContent: "center", paddingHorizontal: 14, marginTop: 8 },

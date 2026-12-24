@@ -5,7 +5,7 @@ import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyTextInput as
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DatePickerField } from "@/components/DatePickerField";
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useColors } from "@/hooks/useColors";
 import { useDesktopExperience } from "@/hooks/useDesktopExperience";
 import {
@@ -282,28 +282,18 @@ export function FloCreationForm({
             ]}
             onPress={(event) => event.stopPropagation()}
           >
-            <View style={[styles.header, { borderColor: c.border }]}>
-              <FloLogo size={34} />
-              <View style={styles.heading}>
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.title, { color: c.foreground }]}
+            <View style={styles.header}>
+              <FloDialogHeader topic={`Add ${title}`} accessory={
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close creation form"
+                  disabled={disabled}
+                  onPress={requestClose}
+                  style={floDialogStyles.close}
                 >
-                  Add {title}
-                </Text>
-                <Text style={[styles.subtitle, { color: c.mutedForeground }]}>
-                  Fill in the details below.
-                </Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close creation form"
-                disabled={disabled}
-                onPress={requestClose}
-                style={styles.close}
-              >
-                <Feather name="x" size={22} color={c.mutedForeground} />
-              </Pressable>
+                  <Feather name="x" size={22} color="#ffffff" />
+                </Pressable>
+              } />
             </View>
             <ScrollView
               ref={scrollRef}
@@ -708,28 +698,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-  },
-  heading: { flex: 1, minWidth: 0 },
-  title: { fontSize: 20, lineHeight: 26, fontFamily: "Inter_700Bold" },
-  subtitle: {
-    fontSize: 12,
-    lineHeight: 18,
-    fontFamily: "Inter_400Regular",
-    marginTop: 2,
-  },
-  close: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  header: { paddingHorizontal: 16, paddingTop: 16 },
   scroll: { flexShrink: 1 },
   content: { padding: 18, gap: 18 },
   field: { gap: 7 },

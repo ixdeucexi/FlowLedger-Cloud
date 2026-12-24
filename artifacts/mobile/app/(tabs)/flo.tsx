@@ -20,6 +20,7 @@ import { buildBucketSafetyStop, type SafetyStopWarning } from "@/lib/safetyStop"
 import { commitFloCreation, readFloCreationReceipt, parseFloCreationResult, type FloCreationResult, type FloCreationDraft, type FloCreationFormInput } from "@/lib/floCreation";
 import { FloConversationBar } from "@/components/FloConversationBar";
 import { FloGroundedAnswer } from "@/components/FloGroundedAnswer";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { FloLogo } from "@/components/FloLogo";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
 import { useColors } from "@/hooks/useColors";
@@ -1540,12 +1541,14 @@ export default function FloScreen() {
       <FloSafetyStopModal manageBackHistory={!creationFormSession?.open} visible={Boolean(creationSafety)} warning={creationSafety?.warning ?? null} onKeepEditing={() => creationSafety?.cancel()} onScheduleAnyway={() => creationSafety?.proceed()} />
 
       <Modal visible={!floV4Preview && Boolean(reviewProposal) && proposalReviewOwnerRef.current?.owner === creationOwnerKey && proposalReviewOwnerRef.current?.conversationId === activeConversationId} transparent animationType={isDesktop ? "fade" : "slide"} onRequestClose={() => proposalConfirmState !== "confirming" && (proposalReviewOwnerRef.current = null, setReviewProposal(null))}>
-        <Pressable style={[styles.modalOverlay, isDesktop && styles.reviewOverlayDesktop]} onPress={() => proposalConfirmState !== "confirming" && (proposalReviewOwnerRef.current = null, setReviewProposal(null))}>
+        <Pressable style={[styles.modalOverlay, isDesktop && styles.reviewOverlayDesktop, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16) }]} onPress={() => proposalConfirmState !== "confirming" && (proposalReviewOwnerRef.current = null, setReviewProposal(null))}>
           <Pressable style={[styles.followSheet, isDesktop && styles.reviewDialogDesktop, { backgroundColor: colors.card, borderColor: colors.border }]} onPress={() => undefined}>
-            <View style={[styles.sheetHandle, { backgroundColor: colors.mutedForeground }]} />
-            <View style={[styles.reviewProposalIcon, { backgroundColor: proposalReceipt ? colors.success + "18" : colors.primary + "18" }]}><Feather name={proposalReceipt ? "check" : "shield"} size={20} color={proposalReceipt ? colors.success : colors.primary} /></View>
+            <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.aiConsentContent}>
+            <FloDialogHeader topic="Bill update" accessory={
+              <Feather name={proposalReceipt ? "check-circle" : "shield"} size={21} color="#d9fff5" />
+            } />
             <Text style={[styles.followTitle, { color: colors.foreground }]}>{proposalReceipt ? "Change confirmed" : "Review bill change"}</Text>
-            <Text style={[styles.followSub, { color: colors.mutedForeground }]}>{proposalReceipt ? "FlowLedger confirmed the database change and refreshed your plan." : reviewProposal?.summary}</Text>
+            <Text style={[styles.followSub, { color: colors.mutedForeground }]}>{proposalReceipt ? "I saved the change and updated your plan." : reviewProposal?.summary}</Text>
             <View style={[styles.reviewImpact, { backgroundColor: colors.muted, borderColor: colors.border }]}>
               <Text style={[styles.reviewImpactLabel, { color: colors.mutedForeground }]}>PLANNED PAYMENT AMOUNT</Text>
               <Text style={[styles.reviewImpactText, { color: colors.foreground }]}>{moneyValue(proposalReceipt?.previousAmount ?? reviewProposal?.payload?.expectedAmount)} → {moneyValue(proposalReceipt?.newAmount ?? reviewProposal?.payload?.newAmount)}</Text>
@@ -1556,6 +1559,7 @@ export default function FloScreen() {
               <Pressable accessibilityRole="button" disabled={proposalConfirmState === "confirming"} onPress={() => { proposalReviewOwnerRef.current = null; setReviewProposal(null); }} style={[styles.followButton, { backgroundColor: colors.muted, opacity: proposalConfirmState === "confirming" ? 0.5 : 1 }]}><Text style={[styles.followButtonText, { color: colors.foreground }]}>{proposalReceipt ? "Done" : "Cancel"}</Text></Pressable>
               {!proposalReceipt ? <Pressable accessibilityRole="button" disabled={proposalConfirmState === "confirming"} onPress={() => void confirmProposal()} style={[styles.followButton, { backgroundColor: colors.primary, opacity: proposalConfirmState === "confirming" ? 0.6 : 1 }]}><Text style={styles.followPrimaryText}>{proposalConfirmState === "confirming" ? "Confirming..." : "Confirm change"}</Text></Pressable> : null}
             </View>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -1583,7 +1587,7 @@ export default function FloScreen() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.aiConsentContent}
             >
-              <View style={[styles.reviewProposalIcon, { backgroundColor: colors.primary + "18" }]}><Feather name="shield" size={21} color={colors.primary} /></View>
+              <FloDialogHeader topic="Your privacy" accessory={<Feather name="shield" size={21} color="#d9fff5" />} />
               <Text style={[styles.followTitle, { color: colors.foreground }]}>Use Flo with your account data?</Text>
               <Text style={[styles.aiConsentBody, { color: colors.mutedForeground }]}>Flo sends your question and only the relevant household records needed to answer it to OpenAI. FlowLedger does not send bank passwords or full account numbers. Chats are saved only when history is on.</Text>
               <Text style={[styles.reviewSafety, { color: colors.mutedForeground }]}>You can cancel and keep using FlowLedger without Flo.</Text>
@@ -1762,21 +1766,20 @@ const styles = StyleSheet.create({
   composerNote: { width: "100%", maxWidth: 820, alignSelf: "center", fontSize: 10, lineHeight: 15, fontFamily: "Inter_400Regular", marginTop: 8, textAlign: "center" },
   loadOlderButton: { alignSelf: "center", minHeight: 36, borderRadius: 999, justifyContent: "center", paddingHorizontal: 14 },
   loadOlderText: { fontSize: 11, fontFamily: "Inter_700Bold" },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(2,6,23,0.68)", justifyContent: "flex-end" },
-  aiConsentCard: { width: "100%", maxHeight: "100%", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, overflow: "hidden" },
-  aiConsentContent: { padding: 20, gap: 12 },
-  aiConsentBody: { fontSize: 13, lineHeight: 20, fontFamily: "Inter_400Regular", textAlign: "center" },
-  followSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, padding: 18, gap: 12 },
-  sheetHandle: { alignSelf: "center", width: 48, height: 4, borderRadius: 999, opacity: 0.5, marginBottom: 4 },
-  followTitle: { fontSize: 20, fontFamily: "Inter_700Bold", textAlign: "center" },
-  followSub: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_400Regular", textAlign: "center" },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(2,6,23,0.72)", alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  aiConsentCard: { width: "100%", maxWidth: 510, maxHeight: "100%", borderRadius: 26, borderWidth: 1, overflow: "hidden" },
+  aiConsentContent: { padding: 18, gap: 13 },
+  aiConsentBody: { ...floDialogStyles.body },
+  followSheet: { width: "100%", maxWidth: 510, maxHeight: "100%", borderRadius: 26, borderWidth: 1, overflow: "hidden" },
+  followTitle: { ...floDialogStyles.title },
+  followSub: { ...floDialogStyles.body },
   actualInputWrap: { height: 52, borderRadius: 14, borderWidth: 1, flexDirection: "row", alignItems: "center", paddingHorizontal: 14 },
   actualPrefix: { fontSize: 17, fontFamily: "Inter_700Bold", marginRight: 8 },
   actualInput: { flex: 1, fontSize: 18, fontFamily: "Inter_700Bold" },
-  followActions: { flexDirection: "row", gap: 10, marginTop: 4 },
+  followActions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 4 },
   aiConsentActions: { flexWrap: "wrap" },
   aiConsentButton: { minWidth: 140 },
-  followButton: { flex: 1, minHeight: 46, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  followButton: { flex: 1, minWidth: 122, ...floDialogStyles.primary, padding: 10, alignItems: "center", justifyContent: "center" },
   followButtonText: { fontSize: 14, fontFamily: "Inter_700Bold" },
   followPrimaryText: { color: "#fff", fontSize: 14, fontFamily: "Inter_700Bold" },
   bubble: { maxWidth: "94%", minWidth: 80, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 20 },
@@ -1840,9 +1843,8 @@ const styles = StyleSheet.create({
   sendText: { color: "#fff", fontSize: 15, fontFamily: "Inter_700Bold" },
   reviewOverlayDesktop: { justifyContent: "center", alignItems: "center", padding: 24 },
   reviewDialogDesktop: { width: "100%", maxWidth: 520, borderRadius: 24 },
-  reviewProposalIcon: { alignSelf: "center", width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   reviewImpact: { borderWidth: 1, borderRadius: 13, padding: 11 },
   reviewImpactLabel: { fontSize: 9, letterSpacing: 0.8, fontFamily: "Inter_800ExtraBold" },
-  reviewImpactText: { fontSize: 11, lineHeight: 16, marginTop: 4, fontFamily: "Inter_600SemiBold" },
-  reviewSafety: { fontSize: 10, lineHeight: 15, textAlign: "center", fontFamily: "Inter_500Medium" },
+  reviewImpactText: { fontSize: 17, lineHeight: 23, marginTop: 4, fontFamily: "Inter_600SemiBold" },
+  reviewSafety: { fontSize: 13, lineHeight: 19, fontFamily: "Inter_500Medium" },
 });

@@ -148,10 +148,9 @@ export function PurchasePreview({ start }: { start: string }) {
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Can I afford it? Try a purchase" onPress={() => setOpen(true)}
       style={({pressed}) => [s.row, s.launch, { borderColor: teal + "42", backgroundColor: teal + (pressed ? "24" : "0f") }]}>
-      <View style={[s.icon, { backgroundColor: teal + "1c" }]}><Feather name="shopping-bag" size={18} color={teal} /></View>
+      <Feather name="shopping-bag" size={17} color={teal} />
       <View style={s.flex}>
         <AppText style={[s.value, { color: c.foreground }]}>Can I afford it?</AppText>
-        <AppText style={[s.small, { color: c.mutedForeground }]}>Try a purchase before you spend.</AppText>
       </View>
       <Feather name="chevron-right" size={18} color={teal} />
     </Pressable>
@@ -164,8 +163,7 @@ const s = StyleSheet.create({
   title: { fontSize: 21, letterSpacing: -0.4, fontFamily: "Inter_700Bold" },
   small: { fontSize: 12, lineHeight: 17, marginTop: 2 }, label: { fontSize: 13, lineHeight: 18, fontFamily: "Inter_600SemiBold" },
   value: { fontSize: 15, fontFamily: "Inter_700Bold", flexShrink: 1 },
-  launch: { borderRadius: 16, borderWidth: 1, padding: 12, marginTop: 12, gap: 11 },
-  icon: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 12 },
+  launch: { borderRadius: 13, borderWidth: 1, minHeight: 44, paddingHorizontal: 13, paddingVertical: 8, marginTop: 10, gap: 10 },
   overlay: { flex: 1, alignItems: "center", justifyContent: "flex-end", backgroundColor: "rgba(2,6,23,0.7)" },
   sheet: { width: "100%", maxWidth: 510, maxHeight: "93%", borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, overflow: "hidden" },
   header: { paddingVertical: 13, paddingHorizontal: 17, borderBottomWidth: 1 },

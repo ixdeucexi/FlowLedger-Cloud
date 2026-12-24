@@ -244,6 +244,7 @@ function componentHarness(
   };
   const React = {
     createElement: (type: any, p: any, ...children: any[]) => {
+      if (type === "FloDialogHeader") children = [p.topic, p.accessory];
       if (type === "TextInput" && typeof p?.ref === "function")
         p.ref({ focus: () => events.focus.push(p.accessibilityLabel) });
       if (type === "ScrollView" && p?.ref)
@@ -263,6 +264,7 @@ function componentHarness(
     },
   }).outputText;
   const requireMock = (name: string) =>
+    name.endsWith("FloDialogHeader") ? { FloDialogHeader: "FloDialogHeader", floDialogStyles: { close: {} } } :
     revealedPrivacyModule(name) ?? (name === "react"
       ? {
           __esModule: true,

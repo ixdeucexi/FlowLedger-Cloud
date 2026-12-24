@@ -3,7 +3,7 @@ import Feather from "@expo/vector-icons/Feather";
 import { BlurView } from "expo-blur";
 import { Tabs, useGlobalSearchParams, useRouter, useSegments } from "expo-router";
 import React from "react";
-import { AccessibilityInfo, ActivityIndicator, Image, Platform, StyleSheet, useWindowDimensions, ViewStyle } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Image, Platform, ScrollView, StyleSheet, useWindowDimensions, ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/context/AuthContext";
@@ -14,7 +14,7 @@ import { SaveStatusBanner } from "@/components/SaveStatusBanner";
 import { ConnectivityBanner } from "@/components/ConnectivityBanner";
 import { DecisionDueModal } from "@/components/DecisionDueModal";
 import { AppLoadingIntro } from "@/components/AppLoadingIntro";
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader } from "@/components/FloDialogHeader";
 import { FloLauncher } from "@/components/FloLauncher";
 import { OverdueDebtCountContext } from "@/components/MobileBrandHeader";
 import { PlanPreviewBanner } from "@/components/PlanPreviewBanner";
@@ -336,11 +336,22 @@ function GuidedTour() {
     if (!state.active || !isOnStepRoute || Platform.OS !== "web" || typeof document === "undefined") return;
     const timers: ReturnType<typeof setTimeout>[] = [];
     let didScrollToTarget = false;
+    let waitingForTarget: MutationObserver | undefined;
     const measure = () => {
       const element = document.getElementById(`guided-tour-${activeStep.route}`);
-      if (!element) return;
+      if (!element || !element.offsetWidth || !element.offsetHeight) return;
+      waitingForTarget?.disconnect();
+      waitingForTarget = undefined;
       if (!didScrollToTarget) {
-        element.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+        // Leave room for Flo's bottom sheet above the navigation on short phones.
+        if (viewportWidth < 900 && viewportHeight < 850 && activeStep.route !== "flo") {
+          const margin = element.style.scrollMarginTop;
+          element.style.scrollMarginTop = `${insets.top + 16}px`;
+          element.scrollIntoView({ block: "start", inline: "nearest", behavior: "auto" });
+          element.style.scrollMarginTop = margin;
+        } else {
+          element.scrollIntoView({ block: "center", inline: "nearest", behavior: "auto" });
+        }
         didScrollToTarget = true;
       }
       const rect = element.getBoundingClientRect();
@@ -348,13 +359,21 @@ function GuidedTour() {
         setTargetRect({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
       }
     };
+    // A slow account load can mount the target after the initial layout settles.
+    if (typeof MutationObserver !== "undefined") {
+      waitingForTarget = new MutationObserver(measure);
+      waitingForTarget.observe(document.body, { childList: true, subtree: true });
+    }
     [0, 180, 520].forEach(delay => timers.push(setTimeout(measure, delay)));
     window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
     return () => {
       timers.forEach(clearTimeout);
+      waitingForTarget?.disconnect();
       window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
     };
-  }, [activeStep.route, isOnStepRoute, state.active, state.stepIndex, viewportWidth]);
+  }, [activeStep.route, insets.top, isOnStepRoute, state.active, state.stepIndex, viewportHeight, viewportWidth]);
 
   React.useEffect(() => {
     if (!state.active || isOnStepRoute) return;
@@ -387,18 +406,12 @@ function GuidedTour() {
 
   const targetPosition: ViewStyle = targetRect
     ? {
-        top: Math.max(4, targetRect.top - 6),
+        top: targetRect.top - 6,
         left: Math.max(4, targetRect.left - 6),
         width: targetRect.width + 12,
         height: targetRect.height + 12,
       }
-    : activeStep.route === "index"
-      ? { top: "48%", right: 34 }
-      : activeStep.route === "monthly"
-        ? { top: 176, left: "42%" }
-        : activeStep.route === "bills"
-          ? { top: 188, right: 24 }
-          : { bottom: 116, left: 32 };
+    : {};
   const sheetPosition: ViewStyle = viewportWidth >= 900
     ? { top: insets.top + 18, right: 20, left: "auto" as any, width: 380 }
     : activeStep.route === "flo"
@@ -411,7 +424,7 @@ function GuidedTour() {
 
   return (
     <View pointerEvents="box-none" style={styles.learningLayer}>
-      {Platform.OS === "web" ? (
+      {Platform.OS === "web" && targetRect ? (
         <View
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -435,51 +448,47 @@ function GuidedTour() {
           styles.learningSheet,
           collapsed && styles.learningSheetCollapsed,
           sheetPosition,
-          { borderColor: colors.primary + "55" },
+          { backgroundColor: colors.card, borderColor: colors.border, maxHeight: Math.max(140, viewportHeight * 0.74 - insets.bottom) },
         ]}
       >
-        <View style={styles.learningHeader}>
-          <FloLogo size={36} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.learningEyebrow}>
-              Guided Tour · {state.stepIndex + 1} of {LEARNING_TOUR_STEPS.length}
-            </Text>
-            <Text style={styles.learningTitle}>
-              {activeStep.title} - {activeStep.focus}
-            </Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setCollapsed((value) => !value)}
-            style={styles.learningClose}
-            hitSlop={8}
-            accessibilityLabel={
-              collapsed ? "Expand Guided Tour" : "Minimize Guided Tour"
-            }
-          >
-            <Feather
-              name={collapsed ? "chevron-down" : "chevron-up"}
-              size={18}
-              color="#cbd5e1"
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={closeTour}
-            style={styles.learningClose}
-            hitSlop={8}
-            accessibilityLabel="Close Guided Tour"
-          >
-            <Feather name="x" size={18} color="#cbd5e1" />
-          </Pressable>
-        </View>
-
+        <FloDialogHeader
+          topic={`Tour · ${state.stepIndex + 1} of ${LEARNING_TOUR_STEPS.length}`}
+          accessory={
+            <View style={styles.learningHeader}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setCollapsed((value) => !value)}
+                style={styles.learningClose}
+                hitSlop={8}
+                accessibilityLabel={
+                  collapsed ? "Expand Guided Tour" : "Minimize Guided Tour"
+                }
+              >
+                <Feather
+                  name={collapsed ? "chevron-down" : "chevron-up"}
+                  size={18}
+                  color="#cbd5e1"
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={closeTour}
+                style={styles.learningClose}
+                hitSlop={8}
+                accessibilityLabel="Close Guided Tour"
+              >
+                <Feather name="x" size={18} color="#cbd5e1" />
+              </Pressable>
+            </View>
+          }
+        />
         {!collapsed ? (
-          <>
-            <Text style={styles.learningBody}>{activeStep.floSays}</Text>
+          <ScrollView key={activeStep.route} keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
+            <Text style={[styles.learningTitle, { color: colors.foreground }]}>{activeStep.title} · {activeStep.focus}</Text>
+            <Text style={[styles.learningBody, { color: colors.mutedForeground }]}>{activeStep.floSays}</Text>
             <View style={styles.learningTryRow}>
-              <Feather name="mouse-pointer" size={15} color="#38bdf8" />
-              <Text style={styles.learningTryText}>{activeStep.tryThis}</Text>
+              <Feather name="mouse-pointer" size={15} color={colors.primary} />
+              <Text style={[styles.learningTryText, { color: colors.foreground }]}>{activeStep.tryThis}</Text>
             </View>
             <View style={styles.learningActions}>
               <Pressable
@@ -519,7 +528,7 @@ function GuidedTour() {
                 </Text>
               </Pressable>
             </View>
-          </>
+          </ScrollView>
         ) : null}
       </View>
     </View>
@@ -1218,7 +1227,7 @@ const styles = StyleSheet.create({
     height: 66,
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 111,
+    zIndex: 1,
   },
   learningTargetRing: {
     ...StyleSheet.absoluteFillObject,
@@ -1251,6 +1260,7 @@ const styles = StyleSheet.create({
   },
   learningSheet: {
     position: "absolute",
+    zIndex: 2,
     left: 12,
     right: 12,
     borderWidth: 1,
@@ -1263,25 +1273,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     elevation: 6,
   },
-  learningSheetCollapsed: { left: 58 },
-  learningHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  learningEyebrow: {
-    color: "#a78bfa",
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 1,
-    textTransform: "uppercase",
-  },
-  learningTitle: {
-    color: "#f8fafc",
-    fontSize: 15,
-    fontWeight: "900",
-    marginTop: 2,
-  },
+  learningSheetCollapsed: { padding: 6 },
+  learningHeader: { flexDirection: "row", alignItems: "center", gap: 4 },
+  learningTitle: { fontSize: 16, lineHeight: 21, fontFamily: "Inter_700Bold", marginTop: 12 },
   learningClose: {
     width: 44,
     height: 44,
@@ -1290,13 +1284,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: "rgba(148,163,184,0.12)",
   },
-  learningBody: {
-    color: "#f8fafc",
-    fontSize: 12,
-    lineHeight: 17,
-    fontWeight: "700",
-    marginTop: 8,
-  },
+  learningBody: { fontFamily: "Inter_400Regular", fontSize: 14, lineHeight: 20, marginTop: 6 },
   learningTryRow: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1308,13 +1296,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(167,139,250,0.24)",
   },
-  learningTryText: {
-    flex: 1,
-    color: "#bae6fd",
-    fontSize: 11,
-    lineHeight: 15,
-    fontWeight: "800",
-  },
+  learningTryText: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: "Inter_600SemiBold" },
   learningActions: {
     flexDirection: "row",
     gap: 10,

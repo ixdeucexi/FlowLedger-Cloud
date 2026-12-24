@@ -1,9 +1,9 @@
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import Feather from "@expo/vector-icons/Feather";
 import React from "react";
-import { Modal, StyleSheet } from "react-native";
+import { Modal, ScrollView, StyleSheet } from "react-native";
 
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 import { useColors } from "@/hooks/useColors";
 import type { SafetyStopWarning } from "@/lib/safetyStop";
@@ -17,8 +17,7 @@ interface Props {
 }
 
 function formatMoney(value: number) {
-  const rounded = Math.round(value);
-  return `$${rounded.toLocaleString()}`;
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
 function formatDate(value: string) {
@@ -33,20 +32,17 @@ export function FloSafetyStopModal({ visible, warning, onKeepEditing, onSchedule
   if (!warning) return null;
   return (
     <Modal visible={visible} transparent animationType="fade" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={onKeepEditing}>
-      <View style={styles.overlay}>
-        <View style={[styles.card, { backgroundColor: c.card, borderColor: "rgba(248,113,113,0.65)" }]}>
-          <View style={styles.topRow}>
-            <View style={styles.floWrap}>
-              <FloLogo size={62} />
-            </View>
-            <View style={styles.stopBadge}>
-              <Feather name="octagon" size={24} color="#fee2e2" />
-            </View>
-          </View>
-          <Text style={styles.eyebrow}>Flo safety stop</Text>
-          <Text style={[styles.title, { color: c.foreground }]}>Let&apos;s protect your safety floor.</Text>
-          <Text style={[styles.message, { color: c.mutedForeground }]}>
-            Scheduling {warning.itemName} for {formatDate(warning.scheduledDate)} would leave {formatMoney(warning.lowestBalance)} on {formatDate(warning.lowestBalanceDate)}. Add {formatMoney(warning.shortfall)} more breathing room or choose a later date to keep your {formatMoney(warning.safetyFloor)} floor protected.
+      <ScrollView contentContainerStyle={styles.overlay} keyboardShouldPersistTaps="handled">
+        <View accessibilityViewIsModal style={[floDialogStyles.card, styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+          <FloDialogHeader
+            topic="Safety floor"
+            accessory={<Feather name="alert-triangle" size={24} color="#ffe09b" />}
+          />
+          <Text accessibilityRole="header" style={[floDialogStyles.title, styles.title, { color: c.foreground }]}>
+            Let’s protect your safety floor
+          </Text>
+          <Text style={[floDialogStyles.body, styles.message, { color: c.mutedForeground }]}>
+            If you schedule {warning.itemName} for {formatDate(warning.scheduledDate)}, I expect your balance to fall below your safety floor on {formatDate(warning.lowestBalanceDate)}. Try a later date or free up {formatMoney(warning.shortfall)} first.
           </Text>
           <View style={[styles.breakdown, { backgroundColor: c.background, borderColor: c.border }]}>
             <View style={styles.row}>
@@ -54,45 +50,40 @@ export function FloSafetyStopModal({ visible, warning, onKeepEditing, onSchedule
               <Text style={[styles.rowValue, { color: c.foreground }]}>{formatMoney(warning.safetyFloor)}</Text>
             </View>
             <View style={styles.row}>
-              <Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Forecast on that date</Text>
-              <Text style={[styles.rowValue, { color: "#fb7185" }]}>{formatMoney(warning.lowestBalance)}</Text>
+              <Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Forecast on {formatDate(warning.lowestBalanceDate)}</Text>
+              <Text style={[styles.rowValue, { color: c.destructive }]}>{formatMoney(warning.lowestBalance)}</Text>
             </View>
             <View style={styles.row}>
-              <Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Room to add</Text>
-              <Text style={[styles.rowValue, { color: "#fb7185" }]}>{formatMoney(warning.shortfall)}</Text>
+              <Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Shortfall</Text>
+              <Text style={[styles.rowValue, { color: c.destructive }]}>{formatMoney(warning.shortfall)}</Text>
             </View>
           </View>
-          <Pressable onPress={onKeepEditing} style={styles.primary}>
-            <Feather name="edit-3" size={16} color="#fff" />
-            <Text style={styles.primaryText}>Keep editing</Text>
+          <Pressable accessibilityRole="button" onPress={onKeepEditing} style={[floDialogStyles.primary, styles.primary, { backgroundColor: c.primary }]}>
+            <Feather name="edit-3" size={16} color={c.primaryForeground} />
+            <Text style={[styles.primaryText, { color: c.primaryForeground }]}>Keep editing</Text>
           </Pressable>
           {onScheduleAnyway ? (
-            <Pressable onPress={onScheduleAnyway} style={[styles.secondary, { borderColor: c.border }]}>
+            <Pressable accessibilityRole="button" onPress={onScheduleAnyway} style={[styles.secondary, { borderColor: c.border }]}>
               <Text style={[styles.secondaryText, { color: c.mutedForeground }]}>Schedule anyway</Text>
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </ScrollView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.76)" },
-  card: { borderRadius: 28, borderWidth: 1, padding: 20, paddingTop: 22, shadowColor: "#ef4444", shadowOpacity: 0.42, shadowRadius: 28, shadowOffset: { width: 0, height: 16 }, elevation: 14 },
-  topRow: { alignItems: "center", justifyContent: "center" },
-  floWrap: { alignItems: "center" },
-  stopBadge: { position: "absolute", right: "32%", top: -2, width: 44, height: 44, borderRadius: 22, backgroundColor: "#dc2626", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(254,226,226,0.6)" },
-  eyebrow: { color: "#fb7185", fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.2, textTransform: "uppercase", textAlign: "center", marginTop: 13 },
-  title: { fontSize: 21, lineHeight: 27, fontFamily: "Inter_800ExtraBold", textAlign: "center", marginTop: 8 },
-  message: { fontSize: 14, lineHeight: 21, textAlign: "center", marginTop: 10 },
-  breakdown: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 9, marginTop: 16 },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 16 },
-  rowLabel: { fontSize: 13 },
-  rowValue: { fontSize: 14, fontFamily: "Inter_800ExtraBold" },
-  primary: { height: 52, borderRadius: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 18, backgroundColor: "#dc2626" },
-  primaryText: { color: "#fff", fontSize: 15, fontFamily: "Inter_800ExtraBold" },
-  secondary: { height: 48, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 },
-  secondaryText: { fontSize: 14, fontFamily: "Inter_700Bold" },
+  overlay: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 18, backgroundColor: "rgba(2,6,23,0.72)" },
+  card: { width: "100%", maxWidth: 460 },
+  title: { marginTop: 16 },
+  message: { marginTop: 8 },
+  breakdown: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10, marginTop: 16 },
+  row: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", columnGap: 12, rowGap: 4 },
+  rowLabel: { fontSize: 13, lineHeight: 18 },
+  rowValue: { fontSize: 14, fontFamily: "Inter_700Bold" },
+  primary: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 16, padding: 12 },
+  primaryText: { fontSize: 15, fontFamily: "Inter_700Bold", flexShrink: 1, textAlign: "center" },
+  secondary: { minHeight: 46, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10, padding: 12 },
+  secondaryText: { fontSize: 14, fontFamily: "Inter_700Bold", textAlign: "center" },
 });
-

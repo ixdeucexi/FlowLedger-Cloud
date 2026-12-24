@@ -4,7 +4,7 @@ import Feather from "@expo/vector-icons/Feather";
 import React, { useEffect, useMemo, useState } from "react";
 import { Modal, ScrollView, StyleProp, StyleSheet, TextStyle } from "react-native";
 
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useAuth } from "@/context/AuthContext";
 import { useBudget } from "@/context/BudgetContext";
 import { surfaceColor } from "@/constants/surfaces";
@@ -102,13 +102,8 @@ export function PlanViewSelector({ textStyle, switchBlocked = false }: PlanViewS
               <View style={[styles.handle, { backgroundColor: c.mutedForeground }]} />
               {showFloIntro ? (
                 <>
-                  <View style={styles.floHeader}>
-                    <FloLogo size={52} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.eyebrow, { color: c.primary }]}>FLO CAN HELP</Text>
-                      <Text style={[styles.sheetTitle, { color: c.foreground }]}>Try Zero Budget</Text>
-                    </View>
-                  </View>
+                  <FloDialogHeader topic="Budget setup" />
+                  <Text style={[floDialogStyles.title, { color: c.foreground }]}>Try Zero Budget</Text>
                   <Text style={[styles.explanation, { color: c.mutedForeground }]}>I&apos;ll help you give every planned dollar a job. Your full plan stays connected.</Text>
                   <View style={[styles.preserveNote, { backgroundColor: c.success + "12", borderColor: c.success + "35" }]}>
                     <Feather name="shield" size={17} color={c.success} />
@@ -203,8 +198,7 @@ const styles = StyleSheet.create({
   optionIcon: { width: 42, height: 42, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   optionTitle: { fontSize: 15, fontFamily: "Inter_800ExtraBold" },
   optionDescription: { fontSize: 11, fontFamily: "Inter_500Medium", lineHeight: 15, marginTop: 3 },
-  floHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 2 },
-  explanation: { fontSize: 14, fontFamily: "Inter_500Medium", lineHeight: 21 },
+  explanation: { ...floDialogStyles.body },
   preserveNote: { borderWidth: 1, borderRadius: 16, padding: 12, flexDirection: "row", alignItems: "center", gap: 9 },
   preserveText: { flex: 1, fontSize: 12, fontFamily: "Inter_700Bold", lineHeight: 17 },
   primaryButton: { minHeight: 50, borderRadius: 15, alignItems: "center", justifyContent: "center", marginTop: 3 },

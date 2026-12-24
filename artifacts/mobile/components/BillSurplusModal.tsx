@@ -4,7 +4,7 @@ import { Modal, ScrollView, StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 
 import { DatePickerField } from "@/components/DatePickerField";
-import { FloLogo } from "@/components/FloLogo";
+import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useColors } from "@/hooks/useColors";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 
@@ -49,32 +49,31 @@ export function BillSurplusModal({ visible, billName, itemType = "bill", budgete
   };
   useBackDismiss(visible, requestClose);
   const difference = Math.max(0, budgeted - actual);
-  const itemLabel = itemType === "debt" ? "debt payment" : itemType === "bucket" ? "spending bucket" : "bill";
   const snowballBlocked = snowballEnabled && Boolean(targetDebt) && !snowballSafe;
   const message = itemType === "bucket"
-    ? `${billName} has $${difference.toFixed(2)} left. Close the bucket and choose where that remainder goes.`
-    : `Hey, I see ${billName} was paid under the planned ${itemLabel}. You have $${difference.toFixed(2)} available.`;
+    ? `You have $${difference.toFixed(2)} left in ${billName}.`
+    : `You paid $${difference.toFixed(2)} less than planned for ${billName}.`;
   return (
     <Modal visible={visible} transparent animationType="fade" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={requestClose}>
       <Pressable style={styles.overlay} onPress={requestClose}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <Pressable style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]} onPress={(event) => event.stopPropagation()}>
-          <View style={styles.floWrap}>
-            <FloLogo size={74} />
-          </View>
-          <Text style={[styles.eyebrow, { color: c.primary }]}>Flo can help</Text>
+        <Pressable style={[styles.card, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]} onPress={(event) => event.stopPropagation()}>
+          <FloDialogHeader topic={itemType === "bucket" ? "Closing a bucket" : "Payment review"} />
           <Text style={[styles.message, { color: c.foreground }]}>
             {message}
           </Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            {snowballBlocked ? "I can't safely move this to Snowball right now. I'll keep it available to protect your plan." : snowballEnabled ? `I can add it to ${targetDebt ?? "your snowball"} for you, or you can keep it available.` : "Your current planning mode keeps this difference available in your cash flow."}
+            {snowballBlocked ? "I can't safely move this to Snowball right now. You can leave it available."
+              : itemType === "bucket" ? "When you close this bucket, I’ll release what’s left."
+              : !snowballEnabled ? "I’ll leave the difference available in your plan."
+              : `I can add it to ${targetDebt ?? "your snowball"} or leave it available.`}
           </Text>
           <View style={[styles.breakdown, { backgroundColor: c.background, borderColor: c.border }]}>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Budgeted</Text><Text style={[styles.rowValue, { color: c.foreground }]}>${budgeted.toFixed(2)}</Text></View>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Actual</Text><Text style={[styles.rowValue, { color: c.foreground }]}>${actual.toFixed(2)}</Text></View>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.success }]}>Available</Text><Text style={[styles.rowValue, { color: c.success }]}>${difference.toFixed(2)}</Text></View>
           </View>
-          {snowballEnabled && !snowballBlocked && <Text style={[styles.routeLabel, { color: c.foreground }]}>What would you like me to do with this extra money?</Text>}
+          {snowballEnabled && !snowballBlocked && <Text style={[styles.routeLabel, { color: c.foreground }]}>When would you like to use it?</Text>}
           {snowballEnabled && !snowballBlocked && <View style={styles.routeChoices}>
             <Pressable
               accessibilityRole="radio"
@@ -125,7 +124,7 @@ export function BillSurplusModal({ visible, billName, itemType = "bill", budgete
           {snowballEnabled && !snowballBlocked && !targetDebt && <Text style={[styles.note, { color: c.mutedForeground }]}>No snowball debt selected.</Text>}
           {snowballEnabled && !snowballBlocked && routeMode === "next" && targetDebt && !nextPaymentDate && <Text style={[styles.note, { color: c.warning }]}>I couldn't find a planned {targetDebt} payment after this one. Choose a date and I'll place it there safely.</Text>}
           {snowballEnabled && !snowballBlocked && routeMode === "date" && targetDebt && !paymentDateValid && <Text style={[styles.note, { color: c.warning }]}>Choose a valid date in this {itemType === "bucket" ? "Snowball" : "bill"} month.</Text>}
-          {snowballBlocked && <Text style={[styles.note, { color: c.warning }]}>{snowballReason ?? `Flo says this money is safer kept available: sending it to Snowball would put your forecast below the $${safetyFloor.toFixed(0)} safety floor across ${forecastHorizonMonths} months. I'm protecting upcoming bills and your cash cushion.`}</Text>}
+          {snowballBlocked && <Text style={[styles.note, { color: c.warning }]}>{snowballReason ?? `Sending this money to Snowball would put your forecast below the $${safetyFloor.toFixed(0)} safety floor across ${forecastHorizonMonths} months. I'm protecting upcoming bills and your cash cushion.`}</Text>}
           {snowballEnabled && !snowballBlocked && <Pressable disabled={saving || !targetDebt} onPress={onSnowball} accessibilityLabel="Add available money to Snowball" style={[styles.primary, { backgroundColor: c.primary, opacity: saving ? 0.55 : 1 }]}>
             <Feather name="zap" size={16} color={c.primaryForeground} />
             <Text style={[styles.primaryText, { color: c.primaryForeground }]}>
@@ -145,18 +144,16 @@ export function BillSurplusModal({ visible, billName, itemType = "bill", budgete
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.68)" },
   scrollContent: { flexGrow: 1, justifyContent: "center", padding: 20 },
-  card: { width: "100%", maxWidth: 430, alignSelf: "center", borderRadius: 28, borderWidth: 1, padding: 20, paddingTop: 24, paddingBottom: 22, shadowColor: "#2563eb", shadowOpacity: 0.28, shadowRadius: 26, shadowOffset: { width: 0, height: 14 }, elevation: 12 },
-  floWrap: { alignItems: "center" },
-  eyebrow: { fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 1.1, textTransform: "uppercase", textAlign: "center", marginTop: 12 },
-  message: { fontSize: 19, fontFamily: "Inter_700Bold", lineHeight: 26, textAlign: "center", marginTop: 10 },
-  sub: { fontSize: 13, lineHeight: 19, textAlign: "center", marginTop: 7 },
-  breakdown: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 9, marginTop: 16 }, row: { flexDirection: "row", justifyContent: "space-between" }, rowLabel: { fontSize: 13 }, rowValue: { fontSize: 13, fontFamily: "Inter_700Bold" },
+  card: { width: "100%", maxWidth: 430, alignSelf: "center" },
+  message: { ...floDialogStyles.title, marginTop: 16 },
+  sub: { ...floDialogStyles.body, marginTop: 7 },
+  breakdown: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 9, marginTop: 16 }, row: { flexWrap: "wrap", gap: 5, flexDirection: "row", justifyContent: "space-between" }, rowLabel: { fontSize: 13 }, rowValue: { fontSize: 13, fontFamily: "Inter_700Bold" },
   routeLabel: { fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 17, marginBottom: 8 },
   routeChoices: { flexDirection: "row", gap: 10 },
   routeChoice: { flex: 1, minHeight: 82, borderRadius: 14, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 11, justifyContent: "center" },
   routeChoiceTitle: { fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 5 },
   routeChoiceMeta: { fontSize: 10, lineHeight: 14, marginTop: 2 },
   dateHelp: { fontSize: 11, lineHeight: 16, marginTop: 5 },
-  note: { fontSize: 12, lineHeight: 17, textAlign: "center", marginTop: 12 }, primary: { height: 50, borderRadius: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 16 }, primaryText: { fontSize: 14, fontFamily: "Inter_700Bold" }, secondary: { height: 48, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 }, secondaryText: { fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  note: { fontSize: 12, lineHeight: 17, textAlign: "center", marginTop: 12 }, primary: { ...floDialogStyles.primary, padding: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 16 }, primaryText: { textAlign: "center", flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" }, secondary: { minHeight: 48, padding: 10, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 }, secondaryText: { textAlign: "center", fontSize: 14, fontFamily: "Inter_600SemiBold" },
 });
 

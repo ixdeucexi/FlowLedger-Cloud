@@ -501,6 +501,7 @@ function DesktopDashboardContent({
   const {
     planned: dashboardPlanned,
     remaining: dashboardPlanRemaining,
+    isShort: dashboardPlanIsShort,
     noMoreIncomeExpected: dashboardNoMoreIncomeExpected,
   } = dashboardMonthlyPlan({
     plannedIncome: dashboardModel.monthlyIncome,
@@ -676,6 +677,7 @@ function DesktopDashboardContent({
                 accessibilityRole="button"
                 accessibilityLabel={type === "debt" ? "Upcoming debt" : "Upcoming bills"}
                 accessibilityState={{ selected }}
+                aria-pressed={selected}
                 onPress={() => setUpcomingSelection(type)}
                 style={({ pressed }) => [styles.timelineTab, selected && styles.timelineTabActive, pressed && styles.pressed]}
               >
@@ -922,6 +924,7 @@ function DesktopDashboardContent({
       {!customizerOpen ? <DashboardLayoutStatus {...dashboardPreferences} /> : null}
       <DashboardSections
         desktop
+        showMonthlyPlan={dashboardPlanIsShort}
         layout={dashboardLayout}
         ready={dashboardPreferences.ready}
         loading={dashboardPreferences.loading}
@@ -1070,7 +1073,7 @@ function DesktopDashboardContent({
               ) : null}
             </View>
           ),
-          today_decisions: (
+          today_decisions: todayDecisions.length > 0 && (
             <DashboardUtilityWidgets
               layout={dashboardLayout}
               widgetId="today_decisions"

@@ -8,6 +8,8 @@ import { useLocalDay } from "@/hooks/useLocalDay";
 import { paymentDifferenceOffer, type PaymentDifference } from "@/lib/autoBillSavings";
 import { localDateInTimeZone } from "@/lib/dailyCheckingClose";
 import { compactDateOnly } from "@/lib/dateLabels";
+import { FloDialogHeader, floDialogStyles } from "./FloDialogHeader";
+import { FloPaymentVoice } from "./FloPaymentVoice";
 import { DatePickerField } from "./DatePickerField";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "./privacy/PrivacyPrimitives";
 
@@ -60,7 +62,7 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
       await applyDebtSnowballPayment(offer.preview, offer.sources, offer.existingId);
       onClose();
     } catch {
-      setError("Your payment is saved. We couldn’t verify the extra payment. Check your payoff plan before trying again.");
+      setError("I saved your original payment, but I couldn’t verify the extra one. Check your payoff plan before trying again.");
     } finally {
       applying.current = false;
       setSaving(false);
@@ -73,23 +75,30 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={keep} statusBarTranslucent>
       <ScrollView contentContainerStyle={styles.overlay} keyboardShouldPersistTaps="handled">
-        <View accessibilityViewIsModal style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
-          <View style={styles.header}>
-            <Feather name="check-circle" color={c.success} size={18} />
-            <Text style={[styles.status, { color: c.success }]}>{bill?.name ?? "Payment"} marked paid</Text>
+        <View accessibilityViewIsModal style={[styles.card, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+          <FloDialogHeader
+            topic="Payment"
+            accessory={!error && !saving ? <FloPaymentVoice /> : null}
+          />
+          <View style={styles.message}>
+            <Text style={[floDialogStyles.body, { color: c.mutedForeground }]}>
+              {`I’ve marked ${bill?.name ?? "this payment"} as paid. You paid ${dollars(actual)} of the ${dollars(budgeted)} you planned.`}
+            </Text>
+            {!error ? (
+              <Text accessibilityRole="header" style={[floDialogStyles.title, { color: c.foreground }]}>
+                {offer || canPickDate ? "What would you like to do with the " : "You have "}
+                <Text style={{ color: c.isDark ? "#63e4c9" : "#006a60" }}>{difference}</Text>
+                {offer || canPickDate ? " left over?" : " left over."}
+              </Text>
+            ) : null}
           </View>
-          <Text accessibilityRole="header" style={[styles.title, { color: c.foreground }]}>
-            What would you like to do with {difference}?
-          </Text>
-          <Text style={[styles.body, { color: c.mutedForeground }]}>
-            {dollars(actual)} paid of {dollars(budgeted)} planned. Future payments stay the same.
-          </Text>
           {error ? <Text accessibilityRole="alert" style={[styles.body, { color: c.destructive }]}>{error}</Text> : (
             <>
               <Pressable
                 accessibilityRole="button" disabled={saving}
-                style={[styles.button, { backgroundColor: c.primary }]} onPress={keep}
+                style={[styles.button, styles.keep, { backgroundColor: c.primary, opacity: saving ? 0.6 : 1 }]} onPress={keep}
               >
+                <Feather name="check-circle" size={18} color={c.primaryForeground} />
                 <Text style={[styles.buttonText, { color: c.primaryForeground }]}>Keep {difference} available</Text>
               </Pressable>
               {offer ? (
@@ -97,7 +106,7 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
                   accessibilityRole="button" accessibilityLabel="Add available money to Snowball"
                   accessibilityHint={`Plan ${difference} extra for ${offer.target} on ${offer.preview.paymentDate}`}
                   disabled={saving} onPress={() => void route()}
-                  style={[styles.button, { backgroundColor: c.background, borderColor: c.border, borderWidth: 1 }]}
+                  style={[styles.button, { backgroundColor: c.primary + "0f", borderColor: c.primary + "52", borderWidth: 1 }]}
                 >
                   <Text style={[styles.buttonText, { color: c.foreground }]}>
                     {saving ? "Saving…" : `Add ${difference} to ${offer.target}`}
@@ -108,10 +117,10 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
                 </Pressable>
               ) : (
                 <Text style={[styles.body, { color: c.mutedForeground }]}>
-                  {!payoffEnabled ? "Debt payoff is turned off."
-                    : !planReady ? "Your payoff plan is unavailable right now."
+                  {!payoffEnabled ? "Your debt payoff plan is off, so I’ll leave this money available."
+                    : !planReady ? "I can’t check your payoff plan right now, so I’ll leave this money available."
                     : date ? "This date doesn’t fit your plan. Choose another date or keep the difference available."
-                    : "No upcoming debt payment can safely take the full difference."}
+                    : "I couldn’t find an upcoming debt payment that can safely take the full amount."}
                 </Text>
               )}
               {date && canPickDate && !saving ? (
@@ -124,6 +133,7 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
               ) : null}
             </>
           )}
+          {!error && <Text style={[styles.note, { color: c.mutedForeground }]}>Your regular payments stay the same.</Text>}
           {error ? (
             <Pressable accessibilityRole="button" style={styles.button} onPress={keep}>
               <Text style={[styles.buttonText, { color: c.primary }]}>Done</Text>
@@ -138,12 +148,12 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
 const styles = StyleSheet.create({
   overlay: { flexGrow: 1, justifyContent: "center", backgroundColor: "rgba(0,0,0,0.68)", padding: 18 },
   card: { width: "100%", maxWidth: 430, alignSelf: "center", borderRadius: 24, borderWidth: 1, padding: 20, gap: 14 },
-  header: { flexDirection: "row", alignItems: "center", gap: 8 },
-  status: { flexShrink: 1, fontFamily: "Inter_600SemiBold", fontSize: 15 },
-  title: { fontFamily: "Inter_700Bold", fontSize: 23, lineHeight: 30, letterSpacing: -0.45 },
+  message: { gap: 7, paddingHorizontal: 2 },
+  keep: { flexDirection: "row", gap: 9 },
+  note: { fontSize: 13, lineHeight: 18, textAlign: "center", fontFamily: "Inter_400Regular" },
   body: { fontFamily: "Inter_400Regular", fontSize: 15, lineHeight: 22 },
   button: { minHeight: 52, borderRadius: 15, padding: 13, alignItems: "center", justifyContent: "center", gap: 4 },
-  buttonText: { fontFamily: "Inter_700Bold", textAlign: "center", fontSize: 15 },
-  caption: { fontFamily: "Inter_500Medium", fontSize: 13 },
-  link: { minHeight: 44, justifyContent: "center" },
+  buttonText: { flexShrink: 1, fontFamily: "Inter_700Bold", textAlign: "center", fontSize: 15 },
+  caption: { textAlign: "center", fontFamily: "Inter_500Medium", fontSize: 13 },
+  link: { minHeight: 44, marginVertical: -6, justifyContent: "center" },
 });

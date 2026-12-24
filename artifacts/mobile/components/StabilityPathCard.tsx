@@ -96,7 +96,7 @@ function StabilityPathCardView({ progress, onViewGuide, balanceAvailable }: Stab
         </View>
         <View style={styles.summaryGoal}>
           <AppText tone="label" style={[styles.summaryGoalLabel, { color: theme.eyebrow }]}>Next goal</AppText>
-          <AppText tone="title" numberOfLines={1} style={[styles.summaryGoalTitle, { color: theme.text }]}>{progress.nextMilestone}</AppText>
+          <AppText tone="title" style={[styles.summaryGoalTitle, { color: theme.text }]}>{progress.nextMilestone}</AppText>
         </View>
       </View>
 
