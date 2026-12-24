@@ -4,6 +4,7 @@ import { AccessibilityInfo, findNodeHandle, Modal, Platform, ScrollView, StyleSh
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AccessibleIconButton } from "@/components/AccessiblePressable";
+import { MatchedPaymentDecision } from "@/components/MatchedPaymentDecision";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 import { surfaceColor } from "@/constants/surfaces";
@@ -12,35 +13,53 @@ import { useColors } from "@/hooks/useColors";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { scheduleWebStartupBackgroundWork } from "@/lib/webStartupCover";
 import { overlayActivity } from "@/lib/overlayActivity";
-import type { AutoApprovalReceipt } from "@/lib/autoApprovalReceipts";
+import { nextApprovalBatch, type AutoApprovalReceipt } from "@/lib/autoApprovalReceipts";
 
-type Props = {
+type DialogProps = {
   receipts: readonly AutoApprovalReceipt[];
   onOpen: (receipt: AutoApprovalReceipt) => void;
   onClose: () => void;
 };
 
-export function AutoApprovalSummary(props: Props) {
-  const [ready, setReady] = React.useState(false);
+type Props = Omit<DialogProps, "onClose"> & {
+  canEditHousehold: boolean;
+  waitingForMatches: boolean;
+  onAcknowledge: (ids: readonly string[]) => void;
+};
+
+export function AutoApprovalSummary({ receipts, canEditHousehold, waitingForMatches, onAcknowledge, onOpen }: Props) {
+  const [batch, setBatch] = React.useState<ReturnType<typeof nextApprovalBatch> | null>(null);
+  const visible = receipts.filter(row => batch?.ids.has(row.transaction.id));
+  const showing = visible.length > 0;
   React.useEffect(() => {
-    if (ready) return;
+    if (showing || waitingForMatches || !receipts.length) return;
     let cancel: (() => void) | undefined;
     const schedule = () => {
       cancel?.();
       if (!overlayActivity.getSnapshot()) {
         cancel = scheduleWebStartupBackgroundWork(() => {
-          if (!overlayActivity.getSnapshot()) setReady(true);
+          if (!overlayActivity.getSnapshot()) setBatch(nextApprovalBatch(receipts, canEditHousehold));
         }, 350);
       }
     };
     const unsubscribe = overlayActivity.subscribe(schedule);
     schedule();
     return () => { unsubscribe(); cancel?.(); };
-  }, [ready]);
-  return ready ? <ApprovalDialog {...props} /> : null;
+  }, [showing, waitingForMatches, receipts, canEditHousehold]);
+
+  if (!showing) return null;
+  const close = () => {
+    onAcknowledge(visible.map(row => row.transaction.id));
+    setBatch(null);
+  };
+  if (batch?.decision && canEditHousehold) {
+    const id = visible[0].transaction.id;
+    return <MatchedPaymentDecision key={id} transactionId={id} autoMatched onClose={close} />;
+  }
+  return <ApprovalDialog receipts={visible} onClose={close} onOpen={receipt => { close(); onOpen(receipt); }} />;
 }
 
-function ApprovalDialog({ receipts, onOpen, onClose }: Props) {
+function ApprovalDialog({ receipts, onOpen, onClose }: DialogProps) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();

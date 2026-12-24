@@ -1186,3 +1186,132 @@ test("a quarterly first payment stays partial until its posted amount closes thi
   assert.equal(closed.getBillMonthlyTotal(bill, 2, 2027), 55);
   assert.equal(closed.getDailyBalances(2, 2027).at(-1)?.balance, 945);
 });
+
+test("closing an early posted payment on a moved debt frees only the remainder and preserves next month", () => {
+  const snapshot = bankObligationFixture("2026-12-23");
+  snapshot.settings.debtPayoffEnabled = true;
+  snapshot.settings.paymentMethod = "snowball";
+  const bill = snapshot.bills[0], occurrenceDate = "2026-12-28", date = "2026-12-23";
+  Object.assign(bill, { name: "Discover", is_debt: true, include_in_snowball: true, frequency: "monthly", amount: 90,
+    due_day: 22, balance: 914, interest_rate: 0, is_recurring: true });
+  snapshot.billDateMoves = [{ id: "move", bill_id: bill.id, from_date: "2026-12-22", to_date: occurrenceDate, created_at: "2026-12-01" }];
+  snapshot.transactions = [{
+    id: "posted", date, amount: -86, category: "Debt", note: bill.name, source: "plaid",
+    linked_bill_id: bill.id, matched_occurrence_date: occurrenceDate, review_status: "matched", review_resolution: "bill",
+    debt_applied_bill_id: bill.id, debt_applied_amount: 86, match_reason: "confirmed_bill_match",
+    review_allocations: [{ type: "bill", targetId: bill.id, occurrenceDate, amount: 86, plannedAmount: 90, settlement: "partial" }],
+  }];
+  snapshot.overrides = [{ id: "override", bill_id: bill.id, month: 11, year: 2026, actual_amount: 86, paid_amount: 86, paid_date: date }];
+  const tx = snapshot.transactions[0];
+  const verified = { ...tx, linked_bill_id: undefined };
+  assert.equal(singlePartialBillMatch([verified], bill.id, occurrenceDate), verified);
+  for (const patch of [{ match_reason: undefined }, { linked_bill_id: "other" }, { debt_applied_bill_id: "other" }]) {
+    assert.equal(singlePartialBillMatch([{ ...verified, ...patch }], bill.id, occurrenceDate), undefined);
+  }
+  const clock = { now: new Date("2026-12-24T12:00:00Z"), timeZone: "America/Chicago" };
+  const partial = createFinancialProjection(structuredClone(snapshot), clock);
+  assert.equal(partial.getBillMonthlyTotal(bill, 11, 2026), 90);
+  assert.equal(partial.getBillEffectiveMonthlyTotal(bill, 11, 2026), 90);
+  assert.equal(partial.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, 4);
+  assert.equal(partial.getDailyBalances(11, 2026).at(-1)?.balance, 996);
+  tx.review_allocations![0].settlement = "full";
+  const closed = createFinancialProjection(snapshot, clock);
+  assert.equal(closed.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment ?? 0, 0);
+  assert.equal(closed.getDailyBalances(11, 2026).at(-1)?.balance, 1000);
+  assert.equal(closed.getDebtPlanForMonth(0, 2027)?.payments[0].balanceBefore, 914);
+  assert.equal(closed.getRemainingDebtPlanForMonth(0, 2027)?.plannedPayment, 90);
+  assert.equal(closed.getDailyBalances(0, 2027).at(-1)?.balance, 910);
+
+  for (const saved of [
+    { planned_debt_amount: 90, required_debt_amount: 90 },
+    { custom_amount: 90 },
+  ]) {
+    const savedPlan = structuredClone(snapshot);
+    Object.assign(savedPlan.overrides[0], saved);
+    savedPlan.transactions[0].auto_matched = true;
+    const forecast = createFinancialProjection(savedPlan, clock);
+    assert.equal(forecast.getBillMonthlyTotal(bill, 11, 2026), 86);
+    assert.equal(forecast.getBillEffectiveMonthlyTotal(bill, 11, 2026), 86);
+    assert.equal(forecast.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment ?? 0, 0);
+    assert.equal(forecast.getDailyBalances(11, 2026).at(-1)?.balance, 1000);
+    assert.equal(forecast.getDebtPlanForMonth(0, 2027)?.payments[0].balanceBefore, 914);
+    assert.equal(forecast.getDailyBalances(0, 2027).at(-1)?.balance, 910);
+  }
+  for (const saved of [{ planned_debt_amount: 110 }, { custom_amount: 110 }]) {
+    const savedPlan = structuredClone(snapshot);
+    Object.assign(savedPlan.overrides[0], saved);
+    const withExtra = createFinancialProjection(savedPlan, clock);
+    assert.equal(withExtra.getBillMonthlyTotal(bill, 11, 2026), 106);
+    assert.equal(withExtra.getBillEffectiveMonthlyTotal(bill, 11, 2026), 106);
+    assert.equal(withExtra.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, 20);
+  }
+
+  // Ordinary auto matches preserve the estimate in storage for undo.
+  bill.is_debt = false;
+  tx.auto_matched = true;
+  delete tx.debt_applied_bill_id;
+  delete tx.debt_applied_amount;
+  snapshot.overrides[0].custom_amount = 90;
+  for (const state of ["partial", "full"] as const) {
+    tx.review_allocations![0].settlement = state;
+    const projection = createFinancialProjection(structuredClone(snapshot), clock);
+    const expected = state === "partial" ? 90 : 86;
+    assert.equal(projection.getBillMonthlyTotal(bill, 11, 2026), expected);
+    assert.equal(projection.getBillEffectiveMonthlyTotal(bill, 11, 2026), expected);
+    assert.equal(projection.getPaidAmount(bill.id, 11, 2026), 86);
+    assert.equal(projection.getBillMonthlyTotal(bill, 0, 2027), 90);
+  }
+});
+
+test("a manually finalized payment takes precedence over that date's earlier estimate", () => {
+  const snapshot = bankObligationFixture();
+  const bill = snapshot.bills[0];
+  const date = "2026-10-03";
+  snapshot.billDateMoves = [{ id: "move", bill_id: bill.id, from_date: "2026-10-02",
+    to_date: date, custom_amount: 55, created_at: "2026-10-01" }];
+  const partial = { id: "paid", bill_id: bill.id, month: 9, year: 2026, paid_amount: 37, paid_date: date };
+  const finalized = { ...partial, actual_amount: 37, custom_amount: 37 };
+  snapshot.overrides = [partial];
+  assert.equal(createFinancialProjection(snapshot, previewClock).getBillOccurrenceAmount(bill, date), 55);
+  snapshot.overrides = [finalized];
+  const closed = createFinancialProjection(snapshot, previewClock);
+  assert.equal(closed.getBillOccurrenceAmount(bill, date), 37);
+  assert.equal(closed.getBillMonthlyTotal(bill, 9, 2026), 37);
+  assert.equal(closed.getBillMonthlyTotal(bill, 10, 2026), 100);
+  snapshot.overrides = [{ ...finalized, paid_date: undefined, actual_amount: undefined, paid_amount: 0 }];
+  assert.equal(createFinancialProjection(snapshot, previewClock).getBillOccurrenceAmount(bill, date), 55);
+});
+
+test("a lower weekly debt payment releases only the confirmed date's difference from a saved plan", () => {
+  const date = "2026-12-04";
+  const snapshot = bankObligationFixture(date);
+  snapshot.settings.debtPayoffEnabled = true;
+  snapshot.settings.paymentMethod = "snowball";
+  const bill = snapshot.bills[0];
+  Object.assign(bill, { is_debt: true, include_in_snowball: true, frequency: "weekly", amount: 90,
+    day_of_week: 5, balance: 914, interest_rate: 0, is_recurring: true });
+  snapshot.transactions = [{
+    id: "posted", date, amount: -86, category: "Debt", note: bill.name, source: "plaid", auto_matched: true,
+    linked_bill_id: bill.id, matched_occurrence_date: date, review_status: "matched", review_resolution: "bill",
+    debt_applied_bill_id: bill.id, debt_applied_amount: 86,
+    review_allocations: [{ type: "bill", targetId: bill.id, occurrenceDate: date, amount: 86, plannedAmount: 90, settlement: "partial" }],
+  }];
+  snapshot.overrides = [{ id: "override", bill_id: bill.id, month: 11, year: 2026, planned_debt_amount: 90,
+    actual_amount: 86, paid_amount: 86, paid_date: date }];
+  const clock = { now: new Date("2026-12-05T12:00:00Z"), timeZone: "America/Chicago" };
+  for (const state of ["partial", "full"] as const) {
+    snapshot.transactions[0].review_allocations![0].settlement = state;
+    const projection = createFinancialProjection(structuredClone(snapshot), clock);
+    const expected = state === "partial" ? 274 : 270;
+    assert.equal(projection.getBillMonthlyTotal(bill, 11, 2026), 86 + expected);
+    assert.equal(projection.getBillEffectiveMonthlyTotal(bill, 11, 2026), 86 + expected);
+    assert.equal(projection.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, expected);
+    assert.equal(projection.getDebtPlanForMonth(0, 2027)?.payments[0].balanceBefore, 914 - expected);
+    assert.equal(projection.getDailyBalances(11, 2026).at(-1)?.balance, 1000 - expected);
+  }
+  snapshot.overrides[0].planned_debt_amount = 110;
+  const withWeeklyExtra = createFinancialProjection(snapshot, clock);
+  assert.equal(withWeeklyExtra.getBillMonthlyTotal(bill, 11, 2026), 436);
+  assert.equal(withWeeklyExtra.getBillEffectiveMonthlyTotal(bill, 11, 2026), 436);
+  assert.equal(withWeeklyExtra.getRemainingDebtPlanForMonth(11, 2026)?.plannedPayment, 350);
+});

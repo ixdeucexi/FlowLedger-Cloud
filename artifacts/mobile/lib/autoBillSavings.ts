@@ -53,7 +53,7 @@ interface SavingsPlan {
   p_allocations: SnowballAllocation[];
 }
 
-const available = (): SavingsPlan => ({
+export const availableBillSaving = (): SavingsPlan => ({
   p_payment_date: null, p_debt_id: null, p_amount: 0, p_existing_id: null,
   p_existing_amount: 0, p_existing_sources: [], p_existing_allocations: [], p_allocations: [],
 });
@@ -99,18 +99,87 @@ export function planAutoBillSaving(input: PlannerInput): SavingsPlan {
   if (!now || !saving.is_actor || saving.status !== "pending" || !positive(saving.amount)
     || !settings.debtPayoffEnabled || settings.paymentMethod !== "snowball"
     || extraPayments.some(ep => ep.sources?.some(source => source.reviewTransactionId === saving.transaction_id))) {
-    return available();
+    return availableBillSaving();
   }
 
   const charge = transactions.find(t => t.id === saving.transaction_id);
   const bill = bills.find(b => b.id === saving.bill_id);
   if (!charge?.auto_matched || charge.source !== "plaid" || charge.pending || charge.deleted_at || charge.removed_at
     || charge.review_status !== "matched" || charge.review_resolution !== "bill" || charge.linked_bill_id !== saving.bill_id
-    || !positive(-charge.amount) || !bill || bill.is_debt) return available();
+    || !positive(-charge.amount) || !bill || bill.is_debt) return availableBillSaving();
+  // Historically automatic rollovers used a two-month window starting at approval.
+  const created = new Date(saving.created_at);
+  if (!Number.isFinite(created.getTime())) return availableBillSaving();
+  const createdDay = dateOnlyToLocalDate(localDateInTimeZone(created, input.timeZone ?? "UTC"));
+  if (!createdDay) return availableBillSaving();
   const payer = transactionForecastAccountRef(charge, forecastAccounts);
-  const samePayer = (ref?: string | null) => ref == null || resolveForecastAccountReference(ref, forecastAccounts) === payer;
-  if (!payer || !samePayer(bill.funding_account_ref)
-    || !forecastAccounts.some(a => a.ref === payer && a.type === "checking")) return available();
+  if (!payer) return availableBillSaving();
+  return findDifferenceRoute(input, bill, payer, saving.amount, now,
+    createdDay.getFullYear() * 12 + createdDay.getMonth() + 1)?.plan ?? availableBillSaving();
+}
+
+export interface PaymentDifference {
+  billId: string;
+  budgeted: number;
+  actual: number;
+  paidDate: string;
+  transactionId?: string;
+}
+
+type PlanInputs = Omit<PlannerInput, "saving">;
+
+/** The occurrence has already been closed. The next action is optional and
+ * must never repeat that write, fund an open installment or reuse a source. */
+export function paymentDifferenceOffer(input: PlanInputs, payment: PaymentDifference, chosenDate?: string) {
+  const { bills, transactions, forecastAccounts, settings, extraPayments } = input;
+  const { billId, transactionId, actual, budgeted, paidDate } = payment;
+  const bill = bills.find(b => b.id === billId);
+  const now = dateOnlyToLocalDate(input.today);
+  const difference = (cents(budgeted) - cents(actual)) / 100;
+  if (!now || !bill || !settings.debtPayoffEnabled || !positive(actual) || !positive(difference)
+    || !dateOnlyToLocalDate(paidDate) || paidDate > input.today) return;
+  const charge = transactionId ? transactions.find(t => t.id === transactionId) : undefined;
+  const allocation = charge?.review_allocations?.[0];
+  if (transactionId && (!charge || charge.pending || charge.deleted_at || charge.removed_at
+    || charge.source !== "plaid" || charge.date !== paidDate || -charge.amount !== actual
+    || (charge.linked_bill_id !== billId && (charge.linked_bill_id != null || charge.match_reason !== "confirmed_bill_match"))
+    || (charge.debt_applied_bill_id != null && charge.debt_applied_bill_id !== billId)
+    || charge.review_status !== "matched" || charge.review_resolution !== "bill"
+    || charge.review_allocations?.length !== 1 || allocation?.type !== "bill"
+    || allocation.targetId !== billId || allocation.settlement !== "full"
+    || allocation.occurrenceDate !== charge.matched_occurrence_date
+    || allocation.amount !== actual || allocation.plannedAmount !== budgeted)) return;
+  if (extraPayments.some(p => p.sources?.some(s => transactionId
+    ? s.reviewTransactionId === transactionId
+    : !s.reviewTransactionId && s.type === "bill_surplus" && s.billId === billId
+      && p.year === Number(paidDate.slice(0, 4)) && p.month === Number(paidDate.slice(5, 7)) - 1))) return;
+  const payer = charge ? transactionForecastAccountRef(charge, forecastAccounts)
+    : resolveForecastAccountReference(bill.funding_account_ref, forecastAccounts);
+  if (!payer && (charge || bill.funding_account_ref)) return;
+  const route = findDifferenceRoute(input, bill, payer, difference, now,
+    now.getFullYear() * 12 + now.getMonth() + 1, chosenDate, true);
+  if (!route) return;
+
+  const { plan, preview } = route;
+  const target = preview.allocations.find(a => a.billId === plan.p_debt_id);
+  if (!target) return;
+  const source: SnowballFundingSource = {
+    type: "bill_surplus", amount: difference, billId, billName: bill.name,
+    ...(transactionId && { reviewTransactionId: transactionId, debtId: target.billId, confirmedDifference: true }),
+    ...(payer && { accountRef: payer }),
+  };
+  return { preview, target: target.billName, sources: [...plan.p_existing_sources, source],
+    existingId: plan.p_existing_id ?? undefined };
+}
+
+function findDifferenceRoute(
+  input: PlanInputs, bill: Bill, payer: string | null, amount: number, now: Date,
+  lastMonth: number, chosenDate?: string, requireFull = false,
+) {
+  const { today, settings, bills, transactions, extraPayments, forecastAccounts } = input;
+  const samePayer = (ref?: string | null) => ref == null || (!!payer && resolveForecastAccountReference(ref, forecastAccounts) === payer);
+  if (!samePayer(bill.funding_account_ref)
+    || (payer && !forecastAccounts.some(a => a.ref === payer && a.type === "checking"))) return;
 
   const posted = matchedOccurrenceAllocations(transactions, "extra_principal", "snowball");
   const unavailable = new Set(posted.keys());
@@ -123,12 +192,6 @@ export function planAutoBillSaving(input: PlannerInput): SavingsPlan {
     const id = row.debt_applied_bill_id ?? row.linked_bill_id;
     if (id && row.amount < 0 && !row.removed_at && !row.deleted_at) unavailable.add(occurrenceKey(id, row.matched_occurrence_date ?? row.date));
   }
-  // Delayed refreshes cannot keep extending the original two-month window.
-  const created = new Date(saving.created_at);
-  if (!Number.isFinite(created.getTime())) return available();
-  const createdDay = dateOnlyToLocalDate(localDateInTimeZone(created, input.timeZone ?? "UTC"));
-  if (!createdDay) return available();
-  const lastMonth = createdDay.getFullYear() * 12 + createdDay.getMonth() + 1;
   const firstMonth = now.getFullYear() * 12 + now.getMonth();
   for (const period of [firstMonth, firstMonth + 1]) {
     if (period > lastMonth) break;
@@ -157,11 +220,12 @@ export function planAutoBillSaving(input: PlannerInput): SavingsPlan {
         && !isDebtPaymentPaused(debt, date) && !unavailable.has(occurrenceKey(id, date));
     };
     const upcoming = dated.filter(a => eligibleDate(a.targetBillId, a.date));
-    const date = prior?.payment_date ?? debts.map(debt => nextPlannedDebtPayment(upcoming, debt.id, today)?.date)
+    if (chosenDate && (prior && prior.payment_date !== chosenDate)) continue;
+    const date = chosenDate ?? prior?.payment_date ?? debts.map(debt => nextPlannedDebtPayment(upcoming, debt.id, today)?.date)
       .find(Boolean);
     if (!date || date < today || !date.startsWith(prefix) || !dateOnlyToLocalDate(date)) continue;
     const before = cents(prior?.amount ?? 0);
-    const preview = input.previewDebtSnowball(month, year, (before + cents(saving.amount)) / 100, 0, date, prior?.id);
+    const preview = input.previewDebtSnowball(month, year, (before + cents(amount)) / 100, 0, date, prior?.id);
     if (preview.paymentDate !== date || !positive(preview.selectedExtra) || cents(preview.selectedExtra) <= before) continue;
 
     // A preview can cascade across several creditors. Only fund the first
@@ -172,7 +236,7 @@ export function planAutoBillSaving(input: PlannerInput): SavingsPlan {
     const target = preview.allocations.find(a => a.payment > (previous.find(old => old.billId === a.billId)?.payment ?? 0));
     if (!target || target.paymentDate !== date || !positive(target.payment) || !positive(target.balanceBefore)
       || !debts.some(d => d.id === target.billId) || !eligibleDate(target.billId, date)
-      || (!prior && !upcoming.some(a => a.date === date && a.targetBillId === target.billId))) continue;
+      || (!chosenDate && !prior && !upcoming.some(a => a.date === date && a.targetBillId === target.billId))) continue;
     const old = previous.find(a => a.billId === target.billId);
     const oldAmount = cents(old?.payment ?? 0);
     const allocation = old ?? target;
@@ -184,17 +248,20 @@ export function planAutoBillSaving(input: PlannerInput): SavingsPlan {
         sum + cents(p.allocations.find(a => a.billId === target.billId)?.payment ?? 0), 0);
     const installment = upcoming.find(a => a.date === date && a.targetBillId === target.billId);
     const currentPrincipal = cents(bills.find(b => b.id === target.billId)!.balance) - committed - cents(installment?.amount ?? 0);
-    const increment = Math.min(cents(saving.amount), cents(preview.selectedExtra) - before,
+    const increment = Math.min(cents(amount), cents(preview.selectedExtra) - before,
       cents(target.payment) - oldAmount, cents(allocation.balanceBefore) - oldAmount, currentPrincipal - oldAmount);
     if (!Number.isSafeInteger(increment) || increment <= 0) continue;
+    if (requireFull && (increment !== cents(amount) || cents(preview.selectedExtra) !== before + increment
+      || preview.allocations.some(a => a.billId !== target.billId
+        && !previous.some(prior => prior.billId === a.billId && cents(prior.payment) === cents(a.payment))))) continue;
     const balanceAfter = cents(allocation.balanceBefore) - oldAmount - increment;
     const updated = { ...allocation, payment: (oldAmount + increment) / 100, balanceAfter: balanceAfter / 100, paidOff: balanceAfter === 0 };
-    return {
+    const planFields: SavingsPlan = {
       p_payment_date: date, p_debt_id: target.billId, p_amount: increment / 100,
       p_existing_id: prior?.id ?? null, p_existing_amount: prior?.amount ?? 0,
       p_existing_sources: prior?.sources ?? [], p_existing_allocations: previous,
       p_allocations: old ? previous.map(a => a === old ? updated : a) : [...previous, updated],
     };
+    return { plan: planFields, preview };
   }
-  return available();
 }

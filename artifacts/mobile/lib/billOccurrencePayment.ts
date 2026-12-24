@@ -73,10 +73,12 @@ export function singlePartialBillMatch(
       allocation.type === "bill" && allocation.targetId === billId && allocation.occurrenceDate === occurrenceDate));
   if (matches.length !== 1) return;
   const [tx] = matches;
-  if (tx.source !== "plaid" || tx.review_resolution !== "bill" || tx.linked_bill_id !== billId
+  if (tx.source !== "plaid" || tx.review_resolution !== "bill" || tx.transfer_group_id
+    || (tx.linked_bill_id !== billId && (tx.linked_bill_id != null || tx.match_reason !== "confirmed_bill_match"))
+    || (tx.debt_applied_bill_id != null && tx.debt_applied_bill_id !== billId)
     || tx.matched_occurrence_date !== occurrenceDate || tx.review_allocations?.length !== 1) return;
   const [allocation] = tx.review_allocations;
-  if (allocation.settlement !== "partial" || tx.amount >= 0 || currency(-tx.amount) !== currency(allocation.amount)
+  if (allocation.settlement !== "partial" || allocation.amount <= 0 || !Number.isFinite(tx.amount) || tx.amount >= 0 || currency(-tx.amount) !== currency(allocation.amount)
     || currency(allocation.plannedAmount) <= currency(allocation.amount)) return;
   return tx;
 }

@@ -79,6 +79,7 @@ export interface MatchedFinancialAllocationIndexes {
   reviewedBillIdsByMonth: Map<string, Set<string>>;
   paidBillAmountByMonth: Map<string, number>;
   reviewedBillOccurrences: Map<string, ReviewedBillOccurrenceSettlement>;
+  closedBillEstimates: Map<string, number>;
   reviewedBillSettlements: Map<string, ReviewedBillMonthSettlement>;
   reviewedBillCashByPostingMonth: Map<string, ReviewedBillPostingMonthCash>;
 }
@@ -257,7 +258,13 @@ export function buildMatchedFinancialAllocationIndexes(
   });
 
   const reviewedBillOccurrences = new Map<string, ReviewedBillOccurrenceSettlement>();
+  // Keep the original estimate separate from the settled amount. A saved
+  // debt plan can include intentional extras above this estimate.
+  const closedBillEstimates = new Map<string, number>();
   reviewedOccurrenceAggregates.forEach((occurrence, key) => {
+    if (occurrence.explicitlyClosed && occurrence.plannedAmount > occurrence.actualAmount + 0.005) {
+      closedBillEstimates.set(key, occurrence.plannedAmount);
+    }
     const requiredAmount = occurrence.explicitlyClosed
       ? occurrence.actualAmount
       : Math.max(occurrence.actualAmount, occurrence.plannedAmount);
@@ -282,6 +289,7 @@ export function buildMatchedFinancialAllocationIndexes(
     reviewedBillIdsByMonth,
     paidBillAmountByMonth,
     reviewedBillOccurrences,
+    closedBillEstimates,
     reviewedBillSettlements,
     reviewedBillCashByPostingMonth,
   };

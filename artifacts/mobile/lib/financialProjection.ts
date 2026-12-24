@@ -104,6 +104,13 @@ export function billBaseAmountForMonth(
   return Math.max(0, customAmount);
 }
 
+// A lower full payment replaces the estimate for that occurrence. Any
+// independently planned debt extra above the estimate is still scheduled.
+function closedOccurrenceAmount(actual: number, estimate: number, savedPlan?: number): number {
+  const extra = Math.max(0, Math.round((savedPlan ?? 0) * 100) - Math.round(estimate * 100));
+  return (Math.round(actual * 100) + extra) / 100;
+}
+
 export function toAccountSnapshot(account: Account): AccountSnapshot {
   return {
     id: account.id,
@@ -380,13 +387,40 @@ export function createFinancialProjection(
 
   const getBillOccurrenceAmount = (bill: Bill, occurrenceDate: string): number => {
     const cleanDate = occurrenceDate.slice(0, 10);
+    const key = occurrenceKey(bill.id, cleanDate);
+    const reviewed = reviewedBillOccurrences.get(key);
+    const month = Number(cleanDate.slice(5, 7)) - 1;
+    const year = Number(cleanDate.slice(0, 4));
+    const estimate = matchedAllocationIndexes.closedBillEstimates.get(key);
+    if (reviewed && estimate !== undefined) {
+      if (!bill.is_debt) return reviewed.actualAmount;
+      const override = getOverride(bill.id, month, year);
+      const savedPlan = exactDebtPlanTotal({
+        plannedDebtAmount: override?.planned_debt_amount,
+        customAmount: override?.custom_amount,
+        occurrenceCount: 1,
+      });
+      return closedOccurrenceAmount(reviewed.actualAmount, estimate, savedPlan);
+    }
     const exception = movesForBill(bill)
       .filter(move => !move.is_skipped
         && (move.from_date === cleanDate || move.to_date === cleanDate))
       .sort((left, right) => String(right.updated_at ?? right.created_at).localeCompare(String(left.updated_at ?? left.created_at)))[0];
-    return exception?.custom_amount !== undefined
-      ? Math.max(0, exception.custom_amount)
-      : getAmount(bill, Number(cleanDate.slice(5, 7)) - 1, Number(cleanDate.slice(0, 4)));
+    if (exception?.custom_amount === undefined) return getAmount(bill, month, year);
+
+    // An earlier date-specific estimate must not reopen a confirmed manual
+    // payment. A partial payment leaves actual_amount unset. Keep the
+    // original edit intact so Unpay can restore the estimate.
+    const override = getOverride(bill.id, month, year);
+    if (!bill.is_debt && bill.frequency !== "weekly" && bill.frequency !== "biweekly"
+      && override?.paid_date === cleanDate && override.actual_amount !== undefined
+      && override.paid_amount === override.actual_amount
+      && billBaseAmountForMonth(bill, override) === override.actual_amount
+      && !reviewed
+      && getBillOccurrencesInMonth(bill, month, year).length === 1) {
+      return override.actual_amount;
+    }
+    return Math.max(0, exception.custom_amount);
   };
 
   const getBillMonthlyTotal = (
@@ -408,6 +442,11 @@ export function createFinancialProjection(
     year: number,
   ): number => {
     const override = overridesByBillMonth.get(`${bill.id}:${year}-${month}`);
+    const prefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+    if (matchedAllocationIndexes.reviewedBillIdsByMonth.get(prefix)?.has(bill.id)) {
+      // An override can record only the posted portion of a reviewed bill.
+      return getBillMonthlyTotal(bill, month, year);
+    }
     return override?.actual_amount !== undefined
       ? Math.max(0, override.actual_amount)
       : getBillMonthlyTotal(bill, month, year);
@@ -622,13 +661,28 @@ export function createFinancialProjection(
           const override = overridesByBillMonth.get(
             `${bill.id}:${cursorYear}-${cursorMonth}`,
           );
-          const exactPlannedAmount = exactDebtPlanTotal({
+          let exactPlannedAmount = exactDebtPlanTotal({
             plannedDebtAmount: override?.planned_debt_amount,
             customAmount: override?.custom_amount,
             occurrenceCount,
           });
-          if (exactPlannedAmount !== undefined) exactPlanDebtIds.add(bill.id);
           const settlement = monthSettlements.get(bill.id);
+          if (exactPlannedAmount !== undefined) {
+            exactPlanDebtIds.add(bill.id);
+            // Closing below the estimate releases that difference. Otherwise
+            // a saved $90 plan and $86 settlement manufacture a $4 extra.
+            // Keep other installments and any separately planned extra intact.
+            const perDate = occurrenceCount ? exactPlannedAmount / occurrenceCount : 0;
+            for (const occurrence of settlement?.occurrences ?? []) {
+              const estimate = matchedAllocationIndexes.closedBillEstimates.get(
+                occurrenceKey(bill.id, occurrence.occurrenceDate),
+              );
+              if (estimate === undefined) continue;
+              const confirmed = closedOccurrenceAmount(occurrence.paidAmount, estimate, perDate);
+              const released = Math.max(0, perDate - confirmed);
+              exactPlannedAmount = Math.round((exactPlannedAmount - released) * 100) / 100;
+            }
+          }
           const requiredObligation =
             settlement?.configuredObligation ?? currentRequiredAmount;
           const payment = debtPlanPaymentBreakdown(

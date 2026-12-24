@@ -159,7 +159,7 @@ import { canonicalConnectedAccounts, isInferredPendingBankHold, pendingPlaidActi
 import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 
 import { type PendingPlanMatch } from "@/lib/pendingPlanMatches";
-import { canReleaseBillSaving, planAutoBillSaving, type AutoBillSaving } from "@/lib/autoBillSavings";
+import { canReleaseBillSaving, availableBillSaving, type AutoBillSaving } from "@/lib/autoBillSavings";
 import { confirmedApprovalIds } from "@/lib/autoApprovalReceipts";
 import { autoPendingApprovals } from "@/lib/autoPendingApproval";
 import { livePendingMatches, matchingPostedIds, submitPendingApprovals } from "@/lib/autoApprovalRunner";
@@ -407,7 +407,7 @@ interface BudgetContextType {
   getAmount: (bill: Bill, month: number, year: number) => number;
   getPaidAmount: (billId: string, month: number, year: number) => number;
   setPaidAmount: (billId: string, month: number, year: number, amount: number, paidDate?: string) => Promise<void>;
-  closeMatchedBillPayment: (billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number) => Promise<void>;
+  closeMatchedBillPayment: (billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number, expectedTransactionId?: string) => Promise<void>;
   setCustomAmount: (billId: string, month: number, year: number, amount: number | undefined) => Promise<void>;
   setPlannedDebtAmount: (billId: string, month: number, year: number, amount: number | undefined) => Promise<void>;
   getCustomDueDay: (billId: string, month: number, year: number) => number | undefined;
@@ -435,7 +435,7 @@ interface BudgetContextType {
   applyDebtSnowballPayment: (preview: SnowballProjectionResult, sources?: SnowballFundingSource[], existingPaymentId?: string) => Promise<void>;
   saveExtraPayment: (month: number, year: number, amount: number, allocations: SnowballAllocation[], paymentDate?: string, sources?: SnowballFundingSource[]) => Promise<void>;
   removeDebtSnowballPayment: (month: number, year: number) => Promise<void>;
-  finalizeBillPayment: (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount?: boolean) => Promise<{ budgeted: number; actual: number; surplus: number }>;
+  finalizeBillPayment: (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount?: boolean, retry?: "dialog") => Promise<{ budgeted: number; actual: number; surplus: number }>;
   getExtraPayment: (month: number, year: number) => ExtraPayment | undefined;
   deleteExtraPayment: (id: string) => Promise<void>;
 
@@ -1709,13 +1709,13 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     return next;
   }, [clearScopedFinancialData, refreshHouseholdDetails, replaceActiveHouseholdScope]);
 
-  const markSaveStarted = useCallback((intent?: CategorySaveIntent) => {
+  const markSaveStarted = useCallback((intent?: CategorySaveIntent, dialog = false) => {
     const operationId = ++saveOperationSequenceRef.current;
     activeSaveOperationsRef.current.add(operationId);
     saveGenerationByOperationRef.current.set(operationId, saveLifecycleGenerationRef.current);
     if (intent) saveIntentByOperationRef.current.set(operationId, intent);
     const matchingFailure = intent ? [...failedSaveOperationsRef.current.entries()].find(([, failure]) => failure.intent?.key === intent.key)?.[0] : undefined;
-    const retryParent = intent ? matchingFailure ?? null : retryingSaveFailureRef.current;
+    const retryParent = dialog ? null : intent ? matchingFailure ?? null : retryingSaveFailureRef.current;
     if (retryParent !== null) {
       retryParentByOperationRef.current.set(operationId, retryParent);
       if (retryingSaveFailureRef.current === retryParent) retryingSaveFailureRef.current = null;
@@ -1728,7 +1728,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     return operationId;
   }, []);
 
-  const markSaveCompleted = useCallback((operationId?: number) => {
+  const markSaveCompleted = useCallback((operationId?: number, failedInDialog = false) => {
     const intent = operationId === undefined ? undefined : saveIntentByOperationRef.current.get(operationId);
     const staleIntent = !!intent && saveIntentTokensRef.current.get(intent.key) !== intent;
     const operationGeneration = operationId === undefined
@@ -1771,6 +1771,10 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     }
     if (activeSaveOperationsRef.current.size > 0) {
       setSaveStatus("saving");
+      return;
+    }
+    if (failedInDialog) {
+      setSaveStatus("idle");
       return;
     }
     retrySaveRef.current = null;
@@ -1835,7 +1839,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
 
   const runTrackedFinancialMutation = useCallback(<T,>(
     operation: () => Promise<T>,
-    retry: () => Promise<unknown>,
+    retry: (() => Promise<unknown>) | "dialog",
     intent?: CategorySaveIntent,
   ) => {
     if (intent) saveIntentTokensRef.current.set(intent.key, intent);
@@ -1868,12 +1872,16 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const guardedRetry = async () => {
       assertFinancialMutationScope(operationScope, currentScope());
       if (intent && saveIntentTokensRef.current.get(intent.key) !== intent) return;
-      await retry();
+      if (retry !== "dialog") await retry();
     };
+    // Payment dialogs own their retry. Keeping a second Retry action after
+    // "Keep partial" could close the payment without asking again.
     return runRecoverableFinancialMutation(guardedOperation, guardedRetry, {
-      onStarted: () => { operationId = markSaveStarted(intent); },
+      onStarted: () => { operationId = markSaveStarted(intent, retry === "dialog"); },
       onCompleted: () => markSaveCompleted(operationId),
-      onFailed: (error, nextRetry) => markSaveFailed(error, nextRetry, operationId),
+      onFailed: (error, nextRetry) => retry === "dialog"
+        ? markSaveCompleted(operationId, true)
+        : markSaveFailed(error, nextRetry, operationId),
     });
   }, [clearScopedFinancialData, markSaveCompleted, markSaveFailed, markSaveStarted]);
 
@@ -4103,7 +4111,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   // ─── Overrides ────────────────────────────────────────────────────────────────
 
   const upsertOverride = useCallback(
-    async (billId: string, month: number, year: number, patch: MonthlyOverridePatch) => {
+    async (billId: string, month: number, year: number, patch: MonthlyOverridePatch, retry?: "dialog") => {
       if (!user) return;
       assertCanEditHousehold("update a monthly bill");
       const intent = createMonthlyOverrideWriteIntent(billId, month, year, patch);
@@ -4118,7 +4126,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           eventType: "performance", operation: "amount_save", platform: diagnosticPlatform(),
           durationMs: Date.now() - saveStarted,
         }).catch(() => undefined);
-      }, persist);
+      }, retry ?? persist);
       await persist();
     },
     [
@@ -4656,7 +4664,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     });
   }, [user, extraPayments, applyDebtSnowballPayment, demoMode]);
 
-  const finalizeBillPayment = useCallback(async (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount = false) => {
+  const finalizeBillPayment = useCallback(async (billId: string, month: number, year: number, actualAmount: number, paidDate: string, adjustPlannedAmount = false, retry?: "dialog") => {
     assertCanEditHousehold("finalize a bill payment");
     const bill = bills.find(b => b.id === billId);
     if (!bill) throw new Error("Bill not found");
@@ -4674,7 +4682,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
         && getBillOccurrencesInMonth(bill, month, year).length === 1
         ? { custom_amount: Math.abs(actual - bill.amount) < 0.005 ? undefined : actual } : {}),
       ...(requiredDebtAmount !== undefined ? { required_debt_amount: requiredDebtAmount } : {}),
-    });
+    }, retry);
     return { budgeted, actual, surplus: Math.max(0, budgeted - actual) };
   }, [bills, getBillMonthlyTotal, getBillOccurrencesInMonth, getDebtMonthSettlements, upsertOverride, assertCanEditHousehold]);
 
@@ -5942,7 +5950,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
   }, [user, transactions, bills, reconcileTransaction, assertCanEditHousehold]);
 
   const closeMatchedBillPayment = useCallback(async (
-    billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number,
+    billId: string, occurrenceDate: string, expectedAmount: number, expectedPlanned: number, expectedTransactionId?: string,
   ) => {
     assertCanEditHousehold("close a matched bill");
     const bill = bills.find(item => item.id === billId);
@@ -5950,12 +5958,13 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     const allocation = tx?.review_allocations?.[0];
     const [year, monthNumber] = occurrenceDate.split("-").map(Number);
     const month = monthNumber - 1;
-    if (!user || !bill || bill.is_debt || !tx || !allocation
+    if (!user || !bill || !tx || !allocation || (expectedTransactionId && tx.id !== expectedTransactionId)
       || allocation.amount !== expectedAmount || allocation.plannedAmount !== expectedPlanned) {
       throw new Error("This payment changed. Review the match in Activity before marking it paid.");
     }
     if (demoMode) {
-      await finalizeBillPayment(billId, month, year, expectedAmount, occurrenceDate, true);
+      // A matched debt has already reduced principal. Only close its dated allocation.
+      if (!bill.is_debt) await finalizeBillPayment(billId, month, year, expectedAmount, tx.date, true);
       setTransactions(previous => previous.map(item => item.id === tx.id
         ? { ...item, review_allocations: [{ ...allocation, settlement: "full" }] } : item));
       return;
@@ -5971,7 +5980,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     // Serialize with both kinds of edits. The server validates the original
     // match and commits its settlement and the override in one transaction.
     const key = `${billId}:${year}-${month}`;
-    const persist = (): Promise<void> => runTrackedFinancialMutation(() =>
+    await runTrackedFinancialMutation(() =>
       enqueueMutationByKey(transactionWriteQueuesRef.current, tx.id, () =>
         enqueueMutationByKey(monthlyOverrideWriteQueuesRef.current, key, async () => {
           checkScope();
@@ -5984,7 +5993,13 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           const saved = data?.transaction;
           const row = data?.override;
           if (!saved || saved.id !== tx.id || saved.household_id !== scope?.householdId || saved.budget_id !== scope?.budgetId
-            || saved.review_allocations?.[0]?.settlement !== "full" || saved.review_allocations[0].targetId !== billId
+            || saved.review_status !== "matched" || saved.review_resolution !== "bill"
+            || saved.date !== tx.date || saved.review_allocations?.length !== 1
+            || saved.review_allocations[0].type !== "bill" || Number(saved.review_allocations[0].amount) !== expectedAmount
+            || Number(saved.review_allocations[0].plannedAmount) !== expectedPlanned
+            || (saved.debt_applied_bill_id ?? null) !== (tx.debt_applied_bill_id ?? null)
+            || Number(saved.debt_applied_amount ?? 0) !== (tx.debt_applied_amount ?? 0)
+            || saved.review_allocations[0].settlement !== "full" || saved.review_allocations[0].targetId !== billId
             || saved.review_allocations[0].occurrenceDate !== occurrenceDate || Number(saved.amount) !== tx.amount
             || !row || row.bill_id !== billId || row.month !== month || row.year !== year
             || row.household_id !== scope?.householdId || row.budget_id !== scope?.budgetId) {
@@ -5997,8 +6012,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
           setOverrides(overridesRef.current);
           const updatedTx = normalizeTransactionRow(saved);
           setTransactions(previous => previous.map(item => item.id === tx.id ? updatedTx : item));
-        })), persist);
-    await persist();
+        })), "dialog");
   }, [assertCanEditHousehold, bills, demoMode, finalizeBillPayment, runTrackedFinancialMutation, transactions, user]);
 
   const unmatchTransactionFromBill = useCallback(async (transactionId: string) => {
@@ -6676,11 +6690,9 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     if (!saving) return;
     autoApprovalInFlight.current.add(generation);
     void (async () => {
-      const plan = planAutoBillSaving({
-        saving, today: localDateInTimeZone(new Date(), householdTimeZone), timeZone: householdTimeZone, pendingPlanMatches,
-        settings, bills, transactions, extraPayments, forecastAccounts,
-        getRemainingDebtPlanForMonth, previewDebtSnowball,
-      });
+      // Only pre-upgrade records can be pending here. Do not commit any of
+      // that money to debt without a choice. New underpayments remain partial.
+      const plan = availableBillSaving();
       const { data, error } = await supabase.rpc("plan_auto_bill_savings", {
         p_transaction_id: saving.transaction_id, p_household_id: householdId, p_budget_id: budgetId, ...plan,
       });
@@ -6698,8 +6710,7 @@ export function BudgetProvider({ children }: { children: React.ReactNode }) {
     }).finally(() => reloadAfterSavings(generation));
   }, [userId, activeHousehold, demoMode, canEditHousehold, startupCoreReady, loadError, saveError, saveStatus,
     accountForecastReady, accountForecastError, plannedTransfersReady, plannedTransfersError, savingsRead,
-    autoBillSavings, settings, bills, transactions, pendingPlanMatches, extraPayments, forecastAccounts, householdTimeZone,
-    getRemainingDebtPlanForMonth, previewDebtSnowball, reloadAfterSavings]);
+    autoBillSavings, reloadAfterSavings]);
 
   const canMakeBillSavingsAvailable = useCallback((transactionId: string) => {
     const saving = autoBillSavings.find(row => row.transaction_id === transactionId);

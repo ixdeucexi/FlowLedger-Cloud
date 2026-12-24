@@ -1,7 +1,9 @@
 import { compactDateOnly, dateOnlyToLocalDate } from "./dateLabels";
 import type { AutoBillSaving } from "./autoBillSavings";
+import { singlePartialBillMatch } from "./billOccurrencePayment";
 import type { Bill, Goal, Transaction } from "./financialProjectionTypes";
 import { billSavingsNotice, type InAppNotification } from "./notificationCenter";
+import { occurrenceKey } from "./reviewCenter";
 
 export interface AutoApprovalReceipt {
   transaction: Transaction;
@@ -10,6 +12,7 @@ export interface AutoApprovalReceipt {
   kind: "Bill" | "Debt" | "Bucket" | "Manual entry";
   money: string;
   date: string;
+  remaining?: number;
   savingText?: string;
   notice: InAppNotification;
 }
@@ -42,6 +45,31 @@ export function confirmedApprovalIds(
   return transactions.filter(tx => attempted.has(tx.id) && confirmedFor(tx, scope)).map(tx => tx.id);
 }
 
+// A decision stays pinned to the same transaction through settlement and the
+// follow-up choice, even when fresh approvals arrive or its receipt changes.
+export function nextApprovalBatch(receipts: readonly AutoApprovalReceipt[], canEditHousehold: boolean) {
+  const partial = canEditHousehold && receipts.find(row => row.remaining !== undefined);
+  return partial
+    ? { decision: true, ids: new Set([partial.transaction.id]) }
+    : { decision: false, ids: new Set(receipts.map(row => row.transaction.id)) };
+}
+
+// Build only when an underpayment exists. Multiple partials in a batch should
+// not each scan the entire account history. Include other members' payments.
+function indexBillAllocations(transactions: readonly Transaction[]) {
+  const matches = new Map<string, Transaction[]>();
+  for (const tx of transactions) {
+    for (const part of tx.review_allocations ?? []) {
+      if (part.type !== "bill" || !part.targetId || !part.occurrenceDate) continue;
+      const key = occurrenceKey(part.targetId, part.occurrenceDate);
+      const group = matches.get(key);
+      if (group) group.push(tx);
+      else matches.set(key, [tx]);
+    }
+  }
+  return matches;
+}
+
 export function buildAutoApprovalReceipts(
   scope: Scope, transactions: readonly Transaction[],
   bills: readonly Pick<Bill, "id" | "name" | "is_debt">[],
@@ -55,6 +83,7 @@ export function buildAutoApprovalReceipts(
     && s.budget_id === scope.budgetId).map(s => [s.transaction_id, s]));
   const billById = new Map(bills.map(b => [b.id, b]));
   const goalById = new Map(goals.map(g => [g.id, g]));
+  let billMatches: ReturnType<typeof indexBillAllocations> | undefined;
   for (const transaction of transactions) {
     if (!confirmedFor(transaction, scope) || seen.has(transaction.id)) continue;
     const at = new Date(transaction.reviewed_at!);
@@ -74,6 +103,23 @@ export function buildAutoApprovalReceipts(
     const date = compactDateOnly(transaction.date) + ", " + transaction.date.slice(0, 4);
     const saving = saved.get(transaction.id);
     const details = saving && isBill && saving.bill_id === targetId ? billSavingsNotice(saving, transaction) : null;
+    let remaining: number | undefined;
+    if (!saving && bill && allocation?.settlement === "partial" && allocation.occurrenceDate
+      && dateOnlyToLocalDate(allocation.occurrenceDate) && allocation.plannedAmount
+      && Number.isFinite(allocation.plannedAmount) && allocation.amount === -transaction.amount) {
+      billMatches ??= indexBillAllocations(transactions);
+      const group = billMatches.get(occurrenceKey(bill.id, allocation.occurrenceDate)) ?? [];
+      const planned = Math.round(allocation.plannedAmount * 100);
+      const paid = Math.round(allocation.amount * 100);
+      if (Number.isSafeInteger(planned) && planned / 100 === allocation.plannedAmount
+        && paid > 0 && paid / 100 === allocation.amount && planned > paid
+        && singlePartialBillMatch(group, bill.id, allocation.occurrenceDate) === transaction) {
+        remaining = (planned - paid) / 100;
+      }
+    }
+    const savingText = remaining !== undefined
+      ? `$${remaining.toFixed(2)} remains due. If this was the full payment, mark it paid in Activity.`
+      : details?.body;
     const destination = target === kind ? kind : kind + " · " + target;
     const notice: InAppNotification = {
       // Keep the same read/dismiss state as a savings notice even if its
@@ -82,15 +128,15 @@ export function buildAutoApprovalReceipts(
       type: details ? "bill_savings" : "auto_approval",
       title: details?.title ?? ("Auto-approved · " + merchant),
       body: (details ? "Auto-approved · " : "") + money + " · " + date + "\n" + destination
-        + (details ? "\n" + details.body : ""),
+        + (savingText ? "\n" + savingText : ""),
       timestamp: at.toISOString(),
       route: "/(tabs)/transactions",
       params: { activityId: transaction.id, activityDate: transaction.date },
-      tone: "safe",
+      tone: remaining !== undefined ? "watch" : "safe",
       rolloverTransactionId: details?.rolloverTransactionId,
     };
     seen.add(transaction.id);
-    receipts.push({ transaction, merchant, target, kind, money, date, notice, savingText: details?.body });
+    receipts.push({ transaction, merchant, target, kind, money, date, notice, remaining, savingText });
   }
   return receipts.sort((a, b) => b.notice.timestamp.localeCompare(a.notice.timestamp));
 }

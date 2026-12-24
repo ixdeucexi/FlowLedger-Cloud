@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildForecastAccountCatalog } from "./accountForecasts";
-import { canReleaseBillSaving, planAutoBillSaving, type AutoBillSaving } from "./autoBillSavings";
+import { canReleaseBillSaving, paymentDifferenceOffer, planAutoBillSaving, type AutoBillSaving } from "./autoBillSavings";
+import { billSavingsReserves, savedForLaterPayments } from "./billSavingsReserves";
 import { previewCanonicalDebtSnowball } from "./debtSnowballPreview";
 import { createFinancialProjection } from "./financialProjection";
 import type { Bill, ExtraPayment, FinancialProjectionSnapshot, Transaction } from "./financialProjectionTypes";
@@ -191,4 +192,54 @@ test("the forecast safety calculation gets no duplicate credit and can limit the
   assert.equal(result.p_amount, 4.97);
   assert.equal(result.p_allocations[0].payment, 4.97);
   assert.equal(result.p_payment_date, "2026-12-29");
+});
+
+test("an explicit full payment offers only the actual difference, from the refreshed forecast", () => {
+  const card = { ...insurance, name: "Discover", is_debt: true, balance: 914, amount: 90 };
+  const payment = { transactionId: charge.id, paidDate: today, billId: card.id, actual: 86, budgeted: 90 };
+  const allocation = { ...charge.review_allocations![0], amount: 86, plannedAmount: 90 };
+  const posted = { ...charge, amount: -86, debt_applied_bill_id: card.id, debt_applied_amount: 86, review_allocations: [allocation] };
+  const input = fixture({ bills: [card, debt], transactions: [posted] });
+  const preview = input.previewDebtSnowball;
+  input.previewDebtSnowball = (...args) => {
+    assert.equal(args[3], 0, "no second credit for the closed installment");
+    return preview(...args);
+  };
+  const offer = paymentDifferenceOffer(input, payment);
+  assert.equal(offer?.preview.selectedExtra, 4);
+  assert.equal(offer?.target, debt.name);
+  assert.equal(offer?.preview.paymentDate, "2026-12-29");
+  assert.equal(offer?.sources[0].reviewTransactionId, charge.id);
+  assert.equal(offer?.sources[0].amount, 4);
+  assert.equal(input.extraPayments.length, 0);
+  assert.equal(card.balance, 914);
+  assert.equal(paymentDifferenceOffer(input, payment, "2026-12-28")?.preview.paymentDate, "2026-12-28");
+  for (const date of ["2026-12-20", "2027-02-01", "bad-date"]) assert.equal(paymentDifferenceOffer(input, payment, date), undefined);
+  for (const patch of [
+    { pending: true }, { removed_at: today }, { amount: -87 },
+    { review_allocations: [{ ...allocation, settlement: "partial" as const }] },
+    { review_allocations: [allocation, allocation] },
+  ]) assert.equal(paymentDifferenceOffer({ ...input, transactions: [{ ...posted, ...patch }] }, payment), undefined);
+  assert.equal(paymentDifferenceOffer(input, { ...payment, budgeted: 95 }), undefined);
+  assert.equal(paymentDifferenceOffer(input, { ...payment, actual: 90 }), undefined);
+  assert.equal(paymentDifferenceOffer({ ...input, forecastAccounts: [] }, payment), undefined);
+  const existing: ExtraPayment = { id: "saved", month: 11, year: 2026, amount: 4,
+    payment_date: offer!.preview.paymentDate, sources: offer!.sources, allocations: offer!.preview.allocations };
+  assert.equal(paymentDifferenceOffer({ ...input, extraPayments: [existing] }, payment), undefined);
+  existing.sources = existing.sources!.map(s => ({ ...s, pendingBalanceApply: true }));
+  const reserves = billSavingsReserves([existing, existing]);
+  assert.equal(savedForLaterPayments(reserves, "2026-12-28"), 4);
+  assert.equal(savedForLaterPayments(reserves, "2026-12-29"), 0);
+});
+
+test("an optional extra requires a safe account and may use next month's scheduled payment", () => {
+  const payment = { transactionId: charge.id, paidDate: today, billId: insurance.id, actual: 275.56, budgeted: 300 };
+  const input = fixture({ bills: [insurance, { ...debt, start_date: "2027-01-01" }] });
+  assert.equal(paymentDifferenceOffer(input, payment)?.preview.paymentDate, "2027-01-29");
+  for (const candidate of [
+    fixture({ settings: { ...input.settings, safety_floor: 5001 } }),
+    fixture({ settings: { ...input.settings, debtPayoffEnabled: false } }),
+    fixture({ bills: [insurance, { ...debt, funding_account_ref: "bank:other" }] }),
+    fixture({ bills: [insurance, { ...debt, start_date: "2027-02-01" }] }),
+  ]) assert.equal(paymentDifferenceOffer(candidate, payment), undefined);
 });

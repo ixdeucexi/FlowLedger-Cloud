@@ -153,3 +153,26 @@ test("catalog reconciliation retires an old add failure without canceling that s
   assert.equal(remainedCurrent, true);
   assert.equal(h.state.status, "saved");
 });
+
+test("a failed payment confirmation retries only inside its dialog and preserves other failures", async () => {
+  for (const unrelated of [true, false]) {
+    const h = recoveryHarness();
+    if (unrelated) await failCategory(h, h.intent());
+    const original = h.bindings.retrySaveRef.current;
+    const originalError = h.state.error;
+    let attempts = 0;
+    const confirm = () => h.actions.runTrackedFinancialMutation(async () => {
+      if (++attempts === 1) throw Error("Check this payment");
+    }, "dialog");
+    await assert.rejects(confirm(), /Check this payment/);
+    assert.equal(h.bindings.activeSaveOperationsRef.current.size, 0);
+    assert.equal(h.state.status, unrelated ? "failed" : "idle");
+    assert.equal(h.bindings.retrySaveRef.current, original);
+    assert.equal(h.bindings.failedSaveOperationsRef.current.size, Number(unrelated));
+    await confirm();
+    assert.equal(attempts, 2);
+    assert.equal(h.state.status, unrelated ? "failed" : "saved");
+    assert.equal(h.state.error, originalError);
+    assert.equal(h.bindings.retrySaveRef.current, original);
+  }
+});

@@ -35,7 +35,7 @@ import {
   AddBillModal,
   type AddBillInitialValues,
 } from "@/components/AddBillModal";
-import { BillSurplusModal } from "@/components/BillSurplusModal";
+import { MatchedPaymentDecision } from "@/components/MatchedPaymentDecision";
 import {
   DebtPaymentAppliedModal,
   type DebtPaymentAppliedDetail,
@@ -47,7 +47,7 @@ import { CommandPlusButton } from "@/components/CommandPlusButton";
 import { DashboardSummaryCard } from "@/components/DashboardSummaryCard";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
 import { EmptyState } from "@/components/EmptyState";
-import { FullPaymentPromptModal } from "@/components/FullPaymentPromptModal";
+import { singlePartialBillMatch } from "@/lib/billOccurrencePayment";
 import { GoalModal } from "@/components/GoalModal";
 import { PremiumBackdrop } from "@/components/PremiumBackdrop";
 import { PlanViewSelector } from "@/components/PlanViewSelector";
@@ -70,7 +70,6 @@ import { useColors } from "@/hooks/useColors";
 import { useLocalDay } from "@/hooks/useLocalDay";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
 import { useDesktopExperience } from "@/hooks/useDesktopExperience";
-import { nextPlannedDebtPayment, snowballTargetDebtId } from "@/lib/billSurplusRouting";
 import { isBillEligibleForUpcomingPlan } from "@/lib/billEligibility";
 import { connectedCheckingObservedAnchor } from "@/lib/accounts";
 import { adjacentBillMatchCandidates } from "@/lib/billMatchCandidates";
@@ -80,7 +79,7 @@ import {
   DESKTOP_MODAL_OVERLAY,
   DESKTOP_MODAL_REGULAR,
 } from "@/lib/desktopModal";
-import { debtPaymentStatusLabel, formatForecastDateLabel, lowestForecastDate } from "@/lib/forecastDisplay";
+import { debtPaymentStatusLabel } from "@/lib/forecastDisplay";
 import {
   canMatchExpenseToBill,
   confirmedBillMatchId,
@@ -96,7 +95,6 @@ import {
   activityAmountOutsidePlannedBill,
   summarizeActivityMonth,
 } from "@/lib/monthlySummary";
-import { isValidDateInMonth } from "@/lib/schedule";
 import { selectDepositoryTransactions } from "@/lib/ledgerEngine";
 import type { SnowballProjectionResult } from "@/lib/snowball";
 import {
@@ -168,16 +166,6 @@ type TypeFilter = "all" | "expense" | "income";
 type SourceFilter = "all" | ActivitySource;
 type SortOrder = "asc" | "desc";
 const MODAL_HANDOFF_DELAY_MS = 350;
-type MatchedPaymentPrompt = {
-  transaction: Transaction;
-  bill: Bill;
-  budgeted: number;
-  actual: number;
-  occurrenceDate: string;
-  month: number;
-  year: number;
-};
-
 interface ActivityItem {
   id: string;
   date: string;
@@ -457,9 +445,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     getBillOccurrenceAmount,
     getOverride,
     getBillEffectiveMonthlyTotal,
-    getDailyBalances,
     getPaidAmount,
-    closeMatchedBillPayment,
     getRemainingDebtPlanForMonth,
     matchTransactionToBill,
     unmatchTransactionFromBill,
@@ -471,7 +457,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     reconcileTransaction,
     undoTransactionReconciliation,
     removeReviewSurplusFunding,
-    getExtraPayment,
     previewDebtSnowball,
     applyDebtSnowballPayment,
     removeDebtSnowballPayment,
@@ -667,18 +652,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const [pendingTransactionSource, setPendingTransactionSource] =
     useState<PendingBankTransaction | null>(null);
   const [savingMatch, setSavingMatch] = useState(false);
-  const [fullPaymentPrompt, setFullPaymentPrompt] =
-    useState<MatchedPaymentPrompt | null>(null);
-  const [queuedFullPaymentPrompt, setQueuedFullPaymentPrompt] =
-    useState<MatchedPaymentPrompt | null>(null);
-  const [surplusPrompt, setSurplusPrompt] =
-    useState<MatchedPaymentPrompt | null>(null);
-  const [queuedSurplusPrompt, setQueuedSurplusPrompt] =
-    useState<MatchedPaymentPrompt | null>(null);
-  const [surplusPaymentDate, setSurplusPaymentDate] = useState(todayIsoDate());
-  const [surplusRouteMode, setSurplusRouteMode] = useState<"next" | "date">(
-    "next",
-  );
+  const [fullPaymentPrompt, setFullPaymentPrompt] = useState<string | null>(null);
+  const [queuedFullPaymentPrompt, setQueuedFullPaymentPrompt] = useState<string | null>(null);
   const [editExtraPayment, setEditExtraPayment] = useState<ExtraPayment | null>(
     null,
   );
@@ -705,13 +680,14 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const handledExtraPaymentRouteRef = useRef("");
   const handledPendingRouteRef = useRef("");
   const handledActivityRouteRef = useRef("");
-  const fullPaymentConfirmingRef = useRef("");
   useEffect(() => {
     setAccountFilter(null);
     setMatchTx(null);
     setPendingMatchTx(null);
     setPendingTransactionSource(null);
     setPostedBucketDraft(null);
+    setFullPaymentPrompt(null);
+    setQueuedFullPaymentPrompt(null);
     setDetailItem(null);
     setEditTx(null);
     setEditModalVisible(false);
@@ -746,15 +722,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     }, MODAL_HANDOFF_DELAY_MS);
     return () => clearTimeout(timer);
   }, [fullPaymentPrompt, matchTx, queuedFullPaymentPrompt]);
-
-  useEffect(() => {
-    if (fullPaymentPrompt || surplusPrompt || !queuedSurplusPrompt) return;
-    const timer = setTimeout(() => {
-      setSurplusPrompt(queuedSurplusPrompt);
-      setQueuedSurplusPrompt(null);
-    }, MODAL_HANDOFF_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [fullPaymentPrompt, queuedSurplusPrompt, surplusPrompt]);
 
   useEffect(() => {
     if (!pendingTransactionSource || pendingMatchTx || editModalVisible) return;
@@ -1968,6 +1935,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const matchedBillForModal = matchedBillIdForModal
     ? bills.find((bill) => bill.id === matchedBillIdForModal)
     : undefined;
+  const partialDate = matchTx?.matched_occurrence_date;
+  const canFinishMatch = !!(matchTx && matchedBillForModal && partialDate && canEditHousehold
+    && singlePartialBillMatch(transactions, matchedBillForModal.id, partialDate)?.id === matchTx.id);
   const matchedManualAllocation =
     matchTx?.review_resolution === "manual"
       ? matchTx.review_allocations?.find(
@@ -2013,86 +1983,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     };
   }, [categories, unplannedChargeTx, resolveTransactionAccountRef]);
 
-  const surplusSnowballOffer = useMemo(() => {
-    if (!surplusPrompt || !settings.debtPayoffEnabled) return null;
-    const surplus = Math.max(0, surplusPrompt.budgeted - surplusPrompt.actual);
-    const existing = getExtraPayment(surplusPrompt.month, surplusPrompt.year);
-    const previousSource =
-      existing?.sources?.find(
-        (source) =>
-          source.type === "bill_surplus" &&
-          source.billId === surplusPrompt.bill.id,
-      )?.amount ?? 0;
-    const total = Math.max(
-      0,
-      (existing?.amount ?? 0) - previousSource + surplus,
-    );
-    const existingOtherExtra = Math.max(0, (existing?.amount ?? 0) - previousSource);
-    const targetPreview = previewDebtSnowball(
-      surplusPrompt.month,
-      surplusPrompt.year,
-      total,
-      surplus - previousSource,
-    );
-    const targetDebtId = snowballTargetDebtId(targetPreview);
-    const nextPayment = nextPlannedDebtPayment(
-      getRemainingDebtPlanForMonth(surplusPrompt.month, surplusPrompt.year)
-        ?.allocations ?? [],
-      targetDebtId,
-      surplusPrompt.transaction.date,
-    );
-    const selectedPaymentDate =
-      surplusRouteMode === "next"
-        ? (nextPayment?.date ?? "")
-        : surplusPaymentDate;
-    const dateValid = isValidDateInMonth(
-      selectedPaymentDate,
-      surplusPrompt.month,
-      surplusPrompt.year,
-    );
-    const preview = previewDebtSnowball(
-      surplusPrompt.month,
-      surplusPrompt.year,
-      total,
-      surplus - previousSource,
-      dateValid ? selectedPaymentDate : undefined,
-    );
-    const safeNewSurplus = Math.max(0, preview.safeMaximum - existingOtherExtra);
-    const safetyDate = lowestForecastDate(getDailyBalances, surplusPrompt.month, surplusPrompt.year, settings.forecast_horizon_months);
-    return {
-      preview,
-      targetDebt:
-        preview.months[0]?.targetName ?? preview.allocations[0]?.billName,
-      dateValid,
-      nextPayment,
-      paymentDate: selectedPaymentDate,
-      safe: dateValid && preview.selectedExtra + 0.005 >= total,
-      safeNewSurplus,
-      snowballReason: dateValid && preview.selectedExtra + 0.005 < total
-        ? `Flo says this money is safer kept available. Sending the full $${surplus.toFixed(2)} to Snowball would take your forecast below the $${settings.safety_floor.toFixed(2)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
-        : !dateValid
-          ? `Flo can't place this on a dated Snowball payment yet. I'm keeping $${surplus.toFixed(2)} available to protect your $${settings.safety_floor.toFixed(2)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
-          : undefined,
-    };
-  }, [
-    getExtraPayment,
-    getRemainingDebtPlanForMonth,
-    previewDebtSnowball,
-    getDailyBalances,
-    settings.debtPayoffEnabled,
-    settings.forecast_horizon_months,
-    settings.safety_floor,
-    surplusPaymentDate,
-    surplusPrompt,
-    surplusRouteMode,
-  ]);
-  const surplusMonth = surplusPrompt?.month ?? new Date().getMonth();
-  const surplusYear = surplusPrompt?.year ?? new Date().getFullYear();
-  const surplusMonthText = String(surplusMonth + 1).padStart(2, "0");
-  const surplusMonthLastDay = String(
-    new Date(surplusYear, surplusMonth + 1, 0).getDate(),
-  ).padStart(2, "0");
-
   const approvePostedMatch = async () => {
     if (!matchTx || !approval || !approvalOption || savingMatch || approvingMatch.current
       || !approvalEnabled || liveAssignmentScope.current !== assignmentScope || liveApproval.current !== approvalScope) return;
@@ -2113,24 +2003,13 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     const option = billMatchOptions.find(item => item.billId === billId
       && (approvedDate === undefined || item.nearestOccurrenceDate === approvedDate));
     if (!option || !canEditHousehold) return;
-    const [year, monthNumber] = transaction.date.split("-").map(Number);
-    const actual = Math.abs(transaction.amount);
-    const occurrenceDate = option?.nearestOccurrenceDate ?? transaction.date;
-    // The approval card spells out the amount left due. A month-wide override
-    // here could close a different installment when the charge posted late.
+    const occurrenceDate = option.nearestOccurrenceDate ?? transaction.date;
+    // A separate cross-month approval keeps the original installment open.
+    // Never infer the due month from the date the bank posted the payment.
     const nextFullPaymentPrompt =
-      !approvedDate && bill &&
-      option &&
+      bill && (!approvedDate || approvedDate.slice(0, 7) === transaction.date.slice(0, 7)) &&
       isMatchedPaymentLowerThanPlanned(transaction.amount, option.plannedAmount)
-        ? {
-            transaction,
-            bill,
-            budgeted: option.plannedAmount,
-            actual,
-            occurrenceDate,
-            month: monthNumber - 1,
-            year,
-          }
+        ? transaction.id
         : null;
     setSavingMatch(true);
     try {
@@ -2397,114 +2276,6 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         // Preserve the reconciliation error; the new bill remains removable from Bills.
       }
       throw error;
-    }
-  };
-
-  const confirmMatchedFullPayment = async () => {
-    if (!fullPaymentPrompt || savingMatch) return;
-    const prompt = fullPaymentPrompt;
-    const operationKey = `${prompt.transaction.id}:${prompt.bill.id}:${prompt.actual.toFixed(2)}`;
-    if (fullPaymentConfirmingRef.current === operationKey) return;
-    fullPaymentConfirmingRef.current = operationKey;
-    setSavingMatch(true);
-    try {
-      // Finish the reviewed occurrence, including when its bank posting date differs.
-      await closeMatchedBillPayment(prompt.bill.id, prompt.occurrenceDate, prompt.actual, prompt.budgeted);
-      // The user just confirmed this was the complete payment. Keep any
-      // difference available instead of immediately opening another Snowball
-      // overlay; they can choose debt payoff later from the planner.
-      setQueuedSurplusPrompt(null);
-      setSurplusPrompt(null);
-      setFullPaymentPrompt(null);
-    } catch (error) {
-      privacyAlert(
-        "Could not close bill",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    } finally {
-      if (fullPaymentConfirmingRef.current === operationKey) fullPaymentConfirmingRef.current = "";
-      setSavingMatch(false);
-    }
-  };
-
-  const keepMatchedSurplusAvailable = async () => {
-    if (!surplusPrompt) return;
-    try {
-      if (!settings.debtPayoffEnabled) {
-        setSurplusPrompt(null);
-        return;
-      }
-      const existing = getExtraPayment(surplusPrompt.month, surplusPrompt.year);
-      const sources = (existing?.sources ?? []).filter(
-        (source) =>
-          !(
-            source.type === "bill_surplus" &&
-            source.billId === surplusPrompt.bill.id
-          ),
-      );
-      if ((existing?.sources?.length ?? 0) !== sources.length) {
-        const total = sources.reduce((sum, source) => sum + source.amount, 0);
-        if (total > 0.005) {
-          await applyDebtSnowballPayment(
-            previewDebtSnowball(surplusPrompt.month, surplusPrompt.year, total),
-            sources,
-          );
-        } else {
-          await removeDebtSnowballPayment(
-            surplusPrompt.month,
-            surplusPrompt.year,
-          );
-        }
-      }
-      setSurplusPrompt(null);
-    } catch (error) {
-      privacyAlert(
-        "Could not finish bill",
-        error instanceof Error ? error.message : "Please try again.",
-      );
-    }
-  };
-
-  const addMatchedSurplusToSnowball = async () => {
-    if (
-      !surplusPrompt ||
-      !surplusSnowballOffer?.safe ||
-      !surplusSnowballOffer.preview.allocations.length
-    )
-      return;
-    const surplus = surplusPrompt.budgeted - surplusPrompt.actual;
-    const existing = getExtraPayment(surplusPrompt.month, surplusPrompt.year);
-    const otherSources = (
-      existing?.sources ?? [
-        { type: "manual" as const, amount: existing?.amount ?? 0 },
-      ]
-    ).filter(
-      (source) =>
-        !(
-          source.type === "bill_surplus" &&
-          source.billId === surplusPrompt.bill.id
-        ),
-    );
-    const sources = [
-      ...otherSources,
-      {
-        type: "bill_surplus" as const,
-        amount: surplus,
-        billId: surplusPrompt.bill.id,
-        billName: surplusPrompt.bill.name,
-        reviewTransactionId: surplusPrompt.transaction.id,
-      },
-    ].filter((source) => source.amount > 0.005);
-    try {
-      await applyDebtSnowballPayment(surplusSnowballOffer.preview, sources);
-      setSurplusPrompt(null);
-    } catch (error) {
-      privacyAlert(
-        "Could not route extra money",
-        error instanceof Error
-          ? error.message
-          : "The matched payment is safe; please try the snowball again.",
-      );
     }
   };
 
@@ -4299,7 +4070,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                         { color: c.mutedForeground },
                       ]}
                     >
-                      {savingsNotice ? savingsNotice.title
+                      {canFinishMatch ? "This payment is partial. Mark it paid only if nothing else is due."
+                        : savingsNotice ? savingsNotice.title
                         : billSaving?.status === "pending" ? "Your bill is paid. Checking your snowball plan…"
                         : autoMatched
                         ? canEditHousehold
@@ -4316,6 +4088,21 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 ) : null}
                 {savingsNotice?.rolloverTransactionId ? (
                   <MakeBillSavingsAvailable transactionId={savingsNotice.rolloverTransactionId} />
+                ) : null}
+                {canFinishMatch && !protectsRollover ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mark ${matchedTargetName} paid`}
+                    disabled={savingMatch}
+                    onPress={() => {
+                      if (!matchTx || savingMatch) return;
+                      setQueuedFullPaymentPrompt(matchTx.id);
+                      setMatchTx(null);
+                    }}
+                    style={[styles.unmatchButton, { backgroundColor: c.primary, borderColor: c.primary }]}
+                  >
+                    <Text style={[styles.unmatchButtonText, { color: c.primaryForeground }]}>Mark paid</Text>
+                  </Pressable>
                 ) : null}
                 {!protectsRollover ? (
                   <Pressable
@@ -4709,49 +4496,13 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
         saveLabel="Save bill and match payment"
       />
 
-      <FullPaymentPromptModal
-        keepAvailable
-        visible={!!fullPaymentPrompt}
-        saving={savingMatch}
-        prompt={
-          fullPaymentPrompt
-            ? {
-                billName: fullPaymentPrompt.bill.name,
-                budgeted: fullPaymentPrompt.budgeted,
-                actual: fullPaymentPrompt.actual,
-              }
-            : null
-        }
-        onClose={() => setFullPaymentPrompt(null)}
-        onKeepPartial={() => setFullPaymentPrompt(null)}
-        onFullPayment={() => void confirmMatchedFullPayment()}
-      />
-
-      <BillSurplusModal
-        visible={!!surplusPrompt}
-        billName={surplusPrompt?.bill.name ?? "Bill"}
-        itemType={surplusPrompt?.bill.is_debt ? "debt" : "bill"}
-        budgeted={surplusPrompt?.budgeted ?? 0}
-        actual={surplusPrompt?.actual ?? 0}
-        targetDebt={surplusSnowballOffer?.targetDebt}
-        snowballSafe={surplusSnowballOffer?.safe ?? false}
-        snowballReason={surplusSnowballOffer?.snowballReason}
-        snowballEnabled={settings.debtPayoffEnabled}
-        safetyFloor={settings.safety_floor}
-        forecastHorizonMonths={settings.forecast_horizon_months}
-        paymentDate={surplusPaymentDate}
-        paymentDateValid={surplusSnowballOffer?.dateValid ?? false}
-        paymentDateMin={`${surplusYear}-${surplusMonthText}-01`}
-        paymentDateMax={`${surplusYear}-${surplusMonthText}-${surplusMonthLastDay}`}
-        routeMode={surplusRouteMode}
-        nextPaymentDate={surplusSnowballOffer?.nextPayment?.date}
-        nextPaymentAmount={surplusSnowballOffer?.nextPayment?.amount}
-        onRouteModeChange={setSurplusRouteMode}
-        onPaymentDateChange={setSurplusPaymentDate}
-        onKeep={() => void keepMatchedSurplusAvailable()}
-        onSnowball={() => void addMatchedSurplusToSnowball()}
-        onClose={() => setSurplusPrompt(null)}
-      />
+      {fullPaymentPrompt ? (
+        <MatchedPaymentDecision
+          key={fullPaymentPrompt}
+          transactionId={fullPaymentPrompt}
+          onClose={() => setFullPaymentPrompt(null)}
+        />
+      ) : null}
 
       <Modal
         visible={filterModalVisible}

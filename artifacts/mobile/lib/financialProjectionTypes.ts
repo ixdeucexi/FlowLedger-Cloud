@@ -271,6 +271,7 @@ export interface SnowballFundingSource {
   billName?: string;
   reviewTransactionId?: string;
   autoRollover?: boolean;
+  confirmedDifference?: boolean;
   debtId?: string;
   bucketId?: string;
   bucketName?: string;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAutoApprovalReceipts, confirmedApprovalIds } from "./autoApprovalReceipts";
+import { buildAutoApprovalReceipts, confirmedApprovalIds, nextApprovalBatch } from "./autoApprovalReceipts";
 import type { AutoBillSaving } from "./autoBillSavings";
 import type { Transaction } from "./financialProjectionTypes";
 import { maskMoneyText } from "./moneyPrivacy";
@@ -65,6 +65,68 @@ test("manual and debt payments name the matched plan without implying a debt was
   assert.equal(items[1].kind, "Debt");
   assert.equal(items[1].target, "Loan");
   assert.doesNotMatch(items[1].notice.body, /paid|saved/);
+});
+
+const partial: Transaction = {
+  ...base, id: "posted", merchant_name: "Discover", amount: -86, linked_bill_id: "debt",
+  matched_occurrence_date: "2026-12-28", debt_applied_bill_id: "debt", debt_applied_amount: 86,
+  review_allocations: [{ type: "bill", targetId: "debt", occurrenceDate: "2026-12-28",
+    amount: 86, plannedAmount: 90, settlement: "partial" }],
+};
+const part = partial.review_allocations![0];
+const lowerBill: Transaction = {
+  ...base, matched_occurrence_date: "2026-12-26",
+  review_allocations: [{ type: "bill", targetId: "car", occurrenceDate: "2026-12-26",
+    amount: 275.56, plannedAmount: 300, settlement: "partial" }],
+};
+
+test("single auto-matched bill and debt underpayments stay due until confirmed", () => {
+  const [debt, bill] = receipts([partial, lowerBill]);
+  assert.equal(debt.remaining, 4);
+  assert.equal(bill.remaining, 24.44);
+  const refreshed = { ...lowerBill, linked_bill_id: undefined, match_reason: "confirmed_bill_match" };
+  assert.equal(receipts([refreshed])[0].remaining, 24.44);
+  assert.equal(debt.notice.tone, "watch");
+  assert.match(debt.notice.body, /\$4\.00 remains due/);
+  assert.match(bill.notice.body, /\$24\.44 remains due/);
+  assert.doesNotMatch(maskMoneyText(debt.notice.body, true), /4\.00|86\.00/);
+  assert.deepEqual(debt.notice.params, { activityId: partial.id, activityDate: partial.date });
+  const [closed] = receipts([{ ...partial, review_allocations: [{ ...part, settlement: "full" }] }]);
+  assert.equal(closed.remaining, undefined);
+  assert.equal(closed.notice.id, debt.notice.id);
+  assert.doesNotMatch(closed.notice.body, /remains due/);
+});
+
+test("decisions run one at a time and only consume their own receipt in a mixed batch", () => {
+  const rows = receipts([bucket, partial, lowerBill]);
+  const first = nextApprovalBatch(rows, true);
+  assert.equal(first.decision, true);
+  assert.deepEqual([...first.ids], [partial.id]);
+  const others = rows.filter(row => !first.ids.has(row.transaction.id));
+  assert.deepEqual([...nextApprovalBatch(others, true).ids], [lowerBill.id]);
+  assert.equal(nextApprovalBatch(receipts([bucket]), true).decision, false);
+  const viewer = nextApprovalBatch(rows, false);
+  assert.equal(viewer.decision, false);
+  assert.equal(viewer.ids.size, rows.length);
+});
+
+test("exact, stale, malformed and multiply funded matches never ask to release a difference", () => {
+  for (const row of [
+    { ...partial, review_allocations: [part, part] },
+    { ...partial, matched_occurrence_date: "2026-12-27" },
+    { ...partial, linked_bill_id: "car" },
+    { ...partial, review_allocations: [{ ...part, settlement: "exact" }] },
+    { ...partial, review_allocations: [{ ...part, amount: 83 }] },
+    { ...partial, review_allocations: [{ ...part, plannedAmount: Infinity }] },
+    { ...partial, review_allocations: [{ ...part, plannedAmount: 90.001 }] },
+    { ...partial, review_allocations: [{ ...part, plannedAmount: 86 }] },
+  ] as Transaction[]) {
+    assert.equal(nextApprovalBatch(receipts([row]), true).decision, false);
+  }
+  const other = { ...partial, id: "another", reviewed_by: "another editor", auto_matched: false };
+  assert.equal(nextApprovalBatch(receipts([partial, other]), true).decision, false);
+  assert.equal(nextApprovalBatch(receipts([partial, { ...other, removed_at: "2026-12-22" }]), true).decision, true);
+  assert.equal(nextApprovalBatch(receipts([lowerBill], [saved]), true).decision, false);
 });
 
 test("savings enrich one persistent entry without reviving a read or dismissed notification", () => {

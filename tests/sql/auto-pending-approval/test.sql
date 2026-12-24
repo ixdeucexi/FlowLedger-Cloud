@@ -346,6 +346,7 @@ select test.assert((select settlement='partial' and matched_amount=90.26
   and not exists (select 1 from public.extra_payments),
   'A debt shortfall cannot become bill savings or a new extra payment');
 rollback to under_debt;
+\ir confirm-payment.sql
 
 savepoint changed_then_restored;
 set local role service_role;

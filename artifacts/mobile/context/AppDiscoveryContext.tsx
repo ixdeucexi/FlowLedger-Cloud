@@ -113,6 +113,7 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
   const { isAdmin } = useMembership();
   const {
     activeHousehold,
+    canEditHousehold,
     autoBillSavings,
     autoMatchingTransactionIds,
     newAutoApprovalIds,
@@ -477,12 +478,9 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
     const handled = new Set([...notificationState.readIds, ...notificationState.dismissedIds]);
     return receipts.filter(row => wanted.has(row.transaction.id) && !handled.has(row.notice.id));
   }, [newAutoApprovalIds, receipts, notificationState]);
-  const closeSummary = useCallback(() => {
-    acknowledgeAutoApprovals(newReceipts.map(row => row.transaction.id));
-  }, [acknowledgeAutoApprovals, newReceipts]);
   const showSummary = privateOverlaysReady && accountTipScope.ready
     && !notificationsVisible && !searchVisible && !currentAccountTipOverlay
-    && !autoMatchingTransactionIds.size && newReceipts.length > 0;
+    && newReceipts.length > 0;
 
   const value = useMemo<AppDiscoveryValue>(() => ({
     openSearch,
@@ -499,12 +497,12 @@ export function AppDiscoveryProvider({ children }: { children: React.ReactNode }
       {showSummary ? (
         <React.Suspense fallback={null}>
           <AutoApprovalSummary
+            key={`${userId}:${householdId}:${budgetId}`}
+            canEditHousehold={canEditHousehold}
+            waitingForMatches={autoMatchingTransactionIds.size > 0}
             receipts={newReceipts}
-            onClose={closeSummary}
-            onOpen={receipt => {
-              closeSummary();
-              openNotification(receipt.notice);
-            }}
+            onAcknowledge={acknowledgeAutoApprovals}
+            onOpen={receipt => openNotification(receipt.notice)}
           />
         </React.Suspense>
       ) : null}

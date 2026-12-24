@@ -17,13 +17,14 @@ interface Props {
   visible: boolean;
   prompt: FullPaymentPromptDetails | null;
   saving?: boolean;
-  keepAvailable?: boolean;
+  autoMatched?: boolean;
+  error?: string;
   onClose: () => void;
   onKeepPartial: () => void;
   onFullPayment: () => void;
 }
 
-export function FullPaymentPromptModal({ visible, prompt, saving = false, keepAvailable = false, onClose, onKeepPartial, onFullPayment }: Props) {
+export function FullPaymentPromptModal({ visible, prompt, saving = false, autoMatched = false, error, onClose, onKeepPartial, onFullPayment }: Props) {
   const c = useColors();
   useBackDismiss(visible, saving ? () => undefined : onClose);
   const difference = prompt ? Math.max(0, prompt.budgeted - prompt.actual) : 0;
@@ -36,27 +37,29 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, keepAv
         <Pressable
           accessibilityRole="summary"
           onPress={(event) => event.stopPropagation()}
+          accessibilityViewIsModal
           style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}
         >
           <View style={styles.floWrap}>
-            <FloLogo size={keepAvailable ? 44 : 74} />
+            <FloLogo size={44} />
           </View>
-          <Text style={[styles.eyebrow, { color: c.primary }]}>Flo can help</Text>
+          <Text style={[styles.eyebrow, { color: c.primary }]}>{autoMatched ? "Auto-matched payment" : "Flo can help"}</Text>
           <Text style={[styles.message, { color: c.foreground }]}>
             Was {fmt(prompt?.actual ?? 0)} the full payment for {prompt?.billName ?? "this bill"}?
           </Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            {keepAvailable
-              ? `If yes, ${fmt(difference)} stays available. Future bills won’t change.`
-              : `I see it was planned for ${fmt(prompt?.budgeted ?? 0)}. If this was the full amount, I can help route the ${fmt(difference)} left over.`}
+            {`Mark paid to choose what happens to the ${fmt(difference)} difference. Keep it partial if you still owe that amount.`}
           </Text>
 
           <View style={[styles.amountBox, { backgroundColor: c.background + "88", borderColor: c.border }]}>
             <View style={styles.amountRow}><Text style={[styles.amountLabel, { color: c.mutedForeground }]}>Budgeted</Text><Text style={[styles.amountValue, { color: c.foreground }]}>{fmt(prompt?.budgeted ?? 0)}</Text></View>
             <View style={styles.amountRow}><Text style={[styles.amountLabel, { color: c.mutedForeground }]}>Actual</Text><Text style={[styles.amountValue, { color: c.foreground }]}>{fmt(prompt?.actual ?? 0)}</Text></View>
-            <View style={styles.amountRow}><Text style={[styles.amountLabel, { color: c.success }]}>Available</Text><Text style={[styles.amountValue, { color: c.success }]}>{fmt(difference)}</Text></View>
+            <View style={styles.amountRow}><Text style={[styles.amountLabel, { color: c.success }]}>Difference</Text><Text style={[styles.amountValue, { color: c.success }]}>{fmt(difference)}</Text></View>
           </View>
 
+          {error ? (
+            <Text accessibilityRole="alert" style={[styles.sub, { color: c.destructive, marginBottom: 14 }]}>{error}</Text>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Confirm this was the full bill payment"
@@ -65,7 +68,7 @@ export function FullPaymentPromptModal({ visible, prompt, saving = false, keepAv
             style={({ pressed }) => [styles.primaryButton, { backgroundColor: c.primary, opacity: saving ? 0.55 : pressed ? 0.82 : 1 }]}
           >
             <Feather name="check-circle" size={18} color={c.primaryForeground} />
-            <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{keepAvailable ? "Yes, mark paid" : "Yes"}</Text>
+            <Text style={[styles.primaryButtonText, { color: c.primaryForeground }]}>{saving ? "Saving…" : "Yes, mark paid"}</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"

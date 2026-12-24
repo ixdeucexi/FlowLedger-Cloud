@@ -12,13 +12,13 @@ export interface BillSavingsReserve {
 const cents = (value: number) => Number.isFinite(value) ? Math.max(0, Math.round(value * 100)) : 0;
 
 /** Saved extras already enter the cash forecast on their payment date. Only
- * their outstanding, automatically routed share needs protection before then. */
+ * the outstanding share of a routed payment difference is held before then. */
 export function billSavingsReserves(
   payments: readonly ExtraPayment[] = [],
   transactions: (ReviewTransactionLike & { linked_plan_id?: string; deleted_at?: string | null })[] = [],
 ): BillSavingsReserve[] {
   const scheduled = payments.filter(payment => payment.payment_date && payment.sources?.some(
-    source => source.autoRollover && source.type === "bill_surplus" && source.pendingBalanceApply,
+    source => (source.autoRollover || source.confirmedDifference) && source.type === "bill_surplus" && source.pendingBalanceApply,
   ));
   if (!scheduled.length) return [];
   const charges = transactions.filter(t => !t.pending && !t.removed_at && !t.deleted_at && t.amount < 0);
@@ -42,7 +42,7 @@ export function billSavingsReserves(
     }
     for (const source of payment.sources ?? []) {
       const { reviewTransactionId: transactionId, billId, debtId } = source;
-      if (!source.autoRollover || source.type !== "bill_surplus" || !source.pendingBalanceApply
+      if (!(source.autoRollover || source.confirmedDifference) || source.type !== "bill_surplus" || !source.pendingBalanceApply
         || !transactionId || claimed.has(transactionId) || !billId || !debtId) continue;
       const capacity = outstanding.get(debtId) ?? 0;
       const amount = Math.min(cents(source.amount), capacity);

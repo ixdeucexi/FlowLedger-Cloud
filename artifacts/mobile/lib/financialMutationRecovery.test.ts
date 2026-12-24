@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
+import { ScriptTarget, transpileModule } from "typescript";
 
 import {
   activeVersionedPatch,
@@ -718,7 +719,7 @@ test("lost-response destructive retries are idempotent and debt direct edits fai
 
   const blurStart = monthly.indexOf("const handlePaidBlur");
   const blurEnd = monthly.indexOf(
-    "const finalizeBillAtActualForMonth",
+    "const handleAmtBlur",
     blurStart,
   );
   const blur = monthly.slice(blurStart, blurEnd);
@@ -729,6 +730,70 @@ test("lost-response destructive retries are idempotent and debt direct edits fai
   assert.doesNotMatch(blur, /deleteTransaction\(/);
   assert.match(monthly, /bill\.is_debt \? "Record payment"/);
   assert.match(monthly, /bill\.is_debt \? \([\s\S]+Use Activity/);
+});
+
+test("Forecast confirms a short payment once and offers the difference only after the matching save", async () => {
+  const screen = readFileSync("app/(tabs)/monthly.tsx", "utf8");
+  function readCallback(name: string) {
+    const start = screen.indexOf("const " + name + " = useCallback(");
+    const end = screen.indexOf("\n  }, [", start);
+    assert.ok(start >= 0 && end > start);
+    return screen.slice(start, end + 4).replace("useCallback(", "") + ";";
+  }
+  const callback = transpileModule(readCallback("handleQuickPaid") + readCallback("confirmPromptAsFullPayment"), {
+    compilerOptions: { target: ScriptTarget.ES2022 },
+  }).outputText;
+  const bill = { id: "phone", is_debt: false };
+  for (const kind of ["manual", "saved", "changed", "matched", "rejected", "switched", "replaced"]) {
+    const savedPartial = kind === "saved" || kind === "changed";
+    const matched = kind === "manual" || savedPartial ? undefined : { transactionId: "posting", postedDate: "2026-12-23" };
+    const fullPaymentPrompt = { bill, paidDate: "2026-12-22", paidKey: "phone-12", actual: 37, budgeted: 55, matched, savedPartial };
+    const inFlight = deferred<void>();
+    const writes: unknown[][] = [];
+    const differences: unknown[] = [];
+    const responses: unknown[] = [];
+    const paymentScope = { current: 0 };
+    const save = (...args: unknown[]) => { writes.push(args); return inFlight.promise; };
+    const context = {
+      fullPaymentPrompt, paymentScope, canEditHousehold: true, bills: [bill], transactions: [], month: 11, selectedYear: 2026,
+      paymentContext: () => ({ single: true, linked: !!matched,
+        paidDate: fullPaymentPrompt.paidDate, previous: savedPartial && { paid_amount: kind === "changed" ? 40 : 37, paid_date: "2026-12-22" },
+      }),
+      singlePartialBillMatch: () => ({ id: kind === "replaced" ? "other" : "posting", date: matched?.postedDate }),
+      getBillMonthlyTotal: () => 55, paidSaveInFlightRef: { current: new Set() }, paidSaveSnapshotRef: { current: {} },
+      editingPaidRef: { current: {} }, paidPromptPendingRef: { current: new Set() },
+      setSavingPaidKey() {}, clearPaidEditForKey() {},
+      Haptics: { impactAsync() {}, ImpactFeedbackStyle: {} },
+      closeMatchedBillPayment: save, finalizeBillPayment: save,
+      setPaymentDifference: (value: unknown) => differences.push(value),
+      setFullPaymentPrompt: (value: unknown) => responses.push(value),
+    };
+    const { quickPaid, confirm } = new Function(...Object.keys(context),
+      callback + "\nreturn {quickPaid: handleQuickPaid, confirm: confirmPromptAsFullPayment};")(...Object.values(context));
+    if (kind === "saved") {
+      await quickPaid("phone", 55, false, "phone-12", "2026-12-22");
+      assert.equal(writes.length, 0);
+      assert.deepEqual(responses.pop(), { bill, paidDate: "2026-12-22", paidKey: "phone-12",
+        actual: 37, budgeted: 55, editValue: "37.00", savedPartial: true });
+    }
+    const result = confirm();
+    if (kind === "replaced" || kind === "changed") {
+      await result;
+      assert.equal(writes.length, 0);
+      assert.equal(differences.length, 0);
+      assert.ok((responses[0] as { error: string }).error);
+      continue;
+    }
+    await confirm();
+    assert.deepEqual(writes, [matched ? ["phone", "2026-12-22", 37, 55, "posting"] : ["phone", 11, 2026, 37, "2026-12-22", true, "dialog"]]);
+    assert.equal(differences.length, 0);
+    if (kind === "switched") paymentScope.current++;
+    if (kind === "rejected") inFlight.reject(new Error("Save failed"));
+    else inFlight.resolve();
+    await result;
+    assert.deepEqual(differences, kind === "matched" || kind === "manual" || kind === "saved" ? [fullPaymentPrompt] : []);
+    if (kind === "rejected") assert.ok((responses[0] as { error: string }).error);
+  }
 });
 
 test("monthly payment and account retries keep stable write identities", () => {
