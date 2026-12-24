@@ -77,6 +77,7 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     if (leaf === "BudgetContext") return { useBudget: () => budget };
     if (leaf === "BucketPersonalizationContext") return { useBucketPersonalization: () => ({ available: true, unavailableReason: null, open() {} }) };
     if (leaf === "AuthContext") return { useAuth: () => ({ user: { id: "user" } }) };
+    if (leaf === "useBackDismiss") return { useBackDismiss: () => {} };
     if (leaf === "useLocalDay") return { useLocalDay: () => "2026-10-24" };
     if (leaf === "useColors") return { useColors: () => new Proxy({}, { get: () => "#000000" }) };
     if (leaf === "launchMode") return { FOUNDING_FREE_LAUNCH: true };
@@ -89,7 +90,15 @@ function reviewHarness(goals: any[] = [open, closed, archived], canEdit = true) 
     for (let attempt = 0; attempt < 5; attempt++) { cursor = 0; dirty = false; tree = exported.ReviewCenter({ viewMode: mode }); effects.splice(0).forEach(fn => fn()); if (!dirty) break; }
     return tree;
   };
-  return { budget, render, added: () => added };
+  const surplusRenderer = () => {
+    const modal: any = {};
+    const source = transpileModule(readFileSync("components/BillSurplusModal.tsx", "utf8"), {
+      compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.React, esModuleInterop: true },
+    });
+    new Function("exports", "require", source.outputText)(modal, requireStub);
+    return modal.BillSurplusModal;
+  };
+  return { budget, render, added: () => added, surplusRenderer };
 }
 
 test("Dashboard bucket shortcuts and bucket search use the same dedicated list destination", () => {
@@ -154,6 +163,43 @@ test("viewers see bucket balances without mutation controls; review mode still r
   assert.match(text(tree), /Holiday.*Planned.*Spent/);
   assert.equal(flatten(tree).some(node => /^(Create spending|Edit |Close |Reopen |Delete |Archive |Restore )/.test(node.props.accessibilityLabel ?? "")), false);
   assert.match(text(harness.render("review")), /Review Center is read-only/);
+});
+
+test("Flo offers only Keep available unless the full difference fits a scheduled Snowball payment", () => {
+  const harness = reviewHarness([{ ...open, target_date: "2026-10-20" }]);
+  const modal = harness.surplusRenderer();
+  const choices = (props: any) => {
+    const view = modal(props);
+    assert.doesNotMatch(text(view), /pick a date|choose a date|when would you/i);
+    return flatten(view).filter(node => node.props?.accessibilityRole === "button").map(node => text(node).trim());
+  };
+  const bill = { visible: true, billName: "Discover", actual: 86, budgeted: 90, snowballEnabled: true };
+  const offer = { targetDebt: "Concert", paymentDate: "2026-10-26" };
+  assert.deepEqual(choices(bill), ["Keep $4.00 available"]);
+  assert.deepEqual(choices({ ...bill, offer, snowballEnabled: false }), ["Keep $4.00 available"]);
+  assert.deepEqual(choices({ ...bill, offer }), ["Keep $4.00 available", "Add $4.00 to Concert"]);
+
+  const { budget } = harness;
+  budget.settings.debtPayoffEnabled = true;
+  let date = "", amount = 150;
+  budget.getRemainingDebtPlanForMonth = () => ({
+    allocations: date ? [{ targetBillId: "concert", targetBillName: "Concert", date, amount: 50, kind: "required" }] : [],
+  });
+  budget.previewDebtSnowball = (_m: number, _y: number, _total: number, _credit: number, paymentDate: string) => ({
+    selectedExtra: amount, paymentDate, months: [{ targetName: "Concert" }],
+    allocations: [{ billId: "concert", billName: "Concert", payment: amount, paymentDate }],
+  });
+  flatten(harness.render()).find(node => node.props.accessibilityLabel === "Close Holiday bucket").props.onPress();
+  const bucket = () => flatten(harness.render()).find(node => node.type === "BillSurplusModal" && node.props.visible).props;
+  const close = "Close bucket · keep $150.00 available";
+  assert.deepEqual(choices(bucket()), [close]);
+  date = "2026-10-23"; // Past, even though the bucket was already due.
+  assert.deepEqual(choices(bucket()), [close]);
+  date = "2026-10-26";
+  amount = 149.99;
+  assert.deepEqual(choices(bucket()), [close]);
+  amount = 150;
+  assert.deepEqual(choices(bucket()), [close, "Add $150.00 to Concert"]);
 });
 
 test("role downgrade closes bucket editing/remainder UI and rejects captured editor saves", async () => {
@@ -419,6 +465,44 @@ test("approved manual matches replace the original entry once on the posted date
     assert.deepEqual(h.calls, [{ transactionId: pending.id, resolution: "manual", targetId: "original", occurrenceDate: pending.date,
       plannedAmount, settlement: plannedAmount === 50 ? "exact" : "full", extraCategory: undefined }]);
   }
+});
+
+test("Flo never credits the paid bill a second time and rechecks the scheduled debt before saving", async () => {
+  const h = postedBillReview(false, 74.44);
+  h.budget.settings.debtPayoffEnabled = true;
+  let room = 12.44;
+  let debt = "concert";
+  const credits: number[] = [];
+  const applied: string[] = [];
+  h.budget.getRemainingDebtPlanForMonth = () => ({
+    allocations: [{ targetBillId: "concert", targetBillName: "Concert", date: "2026-10-26", amount: 50, kind: "required" }],
+  });
+  h.budget.previewDebtSnowball = (_m: number, _y: number, total: number, credit: number, paymentDate: string) => {
+    credits.push(credit);
+    const payment = Math.min(total, room + credit);
+    return {
+      selectedExtra: payment, paymentDate, months: [{ targetName: "Concert" }],
+      allocations: [{ billId: debt, billName: "Concert", payment, paymentDate }],
+    };
+  };
+  h.budget.applyDebtSnowballPayment = async (preview: any) => applied.push(preview.paymentDate);
+  flatten(h.render("review")).find(node => node.props.accessibilityLabel === "Approve match for Saved payment").props.onPress();
+  flatten(h.render("review")).find(node => node.type === "Pressable" && text(node).trim() === "Yes, this was the full amount").props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  const prompt = () => flatten(h.render("review")).find(node => node.type === "BillSurplusModal" && node.props.visible).props;
+  assert.equal(prompt().offer, null);
+  room = 24.44;
+  const ready = prompt();
+  assert.equal(ready.offer.targetDebt, "Concert");
+  debt = "other";
+  ready.onSnowball();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(applied, []);
+  debt = "concert";
+  prompt().onSnowball();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(applied, ["2026-10-26"]);
+  assert.ok(credits.length >= 4 && credits.every(credit => credit === 0));
 });
 
 test("approving a changed amount still asks how to settle the bill and discards a stale payment choice", async () => {

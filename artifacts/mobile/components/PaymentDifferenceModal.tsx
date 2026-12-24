@@ -10,7 +10,6 @@ import { localDateInTimeZone } from "@/lib/dailyCheckingClose";
 import { compactDateOnly } from "@/lib/dateLabels";
 import { FloDialogHeader, floDialogStyles } from "./FloDialogHeader";
 import { FloPaymentVoice } from "./FloPaymentVoice";
-import { DatePickerField } from "./DatePickerField";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "./privacy/PrivacyPrimitives";
 
 const dollars = (amount: number) => "$" + amount.toFixed(2);
@@ -27,7 +26,6 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
     accountForecastError, plannedTransfersReady, plannedTransfersError, loadError, saveError,
   } = useBudget();
   const [ready, setReady] = useState(Platform.OS === "web");
-  const [date, setDate] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const applying = useRef(false);
@@ -43,16 +41,14 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
 
   const day = useLocalDay();
   const today = useMemo(() => localDateInTimeZone(new Date(), householdTimeZone), [day, householdTimeZone]);
-  const [year, month] = today.split("-").map(Number);
-  const end = new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10);
   const planReady = canEditHousehold && startupCoreReady && accountForecastReady && !accountForecastError
     && plannedTransfersReady && !plannedTransfersError && !loadError && !saveError;
   const offer = useMemo(() => planReady ? paymentDifferenceOffer({
     today, settings, bills, transactions, extraPayments, forecastAccounts, pendingPlanMatches,
     getRemainingDebtPlanForMonth, previewDebtSnowball,
-  }, { billId, paidDate, actual, budgeted, transactionId }, date) : undefined,
+  }, { billId, paidDate, actual, budgeted, transactionId }) : undefined,
   [planReady, today, settings, bills, transactions, extraPayments, forecastAccounts, pendingPlanMatches,
-    getRemainingDebtPlanForMonth, previewDebtSnowball, billId, paidDate, actual, budgeted, transactionId, date]);
+    getRemainingDebtPlanForMonth, previewDebtSnowball, billId, paidDate, actual, budgeted, transactionId]);
 
   const route = async () => {
     if (!offer || applying.current || error) return;
@@ -71,14 +67,13 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
 
   if (!ready) return null;
   const payoffEnabled = settings.debtPayoffEnabled;
-  const canPickDate = planReady && payoffEnabled && bills.some(b => b.is_debt && b.balance > 0 && b.include_in_snowball !== false);
   return (
     <Modal visible transparent animationType="fade" onRequestClose={keep} statusBarTranslucent>
       <ScrollView contentContainerStyle={styles.overlay} keyboardShouldPersistTaps="handled">
         <View accessibilityViewIsModal style={[styles.card, floDialogStyles.card, { backgroundColor: c.card, borderColor: c.border }]}>
           <FloDialogHeader
             topic="Payment"
-            accessory={!error && !saving ? <FloPaymentVoice /> : null}
+            accessory={offer && !error && !saving ? <FloPaymentVoice /> : null}
           />
           <View style={styles.message}>
             <Text style={[floDialogStyles.body, { color: c.mutedForeground }]}>
@@ -86,9 +81,16 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
             </Text>
             {!error ? (
               <Text accessibilityRole="header" style={[floDialogStyles.title, { color: c.foreground }]}>
-                {offer || canPickDate ? "What would you like to do with the " : "You have "}
+                {offer ? "What would you like to do with the " : "You have "}
                 <Text style={{ color: c.isDark ? "#63e4c9" : "#006a60" }}>{difference}</Text>
-                {offer || canPickDate ? " left over?" : " left over."}
+                {offer ? " left over?" : " left over."}
+              </Text>
+            ) : null}
+            {!offer && !error ? (
+              <Text style={[floDialogStyles.body, { color: c.mutedForeground }]}>
+                {!payoffEnabled ? "Your debt payoff plan is off, so I’ll leave this money available."
+                  : !planReady ? "I can’t check your payoff plan right now, so I’ll leave this money available."
+                  : "I couldn’t find an upcoming Snowball payment that can safely take the full amount."}
               </Text>
             ) : null}
           </View>
@@ -115,21 +117,6 @@ export function PaymentDifferenceModal(props: PaymentDifference & { onClose: () 
                     {compactDateOnly(offer.preview.paymentDate)} · Extra debt payment
                   </Text>
                 </Pressable>
-              ) : (
-                <Text style={[styles.body, { color: c.mutedForeground }]}>
-                  {!payoffEnabled ? "Your debt payoff plan is off, so I’ll leave this money available."
-                    : !planReady ? "I can’t check your payoff plan right now, so I’ll leave this money available."
-                    : date ? "This date doesn’t fit your plan. Choose another date or keep the difference available."
-                    : "I couldn’t find an upcoming debt payment that can safely take the full amount."}
-                </Text>
-              )}
-              {date && canPickDate && !saving ? (
-                <DatePickerField label="Extra payment date" value={date} onChange={setDate} minDate={today} maxDate={end} />
-              ) : null}
-              {canPickDate && !saving ? (
-                <Pressable accessibilityRole="button" style={styles.link} onPress={() => setDate(date ? undefined : today)}>
-                  <Text style={[styles.buttonText, { color: c.primary }]}>{date ? "Use next payment" : "Pick a payment date"}</Text>
-                </Pressable>
               ) : null}
             </>
           )}
@@ -155,5 +142,4 @@ const styles = StyleSheet.create({
   button: { minHeight: 52, borderRadius: 15, padding: 13, alignItems: "center", justifyContent: "center", gap: 4 },
   buttonText: { flexShrink: 1, fontFamily: "Inter_700Bold", textAlign: "center", fontSize: 15 },
   caption: { textAlign: "center", fontFamily: "Inter_500Medium", fontSize: 13 },
-  link: { minHeight: 44, marginVertical: -6, justifyContent: "center" },
 });

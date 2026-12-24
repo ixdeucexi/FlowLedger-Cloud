@@ -363,7 +363,8 @@ test("Review Center matches a partial bucket purchase before offering explicit c
     resolve(process.cwd(), "components/BillSurplusModal.tsx"),
     "utf8",
   );
-  assert.match(modalSource, /Continue · keep/);
+  assert.match(modalSource, /`Keep \$\$\{difference\.toFixed\(2\)\} available/);
+  assert.doesNotMatch(modalSource, /DatePickerField|Pick a payment date|onRouteModeChange/);
   assert.match(modalSource, /I can't safely move this to Snowball/);
   assert.match(modalSource, /itemType === "bucket" \? `Close bucket/);
 });

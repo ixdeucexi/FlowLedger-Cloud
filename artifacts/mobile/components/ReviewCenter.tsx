@@ -41,12 +41,8 @@ import { matchesPendingTarget, postedPendingApproval, prioritizePendingPlanTarge
 import { reviewBucketTargets } from "@/lib/reviewBucketTargets";
 import { bucketAvailability, bucketEffectiveRouteDate, requestedBucketCloseGoal, spendingBucketSummary } from "@/lib/spendingBuckets";
 import { removeBucketRemainderFundingSource, replaceBucketRemainderFundingSource } from "@/lib/snowballFunding";
-import { formatForecastDateLabel, lowestForecastDate } from "@/lib/forecastDisplay";
-
-function todayIso() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
+import type { SnowballProjectionResult } from "@/lib/snowball";
+import type { ExtraPayment } from "@/lib/financialProjectionTypes";
 
 function money(value: number) {
   return `$${Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -70,6 +66,7 @@ function sameReviewTarget(left: RankedReviewTarget, right: RankedReviewTarget) {
 
 type RoutedSurplus = {
   transactionId: string;
+  targetDebtId: string;
   billId: string;
   billName: string;
   amount: number;
@@ -93,6 +90,19 @@ function isValidDateInMonth(value: string, month: number, year: number) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [dateYear, dateMonth, dateDay] = value.split("-").map(Number);
   return dateYear === year && dateMonth === month + 1 && dateDay >= 1 && dateDay <= new Date(year, month + 1, 0).getDate();
+}
+
+// Flo may offer a scheduled payment only when the entire increase fits the
+// named debt on that date without moving an existing extra payment.
+function fitsScheduledPayment(
+  preview: SnowballProjectionResult, targetId: string, date: string, total: number, existing?: ExtraPayment,
+) {
+  const target = preview.allocations.find(row => row.billId === targetId);
+  const before = existing?.allocations.find(row => row.billId === targetId)?.payment ?? 0;
+  const increase = Math.round(total * 100) - Math.round((existing?.amount ?? 0) * 100);
+  return increase > 0 && (!existing?.payment_date || existing.payment_date === date)
+    && preview.paymentDate === date && Math.round(preview.selectedExtra * 100) === Math.round(total * 100)
+    && target?.paymentDate === date && Math.round(target.payment * 100) - Math.round(before * 100) === increase;
 }
 
 function dateOnlyDistanceDays(left: string, right: string) {
@@ -137,7 +147,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   const handledCloseRequestRef = useRef<string | null>(null);
   const {
     activeHousehold, startupCoreReady, accountForecastReady, forecastAccounts, resolveTransactionAccountRef, transactions, bills, incomes, goals, decisions, extraPayments, categories, canEditHousehold, settings, pendingPlanMatches, pendingBankTransactions, autoMatchingTransactionIds,
-    getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride, getDailyBalances,
+    getMonthlyBills, getBillOccurrencesInMonth, getBillOccurrenceAmount, getOverride,
     createSpendingBucketForTransaction, addGoal, updateGoal, deleteGoal, closeSpendingBucket, closeSpendingBucketAndRouteRemainder, reopenSpendingBucket,
     archiveSpendingBucket, restoreArchivedSpendingBucket,
     reconcileTransaction, undoTransactionReconciliation, refreshBankData, retryBudgetLoad,
@@ -197,11 +207,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   const [lastCompleted, setLastCompleted] = useState<CompletedReviewAction | null>(null);
   const [redoAction, setRedoAction] = useState<CompletedReviewAction | null>(null);
   const [surplusPrompt, setSurplusPrompt] = useState<ReviewSurplusPrompt | null>(null);
-  const [surplusPaymentDate, setSurplusPaymentDate] = useState(todayIso());
-  const [surplusRouteMode, setSurplusRouteMode] = useState<"next" | "date">("next");
   const [bucketClosePrompt, setBucketClosePrompt] = useState<BucketClosePrompt | null>(null);
-  const [bucketPaymentDate, setBucketPaymentDate] = useState(todayIso());
-  const [bucketRouteMode, setBucketRouteMode] = useState<"next" | "date">("next");
   const bucketCloseInFlightRef = useRef(false);
   const reviewInFlightRef = useRef(false);
   const [completedThisVisit, setCompletedThisVisit] = useState(0);
@@ -484,35 +490,20 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     const existing = getExtraPayment(month, year);
     const previousSource = existing?.sources?.find(source => source.type === "bill_surplus" && source.reviewTransactionId === surplusPrompt.transaction.id)?.amount ?? 0;
     const total = Math.max(0, (existing?.amount ?? 0) - previousSource + surplus);
-    const targetPreview = previewDebtSnowball(month, year, total, surplus - previousSource);
+    // The completed bill already released its remainder into Forecast.
+    // Crediting it again would overstate the room above the safety floor.
+    const targetPreview = previewDebtSnowball(month, year, total, 0);
     const targetDebtId = snowballTargetDebtId(targetPreview);
     const nextPayment = nextPlannedDebtPayment(
       getRemainingDebtPlanForMonth(month, year)?.allocations ?? [],
       targetDebtId,
-      surplusPrompt.transaction.date,
+      surplusPrompt.transaction.date > localDay ? surplusPrompt.transaction.date : localDay,
     );
-    const selectedPaymentDate = surplusRouteMode === "next" ? nextPayment?.date ?? "" : surplusPaymentDate;
-    const dateValid = isValidDateInMonth(selectedPaymentDate, month, year);
-    const preview = previewDebtSnowball(month, year, total, surplus - previousSource, dateValid ? selectedPaymentDate : undefined);
-    const safetyDate = lowestForecastDate(getDailyBalances, month, year, settings.forecast_horizon_months);
-    const snowballReason = dateValid && preview.selectedExtra + 0.005 < total
-      ? `Sending the full ${money(surplus)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
-      : !dateValid
-        ? `I can’t add this to a scheduled Snowball payment yet. I'm keeping ${money(surplus)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
-        : undefined;
-    return {
-      month,
-      year,
-      surplus,
-      preview,
-      targetDebt: preview.months[0]?.targetName ?? preview.allocations[0]?.billName,
-      dateValid,
-      nextPayment,
-      paymentDate: selectedPaymentDate,
-      safe: dateValid && preview.selectedExtra + 0.005 >= total,
-      snowballReason,
-    };
-  }, [getDailyBalances, getExtraPayment, getRemainingDebtPlanForMonth, previewDebtSnowball, settings.debtPayoffEnabled, settings.forecast_horizon_months, settings.safety_floor, surplusPaymentDate, surplusPrompt, surplusRouteMode]);
+    if (!nextPayment?.debtName || !isValidDateInMonth(nextPayment.date, month, year)) return null;
+    const preview = previewDebtSnowball(month, year, total, 0, nextPayment.date);
+    if (!fitsScheduledPayment(preview, nextPayment.debtId, nextPayment.date, total, existing)) return null;
+    return { month, year, surplus, targetDebtId: nextPayment.debtId, targetDebt: nextPayment.debtName, paymentDate: nextPayment.date };
+  }, [getExtraPayment, getRemainingDebtPlanForMonth, previewDebtSnowball, settings.debtPayoffEnabled, surplusPrompt, localDay]);
 
   const bucketSnowballOffer = useMemo(() => {
     if (!bucketClosePrompt || !settings.debtPayoffEnabled) return null;
@@ -538,31 +529,14 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       targetDebtId,
       effectiveDate,
     );
-    const selectedPaymentDate = bucketRouteMode === "next" ? nextPayment?.date ?? "" : bucketPaymentDate;
-    const dateValid = isValidDateInMonth(selectedPaymentDate, month, year) && selectedPaymentDate >= effectiveDate;
-    const preview = previewDebtSnowball(month, year, total, remainder, dateValid ? selectedPaymentDate : undefined, existing?.id);
-    const safetyDate = lowestForecastDate(getDailyBalances, month, year, settings.forecast_horizon_months);
-    const snowballReason = dateValid && preview.selectedExtra + 0.005 < total
-      ? `Sending the full ${money(remainder)} to Snowball would take your forecast below the ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}. I'm protecting that date so upcoming bills and your cash cushion stay covered.`
-      : !dateValid
-        ? `I can’t add this to a scheduled Snowball payment yet. I'm keeping ${money(remainder)} available to protect your ${money(settings.safety_floor)} safety floor on ${formatForecastDateLabel(safetyDate)}.`
-        : undefined;
+    if (!nextPayment?.debtName || !isValidDateInMonth(nextPayment.date, month, year)) return null;
+    const preview = previewDebtSnowball(month, year, total, remainder, nextPayment.date, existing?.id);
+    if (!fitsScheduledPayment(preview, nextPayment.debtId, nextPayment.date, total, existing)) return null;
     return {
-      month,
-      year,
-      remainder,
-      effectiveDate,
-      existingPaymentId: existing?.id,
-      sources,
-      preview,
-      targetDebt: preview.months[0]?.targetName ?? preview.allocations[0]?.billName,
-      dateValid,
-      nextPayment,
-      paymentDate: selectedPaymentDate,
-      safe: dateValid && preview.selectedExtra + 0.005 >= total,
-      snowballReason,
+      remainder, existingPaymentId: existing?.id, sources, preview,
+      targetDebt: nextPayment.debtName, paymentDate: nextPayment.date,
     };
-  }, [bucketClosePrompt, bucketPaymentDate, bucketRouteMode, getDailyBalances, getExtraPayment, getRemainingDebtPlanForMonth, previewDebtSnowball, settings.debtPayoffEnabled, settings.forecast_horizon_months, settings.safety_floor, localDay]);
+  }, [bucketClosePrompt, getExtraPayment, getRemainingDebtPlanForMonth, previewDebtSnowball, settings.debtPayoffEnabled, localDay]);
 
   const closeBucketKeepAvailable = async (prompt: BucketClosePrompt) => {
     if (saving || bucketCloseInFlightRef.current || !canManageCurrentBuckets()) return false;
@@ -597,18 +571,6 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     const { spent } = spendingBucketSummary(goal);
     const released = Math.max(0, Number(goal.target_amount) - spent);
     if (released > 0.005) {
-      const effectiveDate = bucketEffectiveRouteDate(todayIso(), goal.target_date);
-      const [year, monthNumber] = effectiveDate.split("-").map(Number);
-      const month = monthNumber - 1;
-      const existing = getExtraPayment(month, year);
-      const targetPreview = previewDebtSnowball(month, year, (existing?.amount ?? 0) + released, released, effectiveDate, existing?.id);
-      const nextPayment = nextPlannedDebtPayment(
-        getRemainingDebtPlanForMonth(month, year)?.allocations ?? [],
-        snowballTargetDebtId(targetPreview),
-        effectiveDate,
-      );
-      setBucketPaymentDate(effectiveDate);
-      setBucketRouteMode(nextPayment ? "next" : "date");
       setBucketClosePrompt({ goal, fromReview });
       return;
     }
@@ -634,7 +596,7 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   }, [activeHousehold?.householdId, canEditHousehold, closeBucketId, closeBucketRequest, closeBucketScope, goals, onCloseBucketRequestHandled, saving, startupCoreReady, user?.id]);
 
   const routeBucketRemainderToPayoff = async () => {
-    if (!canManageCurrentBuckets() || !bucketClosePrompt || !bucketSnowballOffer?.safe || !bucketSnowballOffer.preview.allocations.length || saving || bucketCloseInFlightRef.current) return;
+    if (!canManageCurrentBuckets() || !bucketClosePrompt || !bucketSnowballOffer || saving || bucketCloseInFlightRef.current) return;
     bucketCloseInFlightRef.current = true;
     setSaving(true);
     setBucketMessage(null);
@@ -972,8 +934,14 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       reviewTransactionId: routed.transactionId,
     }].filter(source => source.amount > 0.005);
     const total = Math.max(0, (existing?.amount ?? 0) - previousSource + routed.amount);
-    const preview = previewDebtSnowball(routed.month, routed.year, total, routed.amount - previousSource, routed.paymentDate);
-    if (!preview.allocations.length || preview.selectedExtra + 0.005 < total) {
+    const nextPayment = nextPlannedDebtPayment(
+      getRemainingDebtPlanForMonth(routed.month, routed.year)?.allocations ?? [],
+      routed.targetDebtId,
+      localDay,
+    );
+    const preview = previewDebtSnowball(routed.month, routed.year, total, 0, routed.paymentDate);
+    if (nextPayment?.date !== routed.paymentDate
+      || !fitsScheduledPayment(preview, routed.targetDebtId, routed.paymentDate, total, existing)) {
       throw new Error("That leftover is no longer safe to add to the payoff plan.");
     }
     await applyDebtSnowballPayment(preview, sources);
@@ -1025,8 +993,6 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
     const choice = variance;
     const completed = await resolveTarget(choice.target, "full");
     if (!completed || choice.target.type !== "bill") return;
-    setSurplusPaymentDate(choice.transaction.date);
-    setSurplusRouteMode("next");
     setSurplusPrompt({ transaction: choice.transaction, target: choice.target });
   };
 
@@ -1035,9 +1001,10 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
   };
 
   const routeSurplusToPayoff = async () => {
-    if (!surplusPrompt || !surplusSnowballOffer?.safe || !surplusSnowballOffer.preview.allocations.length || saving) return;
+    if (!surplusPrompt || !surplusSnowballOffer || saving) return;
     const routed: RoutedSurplus = {
       transactionId: surplusPrompt.transaction.id,
+      targetDebtId: surplusSnowballOffer.targetDebtId,
       billId: surplusPrompt.target.id,
       billName: surplusPrompt.target.name,
       amount: surplusSnowballOffer.surplus,
@@ -1104,15 +1071,6 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
       <Feather name="chevron-right" size={18} color={c.mutedForeground} />
     </Pressable>
   ) : null;
-  const surplusMonth = surplusSnowballOffer?.month ?? new Date().getMonth();
-  const surplusYear = surplusSnowballOffer?.year ?? new Date().getFullYear();
-  const surplusMonthText = String(surplusMonth + 1).padStart(2, "0");
-  const surplusMonthLastDay = String(new Date(surplusYear, surplusMonth + 1, 0).getDate()).padStart(2, "0");
-  const bucketMonth = bucketSnowballOffer?.month ?? new Date().getMonth();
-  const bucketYear = bucketSnowballOffer?.year ?? new Date().getFullYear();
-  const bucketMonthText = String(bucketMonth + 1).padStart(2, "0");
-  const bucketMonthLastDay = String(new Date(bucketYear, bucketMonth + 1, 0).getDate()).padStart(2, "0");
-
   const controls = (
     <>
       {!bucketsOnly && !matchingPeriod ? <AccountForecastPicker value={reviewAccountRef} onChange={setReviewAccountRef} includeHousehold label="Review account" /> : null}
@@ -1659,22 +1617,9 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
         itemType={surplusPrompt?.target.isDebt ? "debt" : "bill"}
         budgeted={surplusPrompt?.target.plannedAmount ?? 0}
         actual={Math.abs(surplusPrompt?.transaction.amount ?? 0)}
-        targetDebt={surplusSnowballOffer?.targetDebt}
-        snowballSafe={Boolean(surplusSnowballOffer?.safe)}
-        snowballReason={surplusSnowballOffer?.snowballReason}
+        offer={surplusSnowballOffer}
         snowballEnabled={settings.debtPayoffEnabled}
-        safetyFloor={settings.safety_floor}
-        forecastHorizonMonths={settings.forecast_horizon_months}
-        paymentDate={surplusPaymentDate}
-        paymentDateValid={Boolean(surplusSnowballOffer?.dateValid)}
-        paymentDateMin={`${surplusYear}-${surplusMonthText}-01`}
-        paymentDateMax={`${surplusYear}-${surplusMonthText}-${surplusMonthLastDay}`}
-        routeMode={surplusRouteMode}
-        nextPaymentDate={surplusSnowballOffer?.nextPayment?.date}
-        nextPaymentAmount={surplusSnowballOffer?.nextPayment?.amount}
         saving={saving}
-        onRouteModeChange={setSurplusRouteMode}
-        onPaymentDateChange={setSurplusPaymentDate}
         onKeep={keepSurplusAvailable}
         onSnowball={() => void routeSurplusToPayoff()}
         onClose={keepSurplusAvailable}
@@ -1686,22 +1631,9 @@ export function ReviewCenter({ desktop = false, matchingPeriod, matchingAccountF
         itemType="bucket"
         budgeted={bucketClosePrompt?.goal.target_amount ?? 0}
         actual={bucketClosePrompt ? spendingBucketSummary(bucketClosePrompt.goal).spent : 0}
-        targetDebt={bucketSnowballOffer?.targetDebt}
-        snowballSafe={Boolean(bucketSnowballOffer?.safe)}
-        snowballReason={bucketSnowballOffer?.snowballReason}
+        offer={bucketSnowballOffer}
         snowballEnabled={settings.debtPayoffEnabled}
-        safetyFloor={settings.safety_floor}
-        forecastHorizonMonths={settings.forecast_horizon_months}
-        paymentDate={bucketPaymentDate}
-        paymentDateValid={Boolean(bucketSnowballOffer?.dateValid)}
-        paymentDateMin={bucketSnowballOffer?.effectiveDate ?? `${bucketYear}-${bucketMonthText}-01`}
-        paymentDateMax={`${bucketYear}-${bucketMonthText}-${bucketMonthLastDay}`}
-        routeMode={bucketRouteMode}
-        nextPaymentDate={bucketSnowballOffer?.nextPayment?.date}
-        nextPaymentAmount={bucketSnowballOffer?.nextPayment?.amount}
         saving={saving}
-        onRouteModeChange={setBucketRouteMode}
-        onPaymentDateChange={setBucketPaymentDate}
         onKeep={() => bucketClosePrompt ? void closeBucketKeepAvailable(bucketClosePrompt) : undefined}
         onSnowball={() => void routeBucketRemainderToPayoff()}
         onClose={() => setBucketClosePrompt(null)}

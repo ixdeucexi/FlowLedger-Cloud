@@ -213,8 +213,6 @@ test("an explicit full payment offers only the actual difference, from the refre
   assert.equal(offer?.sources[0].amount, 4);
   assert.equal(input.extraPayments.length, 0);
   assert.equal(card.balance, 914);
-  assert.equal(paymentDifferenceOffer(input, payment, "2026-12-28")?.preview.paymentDate, "2026-12-28");
-  for (const date of ["2026-12-20", "2027-02-01", "bad-date"]) assert.equal(paymentDifferenceOffer(input, payment, date), undefined);
   for (const patch of [
     { pending: true }, { removed_at: today }, { amount: -87 },
     { review_allocations: [{ ...allocation, settlement: "partial" as const }] },
@@ -242,4 +240,27 @@ test("an optional extra requires a safe account and may use next month's schedul
     fixture({ bills: [insurance, { ...debt, funding_account_ref: "bank:other" }] }),
     fixture({ bills: [insurance, { ...debt, start_date: "2027-02-01" }] }),
   ]) assert.equal(paymentDifferenceOffer(candidate, payment), undefined);
+});
+
+test("leftover cash stays available without a scheduled payment that can take the whole difference", () => {
+  const payment = { transactionId: charge.id, paidDate: today, billId: insurance.id, actual: 275.56, budgeted: 300 };
+  const input = fixture();
+  const getPlan = input.getRemainingDebtPlanForMonth;
+  const noScheduledPayment = {
+    ...input,
+    getRemainingDebtPlanForMonth: (month: number, year: number) => {
+      const plan = getPlan(month, year);
+      return plan ? { ...plan, allocations: [] } : null;
+    },
+    previewDebtSnowball: () => assert.fail("Do not preview a made-up payment date"),
+  };
+  assert.equal(paymentDifferenceOffer(noScheduledPayment, payment), undefined);
+  // The posted payment is already reflected in checking. Only $12.44
+  // of headroom remains for a $24.44 difference, so no route is offered.
+  const nearFloor = fixture({ settings: { ...input.settings, safety_floor: 4616.74 } });
+  assert.equal(nearFloor.previewDebtSnowball(11, 2026, 24.44, 0, "2026-12-29").selectedExtra, 12.44);
+  assert.equal(paymentDifferenceOffer(nearFloor, payment), undefined);
+  const partialCapacity = fixture({ bills: [insurance, { ...debt, balance: 45.41 }] });
+  assert.equal(paymentDifferenceOffer(partialCapacity, payment), undefined);
+  assert.deepEqual(input.extraPayments, []);
 });

@@ -130,7 +130,7 @@ type PlanInputs = Omit<PlannerInput, "saving">;
 
 /** The occurrence has already been closed. The next action is optional and
  * must never repeat that write, fund an open installment or reuse a source. */
-export function paymentDifferenceOffer(input: PlanInputs, payment: PaymentDifference, chosenDate?: string) {
+export function paymentDifferenceOffer(input: PlanInputs, payment: PaymentDifference) {
   const { bills, transactions, forecastAccounts, settings, extraPayments } = input;
   const { billId, transactionId, actual, budgeted, paidDate } = payment;
   const bill = bills.find(b => b.id === billId);
@@ -157,7 +157,7 @@ export function paymentDifferenceOffer(input: PlanInputs, payment: PaymentDiffer
     : resolveForecastAccountReference(bill.funding_account_ref, forecastAccounts);
   if (!payer && (charge || bill.funding_account_ref)) return;
   const route = findDifferenceRoute(input, bill, payer, difference, now,
-    now.getFullYear() * 12 + now.getMonth() + 1, chosenDate, true);
+    now.getFullYear() * 12 + now.getMonth() + 1, true);
   if (!route) return;
 
   const { plan, preview } = route;
@@ -174,7 +174,7 @@ export function paymentDifferenceOffer(input: PlanInputs, payment: PaymentDiffer
 
 function findDifferenceRoute(
   input: PlanInputs, bill: Bill, payer: string | null, amount: number, now: Date,
-  lastMonth: number, chosenDate?: string, requireFull = false,
+  lastMonth: number, requireFull = false,
 ) {
   const { today, settings, bills, transactions, extraPayments, forecastAccounts } = input;
   const samePayer = (ref?: string | null) => ref == null || (!!payer && resolveForecastAccountReference(ref, forecastAccounts) === payer);
@@ -220,8 +220,7 @@ function findDifferenceRoute(
         && !isDebtPaymentPaused(debt, date) && !unavailable.has(occurrenceKey(id, date));
     };
     const upcoming = dated.filter(a => eligibleDate(a.targetBillId, a.date));
-    if (chosenDate && (prior && prior.payment_date !== chosenDate)) continue;
-    const date = chosenDate ?? prior?.payment_date ?? debts.map(debt => nextPlannedDebtPayment(upcoming, debt.id, today)?.date)
+    const date = prior?.payment_date ?? debts.map(debt => nextPlannedDebtPayment(upcoming, debt.id, today)?.date)
       .find(Boolean);
     if (!date || date < today || !date.startsWith(prefix) || !dateOnlyToLocalDate(date)) continue;
     const before = cents(prior?.amount ?? 0);
@@ -236,7 +235,7 @@ function findDifferenceRoute(
     const target = preview.allocations.find(a => a.payment > (previous.find(old => old.billId === a.billId)?.payment ?? 0));
     if (!target || target.paymentDate !== date || !positive(target.payment) || !positive(target.balanceBefore)
       || !debts.some(d => d.id === target.billId) || !eligibleDate(target.billId, date)
-      || (!chosenDate && !prior && !upcoming.some(a => a.date === date && a.targetBillId === target.billId))) continue;
+      || (!prior && !upcoming.some(a => a.date === date && a.targetBillId === target.billId))) continue;
     const old = previous.find(a => a.billId === target.billId);
     const oldAmount = cents(old?.payment ?? 0);
     const allocation = old ?? target;

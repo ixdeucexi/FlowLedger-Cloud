@@ -3,7 +3,6 @@ import React from "react";
 import { Modal, ScrollView, StyleSheet } from "react-native";
 import { PrivacyPressable as Pressable, PrivacyText as Text, PrivacyView as View } from "@/components/privacy/PrivacyPrimitives";
 
-import { DatePickerField } from "@/components/DatePickerField";
 import { FloDialogHeader, floDialogStyles } from "@/components/FloDialogHeader";
 import { useColors } from "@/hooks/useColors";
 import { useBackDismiss } from "@/hooks/useBackDismiss";
@@ -14,42 +13,32 @@ interface Props {
   itemType?: "bill" | "debt" | "bucket";
   budgeted: number;
   actual: number;
-  targetDebt?: string;
-  snowballSafe: boolean;
-  snowballReason?: string;
-  snowballEnabled?: boolean;
-  safetyFloor?: number;
-  forecastHorizonMonths?: number;
-  paymentDate: string;
-  paymentDateValid: boolean;
-  paymentDateMin: string;
-  paymentDateMax: string;
-  routeMode: "next" | "date";
-  nextPaymentDate?: string;
-  nextPaymentAmount?: number;
+  offer: { targetDebt: string; paymentDate: string } | null;
+  snowballEnabled: boolean;
   saving?: boolean;
-  onRouteModeChange: (mode: "next" | "date") => void;
-  onPaymentDateChange: (date: string) => void;
   onKeep: () => void;
   onSnowball: () => void;
   onClose: () => void;
 }
 
-function shortDate(value?: string) {
-  if (!value) return "No upcoming payment";
+function shortDate(value: string) {
   const parsed = new Date(`${value}T12:00:00`);
   if (Number.isNaN(parsed.getTime())) return value;
   return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-export function BillSurplusModal({ visible, billName, itemType = "bill", budgeted, actual, targetDebt, snowballSafe, snowballReason, snowballEnabled = true, safetyFloor = 200, forecastHorizonMonths = 6, paymentDate, paymentDateValid, paymentDateMin, paymentDateMax, routeMode, nextPaymentDate, nextPaymentAmount, saving = false, onRouteModeChange, onPaymentDateChange, onKeep, onSnowball, onClose }: Props) {
+export function BillSurplusModal({
+  visible, billName, itemType = "bill", budgeted, actual, offer, snowballEnabled,
+  saving = false, onKeep, onSnowball, onClose,
+}: Props) {
   const c = useColors();
   const requestClose = () => {
     if (!saving) onClose();
   };
   useBackDismiss(visible, requestClose);
   const difference = Math.max(0, budgeted - actual);
-  const snowballBlocked = snowballEnabled && Boolean(targetDebt) && !snowballSafe;
+  const scheduled = snowballEnabled && offer?.targetDebt && offer.paymentDate ? offer : null;
+  const keepLabel = itemType === "bucket" ? `Close bucket · keep $${difference.toFixed(2)} available` : `Keep $${difference.toFixed(2)} available`;
   const message = itemType === "bucket"
     ? `You have $${difference.toFixed(2)} left in ${billName}.`
     : `You paid $${difference.toFixed(2)} less than planned for ${billName}.`;
@@ -63,77 +52,36 @@ export function BillSurplusModal({ visible, billName, itemType = "bill", budgete
             {message}
           </Text>
           <Text style={[styles.sub, { color: c.mutedForeground }]}>
-            {snowballBlocked ? "I can't safely move this to Snowball right now. You can leave it available."
-              : itemType === "bucket" ? "When you close this bucket, I’ll release what’s left."
-              : !snowballEnabled ? "I’ll leave the difference available in your plan."
-              : `I can add it to ${targetDebt ?? "your snowball"} or leave it available.`}
+            {scheduled
+              ? `I can add it to your ${shortDate(scheduled.paymentDate)} payment for ${scheduled.targetDebt} or leave it available.`
+              : !snowballEnabled
+                ? "Your debt payoff plan is off. I’ll leave this money available."
+                : "I can't safely move this to Snowball right now. I’ll leave it available."}
           </Text>
           <View style={[styles.breakdown, { backgroundColor: c.background, borderColor: c.border }]}>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Budgeted</Text><Text style={[styles.rowValue, { color: c.foreground }]}>${budgeted.toFixed(2)}</Text></View>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.mutedForeground }]}>Actual</Text><Text style={[styles.rowValue, { color: c.foreground }]}>${actual.toFixed(2)}</Text></View>
             <View style={styles.row}><Text style={[styles.rowLabel, { color: c.success }]}>Available</Text><Text style={[styles.rowValue, { color: c.success }]}>${difference.toFixed(2)}</Text></View>
           </View>
-          {snowballEnabled && !snowballBlocked && <Text style={[styles.routeLabel, { color: c.foreground }]}>When would you like to use it?</Text>}
-          {snowballEnabled && !snowballBlocked && <View style={styles.routeChoices}>
+          <Pressable
+            accessibilityRole="button" disabled={saving} onPress={onKeep}
+            style={[styles.primary, { backgroundColor: c.primary, opacity: saving ? 0.55 : 1 }]}
+          >
+            <Feather name="check-circle" size={18} color={c.primaryForeground} />
+            <Text style={[styles.primaryText, { color: c.primaryForeground }]}>{keepLabel}</Text>
+          </Pressable>
+          {scheduled ? (
             <Pressable
-              accessibilityRole="radio"
-              accessibilityLabel={nextPaymentDate ? `Add to next planned payment on ${shortDate(nextPaymentDate)}` : "No next planned payment is available"}
-              accessibilityState={{ checked: routeMode === "next", disabled: !nextPaymentDate }}
-              disabled={!nextPaymentDate}
-              onPress={() => onRouteModeChange("next")}
-              style={({ pressed }) => [styles.routeChoice, {
-                backgroundColor: routeMode === "next" ? c.primary + "22" : c.background,
-                borderColor: routeMode === "next" ? c.primary : c.border,
-                opacity: !nextPaymentDate ? 0.48 : pressed ? 0.78 : 1,
-              }]}
+              accessibilityRole="button" disabled={saving} onPress={onSnowball}
+              accessibilityLabel="Add available money to Snowball"
+              accessibilityHint={`Add $${difference.toFixed(2)} to ${scheduled.targetDebt} on ${shortDate(scheduled.paymentDate)}`}
+              style={[styles.secondary, { borderColor: c.primary + "52", backgroundColor: c.primary + "0f", opacity: saving ? 0.55 : 1 }]}
             >
-              <Feather name="calendar" size={17} color={routeMode === "next" ? c.primary : c.mutedForeground} />
-              <Text style={[styles.routeChoiceTitle, { color: routeMode === "next" ? c.primary : c.foreground }]}>Next payment</Text>
-              <Text style={[styles.routeChoiceMeta, { color: c.mutedForeground }]}>{shortDate(nextPaymentDate)}</Text>
-              {nextPaymentAmount !== undefined ? <Text style={[styles.routeChoiceMeta, { color: c.mutedForeground }]}>{`Planned $${nextPaymentAmount.toFixed(2)}`}</Text> : null}
+              <Text style={[styles.secondaryText, { color: c.foreground }]}>
+                {`Add $${difference.toFixed(2)} to ${scheduled.targetDebt}`}
+              </Text>
             </Pressable>
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityLabel="Pick a payment date"
-              accessibilityState={{ checked: routeMode === "date" }}
-              onPress={() => onRouteModeChange("date")}
-              style={({ pressed }) => [styles.routeChoice, {
-                backgroundColor: routeMode === "date" ? c.primary + "22" : c.background,
-                borderColor: routeMode === "date" ? c.primary : c.border,
-                opacity: pressed ? 0.78 : 1,
-              }]}
-            >
-              <Feather name="edit-3" size={17} color={routeMode === "date" ? c.primary : c.mutedForeground} />
-              <Text style={[styles.routeChoiceTitle, { color: routeMode === "date" ? c.primary : c.foreground }]}>Pick a date</Text>
-              <Text style={[styles.routeChoiceMeta, { color: c.mutedForeground }]}>Choose this month</Text>
-            </Pressable>
-          </View>}
-          {snowballEnabled && !snowballBlocked && routeMode === "date" && <DatePickerField
-            label="Apply leftover on"
-            value={paymentDate}
-            onChange={onPaymentDateChange}
-            placeholder="Choose payment date"
-            minDate={paymentDateMin}
-            maxDate={paymentDateMax}
-          />}
-          {snowballEnabled && !snowballBlocked && <Text style={[styles.dateHelp, { color: c.mutedForeground }]}>
-            {routeMode === "next" && nextPaymentDate
-              ? `Combines with ${targetDebt ?? "the debt"} on ${shortDate(nextPaymentDate)} so Forecast shows one payment.`
-              : "Adds the debt payment to your calendar on the date you choose."}
-          </Text>}
-          {snowballEnabled && !snowballBlocked && !targetDebt && <Text style={[styles.note, { color: c.mutedForeground }]}>No snowball debt selected.</Text>}
-          {snowballEnabled && !snowballBlocked && routeMode === "next" && targetDebt && !nextPaymentDate && <Text style={[styles.note, { color: c.warning }]}>I couldn't find a planned {targetDebt} payment after this one. Choose a date and I'll place it there safely.</Text>}
-          {snowballEnabled && !snowballBlocked && routeMode === "date" && targetDebt && !paymentDateValid && <Text style={[styles.note, { color: c.warning }]}>Choose a valid date in this {itemType === "bucket" ? "Snowball" : "bill"} month.</Text>}
-          {snowballBlocked && <Text style={[styles.note, { color: c.warning }]}>{snowballReason ?? `Sending this money to Snowball would put your forecast below the $${safetyFloor.toFixed(0)} safety floor across ${forecastHorizonMonths} months. I'm protecting upcoming bills and your cash cushion.`}</Text>}
-          {snowballEnabled && !snowballBlocked && <Pressable disabled={saving || !targetDebt} onPress={onSnowball} accessibilityLabel="Add available money to Snowball" style={[styles.primary, { backgroundColor: c.primary, opacity: saving ? 0.55 : 1 }]}>
-            <Feather name="zap" size={16} color={c.primaryForeground} />
-            <Text style={[styles.primaryText, { color: c.primaryForeground }]}>
-              {routeMode === "next" && nextPaymentDate
-                ? `Add $${difference.toFixed(2)} to next payment`
-                : `Add $${difference.toFixed(2)} to ${targetDebt ?? "Snowball"}`}
-            </Text>
-          </Pressable>}
-          <Pressable disabled={saving} onPress={onKeep} style={[snowballBlocked ? styles.primary : styles.secondary, { backgroundColor: snowballBlocked ? c.primary : undefined, borderColor: c.border, opacity: saving ? 0.55 : 1 }]}><Text style={[snowballBlocked ? styles.primaryText : styles.secondaryText, { color: snowballBlocked ? c.primaryForeground : c.foreground }]}>{snowballBlocked ? `Continue · keep $${difference.toFixed(2)} available` : itemType === "bucket" ? `Close bucket · keep $${difference.toFixed(2)} available` : `No, keep $${difference.toFixed(2)} available`}</Text></Pressable>
+          ) : null}
         </Pressable>
         </ScrollView>
       </Pressable>
@@ -148,12 +96,9 @@ const styles = StyleSheet.create({
   message: { ...floDialogStyles.title, marginTop: 16 },
   sub: { ...floDialogStyles.body, marginTop: 7 },
   breakdown: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 9, marginTop: 16 }, row: { flexWrap: "wrap", gap: 5, flexDirection: "row", justifyContent: "space-between" }, rowLabel: { fontSize: 13 }, rowValue: { fontSize: 13, fontFamily: "Inter_700Bold" },
-  routeLabel: { fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 17, marginBottom: 8 },
-  routeChoices: { flexDirection: "row", gap: 10 },
-  routeChoice: { flex: 1, minHeight: 82, borderRadius: 14, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 11, justifyContent: "center" },
-  routeChoiceTitle: { fontSize: 13, fontFamily: "Inter_700Bold", marginTop: 5 },
-  routeChoiceMeta: { fontSize: 10, lineHeight: 14, marginTop: 2 },
-  dateHelp: { fontSize: 11, lineHeight: 16, marginTop: 5 },
-  note: { fontSize: 12, lineHeight: 17, textAlign: "center", marginTop: 12 }, primary: { ...floDialogStyles.primary, padding: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 16 }, primaryText: { textAlign: "center", flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" }, secondary: { minHeight: 48, padding: 10, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 }, secondaryText: { textAlign: "center", fontSize: 14, fontFamily: "Inter_600SemiBold" },
+  primary: { ...floDialogStyles.primary, padding: 11, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 16 },
+  primaryText: { textAlign: "center", flexShrink: 1, fontSize: 14, fontFamily: "Inter_700Bold" },
+  secondary: { minHeight: 48, padding: 10, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center", marginTop: 10 },
+  secondaryText: { textAlign: "center", fontSize: 14, fontFamily: "Inter_600SemiBold" },
 });
 
