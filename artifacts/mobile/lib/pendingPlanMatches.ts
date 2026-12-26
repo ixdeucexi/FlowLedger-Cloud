@@ -160,7 +160,9 @@ export function activePendingPlanMatches(
     || (match.status === "active" && livePendingIds.has(match.pending_plaid_transaction_id)));
 }
 
-export function unmatchedPendingTransactions<T extends PendingTransactionIdentity>(
+/** Zero-dollar authorizations stay in Activity but have no money to match.
+ * A real amount on the next sync makes the same bank row eligible again. */
+export function unmatchedPendingTransactions<T extends PendingTransactionIdentity & { amount?: number }>(
   matches: PendingPlanMatch[],
   pendingTransactions: T[],
 ): T[] {
@@ -169,7 +171,8 @@ export function unmatchedPendingTransactions<T extends PendingTransactionIdentit
       .map(match => match.pending_plaid_transaction_id),
   );
   return pendingTransactions.filter(
-    transaction => !isInferredPendingBankHold(transaction)
+    transaction => transaction.amount !== 0
+      && !isInferredPendingBankHold(transaction)
       && !matchedPendingIds.has(transaction.plaid_transaction_id),
   );
 }

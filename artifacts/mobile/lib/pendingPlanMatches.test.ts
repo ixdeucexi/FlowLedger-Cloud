@@ -297,3 +297,15 @@ test("a household change interrupts the queue and an uncertain response is never
   await submitPendingApprovals([first, second], approvalScope, seen, () => true,
     async () => assert.fail("must refresh instead of retrying an uncertain write"));
 });
+
+test("a zero-dollar bank hold stays visible without an alert until it has a real amount", () => {
+  const hold = { plaid_transaction_id: "card-hold", amount: 0, name: "Card Hold / PENDING CREDIT = 0.01" };
+  const rows = [hold];
+  assert.deepEqual(unmatchedPendingTransactions([], rows), []);
+  assert.deepEqual(rows, [hold]);
+  for (const amount of [-0.01, 0.01]) {
+    const updated = { ...hold, amount };
+    assert.deepEqual(unmatchedPendingTransactions([], [updated]), [updated]);
+    assert.deepEqual(unmatchedPendingTransactions([match({ pending_plaid_transaction_id: hold.plaid_transaction_id })], [updated]), []);
+  }
+});

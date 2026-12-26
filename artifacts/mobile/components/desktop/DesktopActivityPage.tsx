@@ -101,7 +101,8 @@ function sourceLabel(source: DesktopActivityRow["source"]) {
 }
 
 function ActivityType({ row }: { row: DesktopActivityRow }) {
-  const status = row.pending ? "Pending"
+  const status = row.pending && row.amount === 0 ? "Pending hold"
+    : row.pending ? "Pending"
     : row.autoMatching ? "Matching…"
     : row.awaitingApproval ? "To approve"
     : row.autoMatched ? "Auto-matched"
@@ -581,7 +582,7 @@ export function DesktopActivityPage({
                     <Pressable
                       key={row.id}
                       {...ledgerRowProps}
-                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.autoMatching ? ", matching" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}${row.reviewLabel ? `, ${row.reviewLabel}` : ""}`}
+                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending && row.amount === 0 ? ", pending hold" : row.pending ? ", pending" : row.autoMatching ? ", matching" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}${row.reviewLabel ? `, ${row.reviewLabel}` : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
@@ -634,7 +635,7 @@ export function DesktopActivityPage({
                             table.cellStrong,
                             {
                               color:
-                                row.amount >= 0 ? palette.green : palette.red,
+                                row.pending && row.amount === 0 ? palette.textSecondary : row.amount >= 0 ? palette.green : palette.red,
                             },
                           ]}
                         >

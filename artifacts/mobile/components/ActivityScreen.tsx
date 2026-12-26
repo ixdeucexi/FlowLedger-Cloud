@@ -1335,7 +1335,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       );
   }, [activityAccountLabel, filtered, runningBalanceById]);
 
-  // The Activity tab counts posted reviews and all unmatched pending rows.
+  // The Activity tab counts posted reviews and unmatched pending amounts.
   // Only pending expenses can open the Match pending action.
   const activityReviewIds = useMemo(
     () => new Set(matchingOnly ? [] : buildReviewQueue(transactions, localDay)
@@ -2775,6 +2775,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
     if (!detailItem) return null;
     const meta = SOURCE_META[detailItem.source];
     const isExpense = detailItem.amount < 0;
+    const zeroHold = detailItem.pending && detailItem.amount === 0;
     const isBalanceHold = Boolean(detailItem.rawPending && isInferredPendingBankHold(detailItem.rawPending));
 
     return (
@@ -2855,16 +2856,16 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                   style={[
                     styles.sheetAmt,
                     Math.abs(detailItem.amount) >= 1_000_000 && { fontSize: 26 },
-                    { color: isExpense ? c.destructive : c.success },
+                    { color: zeroHold ? c.foreground : isExpense ? c.destructive : c.success },
                   ]}
                 >
-                  {isExpense ? "−" : "+"}$
+                  {zeroHold ? "" : isExpense ? "−" : "+"}$
                   {Math.abs(detailItem.amount).toFixed(2)}
                 </Text>
                 <Text
                   style={[styles.sheetAmtLabel, { color: c.mutedForeground }]}
                 >
-                  {isExpense ? "Expense" : "Income"}
+                  {zeroHold ? "Pending hold" : isExpense ? "Expense" : "Income"}
                 </Text>
               </View>
 
@@ -2956,6 +2957,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 >
                   {detailItem.source === "bill_payment"
                     ? "Edit this entry by adjusting the paid amount in Monthly view."
+                    : zeroHold
+                      ? "There’s no amount to match. I’ll update this hold when your bank sends a new amount."
                     : isBalanceHold
                       ? "This balance hold is an estimate, not an individual bank charge. Transaction details must arrive before it can be matched."
                       : detailItem.pending
@@ -3545,6 +3548,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
           renderItem={({ item, index, section }) => {
             const isLast = index === section.data.length - 1;
             const isExpense = item.amount < 0;
+            const zeroHold = item.pending && item.amount === 0;
             const sourceMeta = SOURCE_META[item.source];
             const reviewLabel = reviewLabelFor(item);
             const needsIncomeReview =
@@ -3553,6 +3557,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
               item.rawTx.review_status === "needs_review";
             const statusLabel = item.rawPending && isInferredPendingBankHold(item.rawPending)
               ? "Balance hold"
+              : zeroHold ? "Pending hold"
               : item.pending
               ? item.pendingMatchLabel
                 ? "Payment pending"
@@ -3581,7 +3586,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             return (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${item.label}, ${isExpense ? "outflow" : "inflow"} ${formatActivityMoney(item.amount)} dollars, ${sourceMeta.label}, ${item.category}, ${activityAccountLabel(item)}, ${formatDate(item.date)}${statusLabel ? `, ${statusLabel}` : ""}${reviewLabel && reviewLabel !== statusLabel ? `, ${reviewLabel}` : ""}${balanceLabel ? `, ${balanceLabel} dollars` : ""}`}
+                accessibilityLabel={`${item.label}, ${zeroHold ? "hold" : isExpense ? "outflow" : "inflow"} ${formatActivityMoney(item.amount)} dollars, ${sourceMeta.label}, ${item.category}, ${activityAccountLabel(item)}, ${formatDate(item.date)}${statusLabel ? `, ${statusLabel}` : ""}${reviewLabel && reviewLabel !== statusLabel ? `, ${reviewLabel}` : ""}${balanceLabel ? `, ${balanceLabel} dollars` : ""}`}
                 accessibilityHint="Opens activity details"
                 onPress={() => openItem(item)}
                 style={({ pressed }) => [
@@ -3619,9 +3624,9 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                         {item.label}
                       </Text>
                       <ActivityRowMoney
-                        amountLabel={`${isExpense ? "−" : "+"}$${formatActivityMoney(item.amount)}`}
+                        amountLabel={`${zeroHold ? "" : isExpense ? "−" : "+"}$${formatActivityMoney(item.amount)}`}
                         balanceLabel={balanceLabel}
-                        amountColor={isExpense ? c.destructive : c.success}
+                        amountColor={zeroHold ? c.foreground : isExpense ? c.destructive : c.success}
                         mutedColor={c.mutedForeground}
                       />
                     </View>

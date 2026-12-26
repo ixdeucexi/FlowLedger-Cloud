@@ -82,6 +82,7 @@ test("Activity dots track the tab count while pending matching stays expense-onl
     expense, { plaid_transaction_id: "pending-credit", amount: 25 },
     { plaid_transaction_id: "pending-hold:account", amount: -10 },
     { plaid_transaction_id: "assigned", amount: -5 },
+    { plaid_transaction_id: "card-hold", amount: 0 },
   ];
   const pendingPlanMatches = [{ status: "active", pending_plaid_transaction_id: "assigned" }];
   const pending = { matchingOnly: false, pendingPlanMatches, pendingBankTransactions, unmatchedPendingTransactions };
