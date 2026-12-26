@@ -41,6 +41,7 @@ import {
   type DebtPaymentAppliedDetail,
 } from "@/components/DebtPaymentAppliedModal";
 import { DesktopActivityPage } from "@/components/desktop/DesktopActivityPage";
+import { ActivityMerchantBadge } from "@/components/ActivityMerchantBadge";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { MobileBrandHeader } from "@/components/MobileBrandHeader";
 import { CommandPlusButton } from "@/components/CommandPlusButton";
@@ -1334,20 +1335,33 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
       );
   }, [activityAccountLabel, filtered, runningBalanceById]);
 
-  const activityReviewCount = useMemo(
-    () => matchingOnly ? 0 : buildReviewQueue(transactions, localDay)
-      .filter(row => !autoMatchingTransactionIds?.has(row.id)).length,
+  // The Activity tab counts posted reviews and all unmatched pending rows.
+  // Only pending expenses can open the Match pending action.
+  const activityReviewIds = useMemo(
+    () => new Set(matchingOnly ? [] : buildReviewQueue(transactions, localDay)
+      .filter(row => !autoMatchingTransactionIds?.has(row.id))
+      .map(row => row.id)),
     [matchingOnly, transactions, localDay, autoMatchingTransactionIds],
   );
+  const activityReviewCount = activityReviewIds.size;
   const unmatchedPendingActivity = useMemo(
-    () => matchingOnly ? [] :
-      unmatchedPendingTransactions(
-        pendingPlanMatches,
-        pendingBankTransactions,
-      ).filter((transaction) => Number(transaction.amount) < -0.005),
+    () => matchingOnly ? [] : unmatchedPendingTransactions(pendingPlanMatches, pendingBankTransactions),
     [matchingOnly, pendingBankTransactions, pendingPlanMatches],
   );
-  const pendingActivityCount = unmatchedPendingActivity.length;
+  const unmatchedPendingIds = useMemo(
+    () => new Set(unmatchedPendingActivity.map(row => row.plaid_transaction_id)),
+    [unmatchedPendingActivity],
+  );
+  const unmatchedPendingCharges = useMemo(
+    () => unmatchedPendingActivity.filter((transaction) => Number(transaction.amount) < -0.005),
+    [unmatchedPendingActivity],
+  );
+  const pendingActivityCount = unmatchedPendingCharges.length;
+  const reviewLabelFor = (item: ActivityItem) => {
+    if (item.rawTx && activityReviewIds.has(item.rawTx.id)) return "Needs review";
+    if (item.rawPending && unmatchedPendingIds.has(item.rawPending.plaid_transaction_id)) return "Unmatched pending";
+    return undefined;
+  };
   const showReviewIcons = activityReviewCount === 0 || pendingActivityCount === 0 || width / fontScale >= 375;
 
   // ── Summary stats ─────────────────────────────────────────────────────────
@@ -1532,7 +1546,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
   const pendingAttentionTitle = `${pendingActivityCount} bank ${pendingActivityCount === 1 ? "payment is" : "payments are"} ready to match`;
   const pendingAttentionBody = "Choose a bucket, bill, debt or manual entry.";
   const openFirstUnmatchedPending = () => {
-    const pending = unmatchedPendingActivity[0];
+    const pending = unmatchedPendingCharges[0];
     if (!pending) return;
     if (isFeatureLocked("transaction_matching")) {
       privacyAlert(
@@ -3408,6 +3422,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             awaitingApproval: item.awaitingApproval,
             autoMatching: item.autoMatching,
             autoMatched: item.autoMatched,
+            reviewLabel: reviewLabelFor(item),
             detail: item.detail,
             note: item.rawTx?.note,
             debtName: item.debtName,
@@ -3531,6 +3546,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             const isLast = index === section.data.length - 1;
             const isExpense = item.amount < 0;
             const sourceMeta = SOURCE_META[item.source];
+            const reviewLabel = reviewLabelFor(item);
             const needsIncomeReview =
               item.rawTx?.source === "plaid" &&
               item.rawTx.amount > 0 &&
@@ -3565,7 +3581,7 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
             return (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`${item.label}, ${isExpense ? "outflow" : "inflow"} ${formatActivityMoney(item.amount)} dollars, ${sourceMeta.label}, ${item.category}, ${activityAccountLabel(item)}, ${formatDate(item.date)}${statusLabel ? `, ${statusLabel}` : ""}${balanceLabel ? `, ${balanceLabel} dollars` : ""}`}
+                accessibilityLabel={`${item.label}, ${isExpense ? "outflow" : "inflow"} ${formatActivityMoney(item.amount)} dollars, ${sourceMeta.label}, ${item.category}, ${activityAccountLabel(item)}, ${formatDate(item.date)}${statusLabel ? `, ${statusLabel}` : ""}${reviewLabel && reviewLabel !== statusLabel ? `, ${reviewLabel}` : ""}${balanceLabel ? `, ${balanceLabel} dollars` : ""}`}
                 accessibilityHint="Opens activity details"
                 onPress={() => openItem(item)}
                 style={({ pressed }) => [
@@ -3585,7 +3601,8 @@ export function ActivityScreen({ presentation = "activity", matchingPeriod }: Ac
                 ]}
               >
                 <View style={styles.txHeader}>
-                  <MerchantBadge
+                  <ActivityMerchantBadge
+                    reviewRingColor={reviewLabel ? c.card : undefined}
                     transaction={Boolean(item.rawTx || item.rawPending)}
                     name={item.label}
                     category={item.category}

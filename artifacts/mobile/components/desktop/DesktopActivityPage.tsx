@@ -18,7 +18,7 @@ import {
   desktopTableStyles as table,
 } from "@/components/desktop/DesktopUI";
 import { DataFreshnessLabel } from "@/components/DataFreshnessLabel";
-import { MerchantBadge } from "@/components/MerchantBadge";
+import { ActivityMerchantBadge } from "@/components/ActivityMerchantBadge";
 import { exportActivityCsv } from "@/lib/activityCsv";
 import {
   countsInDisplayedCashFlow,
@@ -32,7 +32,7 @@ export type DesktopActivityRow = {
   amount: number;
   label: string;
   category: string;
-  badgeKind: React.ComponentProps<typeof MerchantBadge>["kind"];
+  badgeKind: React.ComponentProps<typeof ActivityMerchantBadge>["kind"];
   transaction?: boolean;
   logoRef?: string | null;
   source:
@@ -47,6 +47,7 @@ export type DesktopActivityRow = {
   awaitingApproval?: boolean;
   autoMatching?: boolean;
   autoMatched?: boolean;
+  reviewLabel?: string;
   countsInCashFlow: boolean;
   detail?: string;
   accountName?: string;
@@ -580,7 +581,7 @@ export function DesktopActivityPage({
                     <Pressable
                       key={row.id}
                       {...ledgerRowProps}
-                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.autoMatching ? ", matching" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}`}
+                      accessibilityLabel={`${row.label}, ${dateLabel(row.date)}, ${row.category}, ${money(row.amount, true)}${row.pending ? ", pending" : row.autoMatching ? ", matching" : row.awaitingApproval ? ", awaiting approval" : row.autoMatched ? ", auto-matched" : ""}${row.reviewLabel ? `, ${row.reviewLabel}` : ""}`}
                       onPress={() => onOpen(row.id)}
                       style={({ pressed }) => [
                         table.row,
@@ -594,7 +595,8 @@ export function DesktopActivityPage({
                       <View
                         style={[styles.colDescription, styles.descriptionCell]}
                       >
-                        <MerchantBadge
+                        <ActivityMerchantBadge
+                          reviewRingColor={row.reviewLabel ? palette.surface : undefined}
                           transaction={row.transaction}
                           name={row.label}
                           category={row.category}

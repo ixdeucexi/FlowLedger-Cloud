@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { buildReviewQueue, countReviewQueue } from "./reviewCenter";
+import { unmatchedPendingTransactions } from "./pendingPlanMatches";
 
 // Execute the real memo callbacks so financial/controller work cannot hide in
 // a presentation that never renders the ordinary Activity feed.
@@ -31,7 +33,7 @@ test("embedded matching never walks the ordinary ledger or builds unused feed an
     assert.deepEqual(execute(name, context), []);
   }
   assert.equal((execute("runningBalanceById", context) as Map<string, number>).size, 0);
-  assert.equal(execute("activityReviewCount", context), 0);
+  assert.deepEqual(execute("activityReviewIds", context), new Set());
   assert.deepEqual(execute("monthSummaryBasis", context), { title: "", income: 0, out: 0, net: 0, weeks: [] });
   assert.deepEqual(execute("activitySummary", context), { title: "", income: 0, out: 0, net: 0, transactions: 0, latestWeeksOnly: false, weeks: [] });
 });
@@ -54,7 +56,40 @@ test("ordinary Activity still reads its ledger, builds income occurrences, and r
     matchingOnly: false, transactions: [row], localDay: "2026-11-16", buildReviewQueue: () => [row],
     autoMatchingTransactionIds: new Set<string>(),
   };
-  assert.equal(execute("activityReviewCount", reviewContext), 1);
+  assert.deepEqual(execute("activityReviewIds", reviewContext), new Set([row.id]));
   reviewContext.autoMatchingTransactionIds.add(row.id);
-  assert.equal(execute("activityReviewCount", reviewContext), 0);
+  assert.deepEqual(execute("activityReviewIds", reviewContext), new Set());
+});
+
+test("Activity dots track the tab count while pending matching stays expense-only", () => {
+  const today = "2026-12-26";
+  const row = { id: "charge", amount: -20, date: today, note: "Test", category: "Other", source: "plaid", review_status: "needs_review" };
+  const transactions = [
+    row, { ...row, id: "deposit", amount: 20 }, { ...row, id: "matched", review_status: "matched" },
+    { ...row, id: "auto" }, { ...row, id: "removed", removed_at: today },
+    { ...row, id: "old", date: "2026-11-12" }, { ...row, id: "rollover", date: "2026-11-30" },
+  ];
+  const autoMatchingTransactionIds = new Set(["auto"]);
+  const context = { matchingOnly: false, transactions, localDay: today, autoMatchingTransactionIds, buildReviewQueue };
+  const ids = execute("activityReviewIds", context) as Set<string>;
+  assert.deepEqual(ids, new Set(["charge", "deposit", "rollover"]));
+  assert.equal(ids.size, countReviewQueue(transactions, today, undefined, autoMatchingTransactionIds));
+  row.review_status = "matched";
+  assert.deepEqual(execute("activityReviewIds", context), new Set(["deposit", "rollover"]));
+
+  const expense = { plaid_transaction_id: "pending-payment", amount: -25 };
+  const pendingBankTransactions = [
+    expense, { plaid_transaction_id: "pending-credit", amount: 25 },
+    { plaid_transaction_id: "pending-hold:account", amount: -10 },
+    { plaid_transaction_id: "assigned", amount: -5 },
+  ];
+  const pendingPlanMatches = [{ status: "active", pending_plaid_transaction_id: "assigned" }];
+  const pending = { matchingOnly: false, pendingPlanMatches, pendingBankTransactions, unmatchedPendingTransactions };
+  const unmatchedPendingActivity = execute("unmatchedPendingActivity", pending);
+  assert.deepEqual(execute("unmatchedPendingIds", { unmatchedPendingActivity }), new Set(["pending-payment", "pending-credit"]));
+  assert.deepEqual(execute("unmatchedPendingCharges", { unmatchedPendingActivity }), [expense]);
+  pendingPlanMatches.push({ status: "active", pending_plaid_transaction_id: expense.plaid_transaction_id });
+  assert.deepEqual(execute("unmatchedPendingIds", {
+    unmatchedPendingActivity: execute("unmatchedPendingActivity", pending),
+  }), new Set(["pending-credit"]));
 });
