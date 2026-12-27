@@ -40,13 +40,14 @@ type BalanceProps = {
   onSwitch: () => void;
   pending: PendingCheckingSummary | null;
   onPending: () => void;
-  safe: string | null;
+  forecastLow: string | null;
+  belowFloor: boolean;
   bills: string | null;
   debt: string | null;
   payday: string | null;
   onBills: () => void;
   onDebt: () => void;
-  onSafe: () => void;
+  onForecastLow: () => void;
   onPayday: () => void;
 };
 
@@ -65,7 +66,7 @@ export function LakeBalanceCard(props: BalanceProps) {
   const balance = savingsOpen ? props.savings : props.checking;
   const splitRows = width < 460;
   const stats = [
-    { name: "Safe to spend", value: props.safe, onPress: props.onSafe },
+    { name: "Forecast low", value: props.forecastLow, warning: props.belowFloor, onPress: props.onForecastLow },
     { name: "Next payday", value: props.payday, onPress: props.onPayday },
     { name: "Bills left", value: props.bills, onPress: props.onBills },
     { name: "Debt payments", value: props.debt, onPress: props.onDebt },
@@ -148,12 +149,12 @@ export function LakeBalanceCard(props: BalanceProps) {
         ]}
       >
         {!savingsOpen && stats.length ? (
-          stats.map(({ name, value, onPress }, index) => (
+          stats.map(({ name, value, onPress, warning }, index) => (
             <Pressable
               key={name}
               accessibilityRole="button"
               accessibilityLabel={
-                name + (index >= 2 ? " this month, " : ", ") + value
+                name + (index >= 2 ? " this month, " : ", ") + value + (warning ? ", below your safety floor" : "")
               }
               onPress={onPress}
               style={({ pressed }) => [
@@ -187,7 +188,7 @@ export function LakeBalanceCard(props: BalanceProps) {
                 adjustsFontSizeToFit
                 minimumFontScale={0.65}
                 style={{
-                  color: "#fff",
+                  color: warning ? "#ffdc85" : "#fff",
                   letterSpacing: -0.45,
                   fontSize: wide
                     ? 20
@@ -534,7 +535,7 @@ function ForecastPanel({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              "Open forecast low point, " +
+              "Open " + period + "-day low, " +
               shortDate(lowest.date) +
               ", " +
               currency(lowest.balance)
@@ -545,7 +546,7 @@ function ForecastPanel({
             <AppText
               style={{ color: c.mutedForeground, fontSize: wide ? 13 : 11.5 }}
             >
-              Low point{" "}
+              {period}-day low{" "}
               <AppText
                 style={{
                   fontWeight: "700",

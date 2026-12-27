@@ -876,7 +876,7 @@ test("hidden Dashboard editors and sheets do not mount on the ready first frame"
     /\{goalModalVisible \? <GoalModal/,
     /\{savingsAccountNameTarget \? <SavingsAccountNameModal/,
     /\{flowScoreVisible \? <Modal/,
-    /\{safeCushionVisible \? <Modal/,
+    /\{forecastLowVisible \? <ForecastLowModal/,
     /\{actionModalVisible \? <Modal/,
     /\{categoryBudgetModalVisible \? <Modal/,
     /\{moveMoneyVisible \? <Modal/,
@@ -888,6 +888,7 @@ test("hidden Dashboard editors and sheets do not mount on the ready first frame"
     /\{customizerOpen \? <DashboardCustomizer/,
     /\{billEditor !== null \? <AddBillModal/,
     /\{incomeEditorOpen \? <IncomeModal/,
+    /\{forecastLowOpen \? <ForecastLowModal/,
     /\{goalEditor !== undefined \? <GoalModal/,
   ]) {
     assert.match(desktopDashboard, conditional);

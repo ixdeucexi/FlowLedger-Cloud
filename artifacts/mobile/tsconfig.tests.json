@@ -212,6 +212,7 @@
     ,"lib/appTabs.test.ts"
     ,"lib/dashboardFinancialModel.ts"
     ,"lib/dashboardFinancialModel.test.ts"
+    ,"lib/dashboardForecastLow.test.ts"
     ,"lib/financialProjectionCache.ts"
     ,"lib/financialProjectionCache.test.ts"
     ,"lib/financialProjectionPerformance.benchmark.ts"

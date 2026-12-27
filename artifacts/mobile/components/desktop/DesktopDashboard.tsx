@@ -26,6 +26,7 @@ import { DashboardFavoriteActions } from "@/components/DashboardFavoriteActions"
 import { DashboardLayoutStatus } from "@/components/DashboardLayoutStatus";
 import { DashboardCustomizer } from "@/components/DashboardCustomizer";
 import { BalanceForecast } from "@/components/LakeDashboard";
+import { ForecastLowModal } from "@/components/ForecastLowModal";
 import { FlowBackdrop } from "@/components/FlowBackdrop";
 import { useThemeMode } from "@/context/ThemeContext";
 import { useMoneyPrivacy } from "@/context/MoneyPrivacyContext";
@@ -41,6 +42,7 @@ import { MonthlyDebtCheckInModal } from "@/components/MonthlyDebtCheckInModal";
 import { useAuth } from "@/context/AuthContext";
 import { useBudget, type Bill, type Goal, type IncomeItem } from "@/context/BudgetContext";
 import { useDashboardFinancialSnapshot } from "@/context/DashboardFinancialSnapshotContext";
+import { useDashboardForecastLow } from "@/hooks/useDashboardForecastLow";
 import { useDashboardLayoutPreferences } from "@/hooks/useDashboardLayoutPreferences";
 import { setDashboardAccountsCollapsed } from "@/lib/dashboardCustomization";
 import { useSetupReadiness } from "@/hooks/useSetupReadiness";
@@ -284,12 +286,14 @@ function MetricCard({
   label,
   value,
   detail,
+  warning,
   percent,
   onPress,
 }: {
   label: string;
   value: string;
   detail: string;
+  warning?: boolean;
   percent?: number;
   onPress: () => void;
 }) {
@@ -300,7 +304,7 @@ function MetricCard({
       accessibilityLabel={`${label}: ${value}. ${detail}`}
     >
       <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{value}</Text>
+      <Text style={[styles.metricValue, warning && { color: palette.red }]}>{value}</Text>
       <Text style={styles.metricDetail}>{detail}</Text>
       {percent !== undefined ? <ProgressBar percent={percent} /> : null}
     </SurfaceCard>
@@ -509,7 +513,13 @@ function DesktopDashboardContent({
     billsDue: dashboardModel.cashFlow.totalBillsDue,
     bucketAllocations: dashboardModel.cashFlow.goalAllocations,
   });
-  const available = algorithmSuite.safeCushion.amount;
+  const low = useDashboardForecastLow(snapshotKey, dashboardModel.todayIso);
+  const [forecastLowOpen, setForecastLowOpen] = useState(false);
+  const showForecastLow = () => setForecastLowOpen(true);
+  const lowValue = low.status === "ready"
+    ? currency(low.balance, 2)
+    : low.status === "loading" ? "Calculating…" : "Unavailable";
+  const belowFloor = !amountsHidden && low.status === "ready" && low.gap < 0;
   const progress = algorithmSuite.stability;
   const nextMilestone =
     [7, 30, 60, 90, 180].find((day) => day > progress.protectedDays) ?? 180;
@@ -547,7 +557,6 @@ function DesktopDashboardContent({
   };
   const askFlo = (prompt: string) => go("/(tabs)/flo", { prompt });
 
-  const explainSafeToSpend = () => askFlo("Explain my safe-to-spend amount and which records you used.");
   // Start with the next due payment. Each tab has its own provider-sorted
   // list so a run of bills never pushes upcoming debt out of view, or vice versa.
   const upcomingType = upcomingSelection ?? (upcoming[0]?.isDebt ? "debt" : "bills");
@@ -562,12 +571,12 @@ function DesktopDashboardContent({
     pending.pendingInflow > 0 ? `+${currency(pending.pendingInflow, 2)}` : "",
     !pending.pendingOutflow && !pending.pendingInflow ? currency(0, 2) : "",
   ].filter(Boolean) : [];
-  const checkingDetails = [
-    { icon: "shield", label: "Safe to spend", value: currency(available, 2), open: explainSafeToSpend },
+  const checkingDetails: { icon: FeatherName; label: string; value: string; open: () => void; warning?: boolean }[] = [
+    { icon: belowFloor ? "alert-triangle" : "trending-down", label: "Forecast low", value: lowValue, open: showForecastLow, warning: belowFloor },
     { icon: "calendar", label: "Next payday", value: compactDateLabel(progress.nextPaycheckLabel || "Not scheduled"), open: () => setReviewMode("payday") },
     { icon: "file-text", label: "Bills left this month", value: currency(paymentsDue.bills, 2), open: () => openBills("bills") },
     { icon: "credit-card", label: "Debt payments left this month", value: currency(paymentsDue.debt, 2), open: () => openBills("debt") },
-  ] as const;
+  ];
   const accountOverview = (
     <View style={[styles.balancePanel, { minHeight: pendingAmounts.length > 1 ? 438 : 413 }]}>
       <FlowBackdrop highContrast={appearance.contrast === "high"} />
@@ -616,17 +625,17 @@ function DesktopDashboardContent({
           </View>
         ) : groupSnapshot ? (
           <View style={styles.balanceRows}>
-            {checkingDetails.map(({ icon, label, value, open }) => (
+            {checkingDetails.map(({ icon, label, value, open, warning }) => (
               <Pressable
                 key={label}
                 accessibilityRole="button"
-                accessibilityLabel={`${label}, ${value}`}
+                accessibilityLabel={`${label}, ${value}${warning ? ", below safety floor" : ""}`}
                 onPress={open}
                 style={({ pressed }) => [styles.balanceLine, pressed && styles.pressed]}
               >
-                <Feather name={icon} size={15} color="#a7f3da" />
+                <Feather name={icon} size={15} color={warning ? "#ffdc91" : "#a7f3da"} />
                 <Text style={styles.balanceLabel}>{label}</Text>
-                <Text style={styles.balanceValue}>{value}</Text>
+                <Text style={[styles.balanceValue, warning && styles.outgoing]}>{value}</Text>
                 <Feather name="chevron-right" size={14} color="#d8fff6" />
               </Pressable>
             ))}
@@ -1030,14 +1039,13 @@ function DesktopDashboardContent({
             <View style={styles.metricGrid}>
               {!groupSnapshot ? (
                 <MetricCard
-                  label="Safe to spend"
-                  value={currency(available, 2)}
-                  detail={
-                    algorithmSuite.safeCushion.status === "safe"
-                      ? "Safe above your protection floor"
-                      : "Keep building breathing room"
-                  }
-                  onPress={explainSafeToSpend}
+                  label="Forecast low"
+                  value={lowValue}
+                  warning={belowFloor}
+                  detail={low.status === "ready"
+                    ? `${belowFloor ? "Below safety floor" : "Lowest close"} · ${compactDateLabel(low.lowDate)}`
+                    : "View forecast details"}
+                  onPress={showForecastLow}
                 />
               ) : null}
               {!groupSnapshot ? (
@@ -1410,6 +1418,7 @@ function DesktopDashboardContent({
         </View>
       </View>
 
+      {forecastLowOpen ? <ForecastLowModal low={low} onClose={() => setForecastLowOpen(false)} /> : null}
       {reviewMode ? <FloPlanReviewOverlay mode={reviewMode} progress={progress} balanceAvailable={checkingBalance !== null} onClose={() => setReviewMode(null)} /> : null}
       {billEditor !== null ? <AddBillModal
         visible={billEditor !== null}

@@ -38,6 +38,9 @@ import type { Bill, Goal, PendingBankTransaction } from "@/context/BudgetContext
 import { useBudget } from "@/context/BudgetContext";
 import { useAuth } from "@/context/AuthContext";
 import { MobileBrandHeader, mobileProfile } from "@/components/MobileBrandHeader";
+import { ForecastLowModal } from "@/components/ForecastLowModal";
+import { useDashboardForecastLow } from "@/hooks/useDashboardForecastLow";
+import { useMoneyPrivacy } from "@/context/MoneyPrivacyContext";
 import { BalanceForecast, LakeBalanceCard } from "@/components/LakeDashboard";
 import { MerchantBadge } from "@/components/MerchantBadge";
 import { useDashboardFinancialSnapshot } from "@/context/DashboardFinancialSnapshotContext";
@@ -323,7 +326,7 @@ function MobileDashboardContent({
   const [moveAmount, setMoveAmount] = useState("");
   const [moveError, setMoveError] = useState("");
   const [flowScoreVisible, setFlowScoreVisible] = useState(false);
-  const [safeCushionVisible, setSafeCushionVisible] = useState(false);
+  const [forecastLowVisible, setForecastLowVisible] = useState(false);
   const [flowmentumVisible, setFlowmentumVisible] = useState(false);
   const [flowmentumAdminPreview, setFlowmentumAdminPreview] = useState(false);
   const [pendingFloCharge, setPendingFloCharge] = useState<PendingBankTransaction | null>(null);
@@ -359,7 +362,6 @@ function MobileDashboardContent({
   useBackDismiss(Boolean(selectedCategory), () => setSelectedCategory(null));
   useBackDismiss(moveMoneyVisible, () => setMoveMoneyVisible(false));
   useBackDismiss(flowScoreVisible, () => setFlowScoreVisible(false));
-  useBackDismiss(safeCushionVisible, () => setSafeCushionVisible(false));
   useEffect(() => {
     const requestedAdd = Array.isArray(routeParams.add)
       ? routeParams.add[0]
@@ -708,9 +710,6 @@ function MobileDashboardContent({
       if (timer) clearTimeout(timer);
     };
   }, [flowmentumEligible, flowmentumPreviewKey, flowmentumSeenKey, isAdmin]));
-  const openFloWithPrompt = useCallback((prompt: string) => {
-    router.push({ pathname: "/(tabs)/flo", params: { prompt } } as any);
-  }, [router]);
   const openFlo = useCallback(() => {
     router.push("/(tabs)/flo" as any);
   }, [router]);
@@ -757,7 +756,7 @@ function MobileDashboardContent({
       || goalModalVisible
       || addBillVisible
       || flowScoreVisible
-      || safeCushionVisible
+      || forecastLowVisible
       || categoryBudgetModalVisible
       || moveMoneyVisible
       || Boolean(selectedCategory);
@@ -808,7 +807,7 @@ function MobileDashboardContent({
     pendingFloCharge,
     pendingInsightKey,
     pendingInsightSignature,
-    safeCushionVisible,
+    forecastLowVisible,
     selectedCategory,
     unplannedCheckingPending,
   ]);
@@ -849,7 +848,13 @@ function MobileDashboardContent({
   const upcomingItems = showUpcomingDebt ? dashboardSnapshot.upcomingDebt : dashboardSnapshot.upcomingBills;
   const upcomingActionLabel = showUpcomingDebt ? "View all debt" : "View all bills";
   const stackSnapshot = viewportWidth < 560;
-  const dashboardSafeToSpend = Math.max(0, algorithmSuite.safeCushion.amount);
+  const low = useDashboardForecastLow(snapshotKey, dashboardModel.todayIso);
+  const { hidden: amountsHidden } = useMoneyPrivacy();
+  const lowValue = low.status === "ready"
+    ? formatDashboardCurrency(low.balance)
+    : low.status === "loading" ? "Calculating…" : "Unavailable";
+  const belowFloor = !amountsHidden && low.status === "ready" && low.gap < 0;
+  const lowColor = belowFloor ? c.destructive : c.foreground;
   const dashboardNextPaydayFull = algorithmSuite.stability.nextPaycheckLabel || "Not scheduled";
   const dashboardNextPayday = compactDateLabel(dashboardNextPaydayFull);
   const {
@@ -989,7 +994,7 @@ function MobileDashboardContent({
       <DashboardSections
         layout={dashboardLayout}
         showMonthlyPlan={dashboardPlanIsShort}
-        showBreathingRoom={Boolean(firstYearNegEntry) || algorithmSuite.safeCushion.lowestBalance < settings.safety_floor}
+        showBreathingRoom={belowFloor}
         ready={dashboardPreferences.ready}
         loading={dashboardPreferences.loading}
         onCustomize={() => setCustomizerOpen(true)}
@@ -1076,13 +1081,14 @@ overview: (<View style={styles.overview}>
           checking={formatDashboardCurrency(dashboardCheckingBalance)}
           savings={formatDashboardCurrency(savingsAccountBalance)}
           savingsCount={savingsAccounts.length}
-          safe={inlineSnapshot ? formatDashboardCurrency(dashboardSafeToSpend) : null}
+          forecastLow={inlineSnapshot ? lowValue : null}
+          belowFloor={belowFloor}
           bills={inlineSnapshot ? dashboardBillsLeft : null}
           debt={inlineSnapshot ? dashboardDebtLeft : null}
           payday={inlineSnapshot ? dashboardNextPayday : null}
           onBills={openBills}
           onDebt={openDebt}
-          onSafe={() => setSafeCushionVisible(true)}
+          onForecastLow={() => setForecastLowVisible(true)}
           onPayday={() => router.push({ pathname: "/(tabs)/more", params: { section: "money" } })}
           pending={pendingCheckingSummary}
           onPending={() => openPendingActivity(unplannedCheckingPending[0] ?? checkingPendingTransactions[0])}
@@ -1373,15 +1379,15 @@ snapshot: (!inlineSnapshot && (
           ]}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`See safe-to-spend details. ${formatDashboardCurrency(dashboardSafeToSpend)} safe to spend.`}
-              onPress={() => setSafeCushionVisible(true)}
+              accessibilityLabel={`Forecast low, ${lowValue}. View details.`}
+              onPress={() => setForecastLowVisible(true)}
               style={styles.dashboardSnapshotItem}
             >
-              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: c.success + "16" }]}>
-                <Feather name="shield" size={18} color={c.success} />
+              <View style={[styles.dashboardSnapshotIcon, { backgroundColor: lowColor + "16" }]}>
+                <Feather name="trending-down" size={18} color={lowColor} />
               </View>
-              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Safe to spend</AppText>
-              <DashboardFittedAmount value={formatDashboardCurrency(dashboardSafeToSpend)} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: c.success }]} />
+              <AppText style={[styles.dashboardSnapshotLabel, { color: c.mutedForeground }]}>Forecast low</AppText>
+              <DashboardFittedAmount value={lowValue} maxFontSize={18} style={[styles.dashboardSnapshotValue, { color: lowColor }]} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -1589,69 +1595,7 @@ quick_actions: (<DashboardFavoriteActions layout={dashboardLayout} canEdit={canE
         </Pressable>
       </Modal> : null}
 
-      {safeCushionVisible ? <Modal
-        visible={safeCushionVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSafeCushionVisible(false)}
-      >
-        <Pressable style={styles.modalOverlay} onPress={() => setSafeCushionVisible(false)}>
-          <Pressable style={[styles.actionSheet, { backgroundColor: c.card }]} onPress={() => {}}>
-            <View style={[styles.sheetHandle, { backgroundColor: c.muted }]} />
-            <Text style={[styles.sheetTitle, { color: c.foreground }]}>Breathing Room</Text>
-            <Text style={[styles.sheetSub, { color: c.mutedForeground }]}>
-              The calm number: what is still safe after your plan protects the floor.
-            </Text>
-
-            <View style={[
-              styles.safeCushionHero,
-              {
-                backgroundColor: algoToneColor(algorithmSuite.safeCushion.status) + "16",
-                borderColor: algoToneColor(algorithmSuite.safeCushion.status) + "38",
-              },
-            ]}>
-              <View>
-                <Text style={[styles.flowScoreColumnTitle, { color: algoToneColor(algorithmSuite.safeCushion.status) }]}>
-                  {algorithmSuite.safeCushion.label}
-                </Text>
-                <Text style={[styles.safeCushionHeroAmount, { color: c.foreground }]}>
-                  ${algorithmSuite.safeCushion.amount.toFixed(0)}
-                </Text>
-              </View>
-              <Text style={[styles.safeCushionHeroCopy, { color: c.mutedForeground }]}>
-                {algorithmSuite.safeCushion.topReason}
-              </Text>
-            </View>
-
-            <View style={styles.flowScoreBreakdown}>
-              {algorithmSuite.safeCushion.breakdownItems.map(item => (
-                <View key={item.label} style={[styles.flowScoreBreakdownRow, { borderTopColor: c.border }]}>
-                  <Text style={[styles.flowScoreBreakdownLabel, { color: c.mutedForeground }]}>{item.label}</Text>
-                  <Text style={[styles.flowScoreBreakdownValue, { color: algoToneColor(item.tone === "watch" ? "watch" : item.tone === "risk" ? "risk" : item.tone === "safe" ? "safe" : "info") }]}>{item.value}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={[styles.flowScoreNextMove, { backgroundColor: c.primary + "18", borderColor: c.primary + "35" }]}>
-              <Text style={[styles.flowScoreColumnTitle, { color: c.primary }]}>What this means</Text>
-              <Text style={[styles.flowScoreFactor, { color: c.foreground }]}>{algorithmSuite.safeCushion.reservedLabel}</Text>
-              <Text style={[styles.flowScoreFactor, { color: c.foreground, marginTop: 6 }]}>{algorithmSuite.safeCushion.topAction}</Text>
-              <Text style={[styles.flowScoreFactor, { color: c.mutedForeground, marginTop: 6 }]}>{algorithmSuite.safeCushion.calendarHint}</Text>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                setSafeCushionVisible(false);
-                openFloWithPrompt("What is my breathing room, how was it calculated, and what can I safely do with it?");
-              }}
-              style={({ pressed }) => [styles.flowScoreFloButton, { backgroundColor: c.primary, opacity: pressed ? 0.82 : 1 }]}
-            >
-              <Feather name="message-circle" size={16} color={c.primaryForeground} />
-              <Text style={[styles.flowScoreFloText, { color: c.primaryForeground }]}>Ask Flo about this</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal> : null}
+      {forecastLowVisible ? <ForecastLowModal low={low} onClose={() => setForecastLowVisible(false)} /> : null}
 
       {actionModalVisible ? <Modal
         visible={actionModalVisible}
@@ -2204,9 +2148,6 @@ const styles = StyleSheet.create({
   flowScoreColumnTitle: { fontSize: 11, fontFamily: "Inter_800ExtraBold", letterSpacing: 0.7, textTransform: "uppercase", marginBottom: 7 },
   flowScoreFactor: { fontSize: 12, fontFamily: "Inter_600SemiBold", lineHeight: 17 },
   flowScoreNextMove: { borderWidth: 1, borderRadius: 16, padding: 12, marginTop: 10 },
-  safeCushionHero: { borderWidth: 1, borderRadius: 20, padding: 14, marginTop: -2, marginBottom: 8, gap: 8 },
-  safeCushionHeroAmount: { fontSize: 34, fontFamily: "Inter_800ExtraBold", letterSpacing: -1 },
-  safeCushionHeroCopy: { fontSize: 13, fontFamily: "Inter_600SemiBold", lineHeight: 18 },
   flowScoreBreakdown: { marginTop: 8 },
   flowScoreBreakdownRow: { borderTopWidth: 1, paddingVertical: 9, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   flowScoreBreakdownLabel: { fontSize: 12, fontFamily: "Inter_600SemiBold" },

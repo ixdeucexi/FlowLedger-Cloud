@@ -76,7 +76,7 @@ export const DASHBOARD_WIDGETS: Record<
   },
   snapshot: {
     label: "Money snapshot",
-    description: "Bills left, safe to spend and next payday.",
+    description: "Forecast low, next payday, bills left and debt payments.",
   },
   today_decisions: {
     label: "Next up",

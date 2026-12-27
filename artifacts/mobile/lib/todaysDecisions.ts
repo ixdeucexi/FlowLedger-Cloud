@@ -183,7 +183,7 @@ export function buildTodaysDecisions(input: TodayDecisionInput): TodayDecision[]
     decisions.push({
       id: "all-clear",
       title: "Your plan is clear today",
-      reason: `${money(input.safeToSpend)} currently remains above your safety floor based on the forecast.`,
+      reason: "Your forecast stays above your safety floor through the end of this month.",
       actionLabel: "View Monthly",
       route: "/(tabs)/monthly",
       tone: "safe",
